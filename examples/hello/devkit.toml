@@ -1,0 +1,4 @@
+default = "pico"
+
+[targets.pico]
+board = "pico"

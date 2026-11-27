@@ -1,0 +1,2 @@
+archs = ["armv6m"]
+host-tools = ["probe-rs"]

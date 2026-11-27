@@ -1,0 +1,50 @@
+# mkShell for projects using embedded-devkit: the toolchains and host tools of the
+# given SoCs, the devkit CLI, and the environment it reads (DEVKIT_SRC, DEVKIT_TOOLCHAINS).
+{ nixpkgs, src }:
+
+let
+  readToml = path: builtins.fromTOML (builtins.readFile path);
+  socInfo = name: readToml "${src}/crates/soc/${name}/soc.toml";
+  archInfo = name: readToml "${src}/crates/arch/${name}/arch.toml";
+in
+rec {
+  allSocs = builtins.attrNames (builtins.readDir "${src}/crates/soc");
+
+  # Runs the CLI from $DEVKIT_SRC, so it always matches the crates it links.
+  devkitCli = pkgs:
+    let
+      script = pkgs.writeShellScript "devkit" ''
+        : "''${DEVKIT_SRC:?is not set; run inside the devShell}"
+        PYTHONPATH="$DEVKIT_SRC/tools" exec ${pkgs.python3}/bin/python3 -P -s -m devkit_cli "$@"
+      '';
+    in
+    pkgs.runCommandLocal "devkit-cli" { } ''
+      mkdir -p $out/bin
+      ln -s ${script} $out/bin/devkit
+      ln -s ${script} $out/bin/cargo-devkit
+    '';
+
+  mkShell = { system, socs, packages ? [ ], shellHook ? "" }:
+    let
+      pkgs = import nixpkgs { inherit system; };
+      lib = pkgs.lib;
+
+      archs = lib.unique (lib.concatMap (s: (socInfo s).archs) socs);
+      toolchainTargets = id: lib.unique (map (a: (archInfo a).triple)
+        (builtins.filter (a: (archInfo a).toolchain == id) archs));
+
+      nightly = import ./rust.nix { inherit pkgs; targets = toolchainTargets "nightly"; };
+      toolchains = (pkgs.formats.toml { }).generate "devkit-toolchains.toml" {
+        nightly = { rustc = "${nightly}/bin/rustc"; rustdoc = "${nightly}/bin/rustdoc"; };
+      };
+
+      hostTools = { "probe-rs" = pkgs.probe-rs-tools; };
+      tools = map (t: hostTools.${t}) (lib.unique (lib.concatMap (s: (socInfo s).host-tools or [ ]) socs));
+    in
+    pkgs.mkShell {
+      packages = [ nightly (devkitCli pkgs) ] ++ tools ++ packages;
+      DEVKIT_SRC = "${src}";
+      DEVKIT_TOOLCHAINS = "${toolchains}";
+      inherit shellHook;
+    };
+}
