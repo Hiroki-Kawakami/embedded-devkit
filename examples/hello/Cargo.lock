@@ -9,6 +9,10 @@ version = "0.1.0"
 [[package]]
 name = "board-pico"
 version = "0.1.0"
+dependencies = [
+ "devkit-log",
+ "soc-rp2040",
+]
 
 [[package]]
 name = "devkit"
@@ -17,11 +21,23 @@ dependencies = [
  "arch-armv6m",
  "board-pico",
  "devkit-core",
+ "devkit-log",
  "soc-rp2040",
 ]
 
 [[package]]
 name = "devkit-core"
+version = "0.1.0"
+dependencies = [
+ "devkit-log",
+]
+
+[[package]]
+name = "devkit-log"
+version = "0.1.0"
+
+[[package]]
+name = "devkit-reg"
 version = "0.1.0"
 
 [[package]]
@@ -34,3 +50,6 @@ dependencies = [
 [[package]]
 name = "soc-rp2040"
 version = "0.1.0"
+dependencies = [
+ "devkit-reg",
+]

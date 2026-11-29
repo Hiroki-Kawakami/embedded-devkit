@@ -2,12 +2,15 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * Facade: devkit-core and the arch, soc and board crates of the target.
+ * Facade: devkit-core, devkit-log and the arch, soc and board crates of the
+ * target.
  */
 
 #![no_std]
 
 pub use devkit_core::*;
+pub use devkit_log as log;
+pub use devkit_log::{debug, error, info, trace, warn};
 
 #[cfg(devkit_arch = "armv6m")]
 pub use arch_armv6m as arch;
@@ -17,3 +20,23 @@ pub use soc_rp2040 as soc;
 
 #[cfg(devkit_board = "pico")]
 pub use board_pico as board;
+
+/// Makes `$main` (a `fn() -> !`) the application's entry point. The soc and
+/// then the board are initialized before it.
+#[macro_export]
+macro_rules! entry {
+    ($main:path) => {
+        fn __devkit_main() -> ! {
+            $crate::init();
+            let main: fn() -> ! = $main;
+            main()
+        }
+        $crate::raw_entry!(__devkit_main);
+    };
+}
+
+#[doc(hidden)]
+pub fn init() {
+    soc::init();
+    board::init();
+}

@@ -66,10 +66,18 @@ config = { boot-mode = "lrun" }
 |---|---|
 | `boot-mode` | `xip` (default): code executes in place from flash; `lrun`: the bootloader loads the application into SRAM and runs it there |
 | `flash-type` (RP2040) | set by the board. `w25q`: quad reads of Winbond W25Q; `generic`: slow reads that work with any flash |
+| `sys-clock-hz` (RP2040) | clk_sys, 48 to 133 MHz (default: 125 MHz). The build fails if the PLL cannot make it from the crystal |
+| `xosc-hz` (RP2040) | set by the board: the frequency of its crystal |
 
 Code branches on the target with `devkit_arch`, `devkit_soc`, `devkit_board`
 and `devkit_has` cfgs, e.g. `#[cfg(devkit_soc = "rp2040")]`, and on the config
-items likewise: `#[cfg(devkit_boot_mode = "xip")]`.
+items likewise: `#[cfg(devkit_boot_mode = "xip")]`. Integer items are constants
+instead: `devkit::soc::config::SYS_CLOCK_HZ`.
+
+`devkit::error!`, `warn!`, `info!`, `debug!` and `trace!` log to the board's
+console, as do panics. `debug!` and `trace!` are dropped until
+`devkit::log::set_max_level` says otherwise. The Pico's console is UART0 at
+115200 baud, with TX on GP0 and RX on GP1.
 
 `.devkit`, `.cargo/config.toml` and `target/` are generated; keep them out of
 git.

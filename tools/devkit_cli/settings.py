@@ -38,7 +38,7 @@ class Settings:
         rustflags = []
         cfgs = [("arch", r.arch_name), ("soc", r.soc_name), ("board", r.board_name)]
         cfgs += [("has", value) for value in r.has]
-        cfgs += r.config.items()
+        cfgs += [(name, value) for name, value in r.config.items() if isinstance(value, str)]
         for key, value in cfgs:
             rustflags += ["--cfg", f'{cfg_name(key)}="{value}"']
         for cfg in platform.check_cfgs():

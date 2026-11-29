@@ -15,38 +15,19 @@ pub use w25q::init;
 
 #[cfg(devkit_flash_type = "w25q")]
 mod w25q {
-    use core::ptr::{with_exposed_provenance, with_exposed_provenance_mut};
+    use devkit::soc::regs::ssi::SpiCtrlr0;
+    use devkit::soc::regs::{PADS_QSPI, SSI};
 
-    const PADS_QSPI: usize = 0x4002_0000;
-    const PAD_SCLK: usize = PADS_QSPI + 0x04;
-    const PAD_SD: [usize; 4] = [PADS_QSPI + 0x08, PADS_QSPI + 0x0c, PADS_QSPI + 0x10, PADS_QSPI + 0x14];
-    const PAD_SLEWFAST: u32 = 1 << 0;
-    const PAD_SCHMITT: u32 = 1 << 1;
-    const PAD_DRIVE_8MA: u32 = 2 << 4;
+    const DRIVE_8MA: u32 = 2;
 
-    const SSI: usize = 0x1800_0000;
-    const CTRLR0: usize = SSI;
-    const CTRLR1: usize = SSI + 0x04;
-    const SSIENR: usize = SSI + 0x08;
-    const BAUDR: usize = SSI + 0x14;
-    const SR: usize = SSI + 0x28;
-    const DR0: usize = SSI + 0x60;
-    const RX_SAMPLE_DLY: usize = SSI + 0xf0;
-    const SPI_CTRLR0: usize = SSI + 0xf4;
-
-    const CTRLR0_TMOD_EEPROM_READ: u32 = 3 << 8;
-    const CTRLR0_DFS_32_LSB: u32 = 16;
-    const CTRLR0_SPI_FRF_QUAD: u32 = 2 << 21;
-    const SR_BUSY: u32 = 1 << 0;
-    const SR_TFE: u32 = 1 << 2;
-
-    const SPI_CTRLR0_1C2A: u32 = 1;
-    const SPI_CTRLR0_2C2A: u32 = 2;
-    const SPI_CTRLR0_ADDRESS_AND_MODE_32BIT: u32 = 8 << 2;
-    const SPI_CTRLR0_WAIT_4_CLOCKS: u32 = 4 << 11;
-    const SPI_CTRLR0_READ: u32 = SPI_CTRLR0_ADDRESS_AND_MODE_32BIT | SPI_CTRLR0_WAIT_4_CLOCKS;
-    const SPI_CTRLR0_INST_8BIT: u32 = 2 << 8;
-    const SPI_CTRLR0_XIP_CMD_LSB: u32 = 24;
+    const TMOD_EEPROM_READ: u32 = 3;
+    const SPI_FRF_QUAD: u32 = 2;
+    const TRANS_TYPE_1C2A: u32 = 1;
+    const TRANS_TYPE_2C2A: u32 = 2;
+    const INST_L_8BIT: u32 = 2;
+    /// 24 address bits and 8 mode bits, in units of 4 bits.
+    const ADDR_L_32BIT: u32 = 8;
+    const WAIT_CYCLES: u32 = 4;
 
     const WRITE_STATUS: u8 = 0x01;
     const READ_STATUS1: u8 = 0x05;
@@ -59,25 +40,26 @@ mod w25q {
 
     const CLOCK_DIVIDER: u32 = 2;
 
-    fn read(register: usize) -> u32 {
-        unsafe { with_exposed_provenance::<u32>(register).read_volatile() }
-    }
-
-    fn write(register: usize, value: u32) {
-        unsafe { with_exposed_provenance_mut::<u32>(register).write_volatile(value) }
+    fn enable(enable: bool) {
+        SSI.ssienr().write(|w| w.set_ssi_en(enable));
     }
 
     fn wait() {
-        while read(SR) & (SR_TFE | SR_BUSY) != SR_TFE {}
+        loop {
+            let status = SSI.sr().read();
+            if status.tfe() && !status.busy() {
+                break;
+            }
+        }
     }
 
     /// Sends `bytes` and returns the last byte received.
     fn transfer(bytes: &[u8]) -> u8 {
         for &byte in bytes {
-            write(DR0, byte.into());
+            SSI.dr0().write_value(byte.into());
         }
         wait();
-        bytes.iter().fold(0, |_, _| read(DR0) as u8)
+        bytes.iter().fold(0, |_, _| SSI.dr0().read() as u8)
     }
 
     fn enable_quad() {
@@ -92,33 +74,54 @@ mod w25q {
         while transfer(&[READ_STATUS1, 0]) & STATUS1_BUSY != 0 {}
     }
 
+    fn set_read(w: &mut SpiCtrlr0) {
+        w.set_addr_l(ADDR_L_32BIT);
+        w.set_wait_cycles(WAIT_CYCLES);
+    }
+
     /// Must not run from flash, which is unreadable meanwhile.
     pub fn init() {
-        write(PAD_SCLK, PAD_DRIVE_8MA | PAD_SLEWFAST);
-        let pad = read(PAD_SD[0]) & !PAD_SCHMITT;
-        for register in PAD_SD {
-            write(register, pad);
+        PADS_QSPI.gpio_qspi_sclk().write(|w| {
+            w.set_drive(DRIVE_8MA);
+            w.set_slewfast(true);
+        });
+        let mut pad = PADS_QSPI.gpio_qspi_sd(0).read();
+        pad.set_schmitt(false);
+        for n in 0..4 {
+            PADS_QSPI.gpio_qspi_sd(n).write_value(pad);
         }
 
-        write(SSIENR, 0);
-        write(BAUDR, CLOCK_DIVIDER);
-        write(RX_SAMPLE_DLY, 1);
-        write(CTRLR0, 7 << CTRLR0_DFS_32_LSB);
-        write(SSIENR, 1);
+        enable(false);
+        SSI.baudr().write(|w| w.set_sckdv(CLOCK_DIVIDER));
+        SSI.rx_sample_dly().write(|w| w.set_rsd(1));
+        SSI.ctrlr0().write(|w| w.set_dfs_32(8 - 1));
+        enable(true);
         enable_quad();
 
         // One read that does send the command puts the flash in continuous read mode.
-        write(SSIENR, 0);
-        write(CTRLR0, CTRLR0_SPI_FRF_QUAD | 31 << CTRLR0_DFS_32_LSB | CTRLR0_TMOD_EEPROM_READ);
-        write(CTRLR1, 0);
-        write(SPI_CTRLR0, SPI_CTRLR0_READ | SPI_CTRLR0_INST_8BIT | SPI_CTRLR0_1C2A);
-        write(SSIENR, 1);
-        write(DR0, READ_QUAD_IO);
-        write(DR0, MODE_CONTINUOUS_READ);
+        enable(false);
+        SSI.ctrlr0().write(|w| {
+            w.set_spi_frf(SPI_FRF_QUAD);
+            w.set_dfs_32(32 - 1);
+            w.set_tmod(TMOD_EEPROM_READ);
+        });
+        SSI.ctrlr1().write(|w| w.set_ndf(0));
+        SSI.spi_ctrlr0().write(|w| {
+            set_read(w);
+            w.set_inst_l(INST_L_8BIT);
+            w.set_trans_type(TRANS_TYPE_1C2A);
+        });
+        enable(true);
+        SSI.dr0().write_value(READ_QUAD_IO);
+        SSI.dr0().write_value(MODE_CONTINUOUS_READ);
         wait();
 
-        write(SSIENR, 0);
-        write(SPI_CTRLR0, MODE_CONTINUOUS_READ << SPI_CTRLR0_XIP_CMD_LSB | SPI_CTRLR0_READ | SPI_CTRLR0_2C2A);
-        write(SSIENR, 1);
+        enable(false);
+        SSI.spi_ctrlr0().write(|w| {
+            set_read(w);
+            w.set_xip_cmd(MODE_CONTINUOUS_READ);
+            w.set_trans_type(TRANS_TYPE_2C2A);
+        });
+        enable(true);
     }
 }

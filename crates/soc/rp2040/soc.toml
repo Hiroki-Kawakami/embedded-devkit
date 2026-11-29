@@ -16,3 +16,5 @@ sram = { offset = 0x3c000, length = 0x6000 }
 [config]
 boot-mode = { default = "xip" }
 flash-type = { values = ["generic", "w25q"], default = "generic" }
+sys-clock-hz = { type = "int", range = [48000000, 133000000], default = 125000000 }
+xosc-hz = { type = "int", range = [1000000, 15000000] }

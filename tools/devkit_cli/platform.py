@@ -65,24 +65,31 @@ def resolve_memory(tables):
 def resolve_config(soc, boot_modes, layers):
     """Values of the items in the soc's [config], from its defaults and then
     each (where, table) of `layers`."""
-    values, choices = {}, {}
-    for name, item in soc.items():
-        if name == "boot-mode":
-            check_keys(f"soc config `{name}`", item, {"default"})
-            choices[name] = sorted(boot_modes)
-        else:
-            check_keys(f"soc config `{name}`", item, {"values", "default"}, required={"values"})
-            choices[name] = item["values"]
-        if "default" in item:
-            values[name] = item["default"]
+    values = {name: item["default"] for name, item in soc.items() if "default" in item}
     for where, table in layers:
-        check_keys(f"{where} config", table, choices)
+        check_keys(f"{where} config", table, soc)
         values.update(table)
-    for name, allowed in choices.items():
+
+    for name, item in soc.items():
+        where = f"soc config `{name}`"
         if name not in values:
             raise Error(f"config `{name}` is not set")
-        if values[name] not in allowed:
-            raise Error(f"config `{name}` is `{values[name]}`; expected one of {', '.join(allowed)}")
+        value = values[name]
+        if item.get("type") == "int":
+            check_keys(where, item, {"type", "range", "default"}, required={"range"})
+            low, high = item["range"]
+            # bool is an int in Python.
+            if type(value) is not int or not low <= value <= high:
+                raise Error(f"config `{name}` is `{value}`; expected an integer from {low} to {high}")
+            continue
+        if name == "boot-mode":
+            check_keys(where, item, {"default"})
+            allowed = sorted(boot_modes)
+        else:
+            check_keys(where, item, {"values", "default"}, required={"values"})
+            allowed = item["values"]
+        if value not in allowed:
+            raise Error(f"config `{name}` is `{value}`; expected one of {', '.join(allowed)}")
     return values
 
 

@@ -16,7 +16,7 @@ use core::ptr::with_exposed_provenance;
 use devkit::soc::config;
 use devkit_boot::{Error, Layout, Segment, Soc};
 
-devkit::entry!(main);
+devkit::raw_entry!(main);
 
 /// Why the application was not started, for a debugger to read.
 #[unsafe(no_mangle)]

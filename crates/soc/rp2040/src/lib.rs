@@ -7,7 +7,21 @@
 
 #![no_std]
 
-/// Where things are in memory on the target.
+mod atomic;
+pub mod clocks;
+pub mod gpio;
+pub mod regs;
+mod resets;
+pub mod uart;
+
+pub use atomic::AtomicBits;
+
+/// Where things are in memory on the target, and its integer config items.
 pub mod config {
     include!(concat!(env!("OUT_DIR"), "/config.rs"));
+}
+
+/// Called by `devkit::entry!` before the application's `main`.
+pub fn init() {
+    clocks::init();
 }

@@ -55,6 +55,8 @@ def config_rs(resolved):
         f"pub const XIP: &[Range<usize>] = &[{spans(True)}];",
         "/// The memories that can be loaded to.",
         f"pub const RAM: &[Range<usize>] = &[{spans(False)}];",
+        *(f"pub const {name.upper().replace('-', '_')}: u32 = {value};"
+          for name, value in resolved.config.items() if isinstance(value, int)),
         "",
     ])
 

@@ -6,15 +6,17 @@
 #![no_std]
 #![no_main]
 
+use devkit::info;
+
 devkit::entry!(main);
 
-#[unsafe(no_mangle)]
-static mut COUNTER: u32 = 0;
-
 fn main() -> ! {
-    let mut n: u32 = 0;
+    let mut count: u32 = 0;
     loop {
-        n = n.wrapping_add(1);
-        unsafe { core::ptr::write_volatile(&raw mut COUNTER, n) };
+        info!("hello {count}");
+        count = count.wrapping_add(1);
+        for _ in 0..1_000_000 {
+            core::hint::spin_loop();
+        }
     }
 }

@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 devkit-core = { path = "../core" }
+devkit-log = { path = "../log" }
 
 [target.'cfg(devkit_arch = "armv6m")'.dependencies]
 arch-armv6m = { path = "../arch/armv6m" }

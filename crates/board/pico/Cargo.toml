@@ -4,3 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
+
+[dependencies]
+devkit-log = { path = "../../log" }
+soc-rp2040 = { path = "../../soc/rp2040" }

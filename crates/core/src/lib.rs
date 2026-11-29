@@ -5,9 +5,10 @@
 
 #![no_std]
 
-/// Makes `$main` (a `fn() -> !`) the application's entry point.
+/// Makes `$main` (a `fn() -> !`) the program's entry point, with nothing
+/// initialized but its memory.
 #[macro_export]
-macro_rules! entry {
+macro_rules! raw_entry {
     ($main:path) => {
         #[unsafe(export_name = "__devkit_start")]
         extern "C" fn __devkit_start() -> ! {
@@ -19,6 +20,9 @@ macro_rules! entry {
 
 #[cfg(target_os = "none")]
 #[panic_handler]
-fn panic(_info: &core::panic::PanicInfo) -> ! {
-    loop {}
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    devkit_log::write(format_args!("{info}\n"));
+    loop {
+        core::hint::spin_loop();
+    }
 }
