@@ -20,6 +20,8 @@ pub mod io_bank0;
 #[rustfmt::skip]
 pub mod io_qspi;
 #[rustfmt::skip]
+pub mod irq;
+#[rustfmt::skip]
 pub mod pads_bank0;
 #[rustfmt::skip]
 pub mod pads_qspi;

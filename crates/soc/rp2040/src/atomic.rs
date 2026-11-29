@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use devkit_reg::{RW, Reg, W};
+use devkit_core::reg::{RW, Reg, W};
 
 const SET: usize = 0x2000;
 const CLEAR: usize = 0x3000;

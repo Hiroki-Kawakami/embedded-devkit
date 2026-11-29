@@ -3,7 +3,11 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-#![no_std]
+#![cfg_attr(not(test), no_std)]
+
+pub mod claim;
+pub mod reg;
+pub mod sync;
 
 /// Makes `$main` (a `fn() -> !`) the program's entry point, with nothing
 /// initialized but its memory.
@@ -18,7 +22,7 @@ macro_rules! raw_entry {
     };
 }
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", not(test)))]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     devkit_log::write(format_args!("{info}\n"));

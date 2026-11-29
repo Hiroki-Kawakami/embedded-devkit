@@ -5,7 +5,7 @@
  * Generated from RP2040.svd of pico-sdk 2.3.1.
  */
 
-use devkit_reg::{RW, Reg, get, set};
+use devkit_core::reg::{RW, Reg, get, set};
 
 #[derive(Clone, Copy)]
 pub struct PadsBank0 {

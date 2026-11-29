@@ -5,8 +5,6 @@
  * Access to memory-mapped registers, for the generated definitions of a SoC.
  */
 
-#![cfg_attr(not(test), no_std)]
-
 use core::marker::PhantomData;
 use core::ptr::{with_exposed_provenance, with_exposed_provenance_mut};
 

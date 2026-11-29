@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Pins a Rust nightly: writes nix/rust-nightly.json from the channel manifest of
-# the given date, for the hosts below and every arch whose toolchain is nightly.
+# the given date, for the hosts below and every arch whose toolchain is nightly
+# and whose target is not its own.
 
 import json
 import sys
@@ -17,7 +18,7 @@ def arch_targets():
     targets = []
     for path in sorted((ROOT / "crates" / "arch").glob("*/arch.toml")):
         arch = tomllib.loads(path.read_text())
-        if arch["toolchain"] == "nightly" and arch["triple"] not in targets:
+        if arch["toolchain"] == "nightly" and "target-spec" not in arch and arch["triple"] not in targets:
             targets.append(arch["triple"])
     return targets
 

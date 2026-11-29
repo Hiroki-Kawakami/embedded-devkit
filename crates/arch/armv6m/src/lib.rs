@@ -8,8 +8,16 @@
 
 #![no_std]
 
+mod atomic;
+pub mod interrupt;
+
 unsafe extern "C" {
     fn Reset() -> !;
+}
+
+unsafe extern "Rust" {
+    /// Defined by the soc crate: handles an interrupt.
+    fn __devkit_interrupt(irq: usize);
 }
 
 #[unsafe(link_section = ".vector_table.reset")]
@@ -37,8 +45,19 @@ static __EXCEPTIONS: [Option<unsafe extern "C" fn()>; 14] = [
     Some(default_handler), // SysTick
 ];
 
+#[unsafe(link_section = ".vector_table.interrupts")]
+#[unsafe(no_mangle)]
+#[used]
+static __INTERRUPTS: [unsafe extern "C" fn(); interrupt::COUNT] = [interrupt_handler; interrupt::COUNT];
+
 unsafe extern "C" fn default_handler() {
     loop {}
+}
+
+unsafe extern "C" fn interrupt_handler() {
+    if let Some(irq) = interrupt::current() {
+        unsafe { __devkit_interrupt(irq) };
+    }
 }
 
 // In assembly: Rust code may touch .bss/.data before they are initialized.

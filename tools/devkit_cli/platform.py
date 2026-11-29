@@ -8,7 +8,7 @@ from pathlib import Path
 from .error import Error, check_keys
 
 KEYS = {
-    "arch": ({"triple", "toolchain", "link-args"}, {"triple", "toolchain"}),
+    "arch": ({"triple", "target-spec", "toolchain", "link-args"}, {"triple", "toolchain"}),
     "soc": ({"archs", "has", "host-tools", "memory", "boot-mode", "bootloader", "config"},
             {"archs", "memory", "boot-mode", "bootloader", "config"}),
     "board": ({"soc", "has", "memory", "boot-mode", "config"}, {"soc"}),

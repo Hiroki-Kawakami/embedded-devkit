@@ -58,10 +58,6 @@
         "hash": "de3241c0afd9fe941b11145a538bab87d165ab3c41ff257dcd1bed4fb9724da0",
         "url": "https://static.rust-lang.org/dist/2026-11-26/rust-std-nightly-aarch64-unknown-linux-gnu.tar.xz"
       },
-      "thumbv6m-none-eabi": {
-        "hash": "9b28e145c36e10cddba45f786dce46c13f8b1a0d0aade116ee7edc8b47e17210",
-        "url": "https://static.rust-lang.org/dist/2026-11-26/rust-std-nightly-thumbv6m-none-eabi.tar.xz"
-      },
       "x86_64-unknown-linux-gnu": {
         "hash": "021d140bba95bce4a7ac2e6207b88a30936005e6a5f2bea6261a1acad6650cae",
         "url": "https://static.rust-lang.org/dist/2026-11-26/rust-std-nightly-x86_64-unknown-linux-gnu.tar.xz"

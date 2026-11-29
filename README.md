@@ -89,3 +89,13 @@ git.
 ```sh
 python3 tools/rust_nightly/update.py 2026-11-26
 ```
+
+An arch may have its own target, with `target-spec` in its `arch.toml`. The
+toolchain then includes `core` and `alloc` built for it. Its name has to start
+like that of the upstream target, by which `compiler_builtins` knows the CPU.
+
+`thumbv6m-devkit-none-eabi` is `thumbv6m-none-eabi` with all atomics, loads and
+stores included, as calls to the `__atomic_*` functions of `arch-armv6m`. After
+changing the nightly, compare it to the upstream spec (`rustc -Zunstable-options
+--print target-spec-json --target thumbv6m-none-eabi`), and check that an atomic
+store still compiles to a call. Inline, it can be lost to the other core.

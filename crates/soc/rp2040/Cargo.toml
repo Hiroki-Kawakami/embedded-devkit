@@ -6,4 +6,5 @@ license = "MIT"
 publish = false
 
 [dependencies]
-devkit-reg = { path = "../../reg" }
+arch-armv6m = { path = "../../arch/armv6m" }
+devkit-core = { path = "../../core" }

@@ -10,8 +10,10 @@
 mod atomic;
 pub mod clocks;
 pub mod gpio;
+pub mod interrupt;
 pub mod regs;
 mod resets;
+mod sync;
 pub mod uart;
 
 pub use atomic::AtomicBits;
@@ -23,5 +25,6 @@ pub mod config {
 
 /// Called by `devkit::entry!` before the application's `main`.
 pub fn init() {
+    sync::init();
     clocks::init();
 }

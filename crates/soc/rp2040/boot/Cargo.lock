@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "arch-armv6m"
 version = "0.1.0"
+dependencies = [
+ "devkit-core",
+]
 
 [[package]]
 name = "board-pico"
@@ -41,14 +44,11 @@ name = "devkit-log"
 version = "0.1.0"
 
 [[package]]
-name = "devkit-reg"
-version = "0.1.0"
-
-[[package]]
 name = "soc-rp2040"
 version = "0.1.0"
 dependencies = [
- "devkit-reg",
+ "arch-armv6m",
+ "devkit-core",
 ]
 
 [[package]]

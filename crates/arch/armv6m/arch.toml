@@ -1,3 +1,4 @@
-triple = "thumbv6m-none-eabi"
+triple = "thumbv6m-devkit-none-eabi"
+target-spec = "thumbv6m-devkit-none-eabi.json"
 toolchain = "nightly"
 link-args = ["--nmagic", "-Tlink.x"]

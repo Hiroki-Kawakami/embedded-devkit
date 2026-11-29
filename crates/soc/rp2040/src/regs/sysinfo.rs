@@ -5,7 +5,7 @@
  * Generated from RP2040.svd of pico-sdk 2.3.1.
  */
 
-use devkit_reg::{R, Reg, get};
+use devkit_core::reg::{R, Reg, get};
 
 #[derive(Clone, Copy)]
 pub struct Sysinfo {

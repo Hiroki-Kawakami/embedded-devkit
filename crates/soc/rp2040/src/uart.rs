@@ -5,12 +5,17 @@
 
 use core::fmt;
 
+use devkit_core::claim::{Claim, Claims, InUse};
+
 use crate::clocks::PERI_CLOCK_HZ;
-use crate::gpio::{self, Function};
+use crate::gpio::{Function, Pin};
+use crate::regs::resets::Reset;
 use crate::regs::{self, UART0, UART1};
 use crate::resets;
 
 const WORD_LENGTH_8: u32 = 3;
+
+static CLAIMS: Claims = Claims::new();
 
 pub struct Config {
     pub tx: usize,
@@ -18,37 +23,32 @@ pub struct Config {
     pub baud_rate: u32,
 }
 
-/// Transmits, 8N1. `init` must be called first.
-#[derive(Clone, Copy)]
-pub enum Uart {
-    Uart0,
-    Uart1,
+/// A UART and its pins, 8N1. It stops when this is dropped.
+pub struct Uart {
+    id: UartId,
+    _tx: Pin,
+    _rx: Pin,
+    _claim: Claim,
 }
 
 impl Uart {
-    const fn regs(self) -> regs::uart::Uart {
-        match self {
-            Self::Uart0 => UART0,
-            Self::Uart1 => UART1,
-        }
-    }
-
     /// The clocks must be set up. Panics if the pins or the baud rate do not
     /// suit this UART.
-    pub fn init(self, config: &Config) {
-        let first_tx = match self {
-            Self::Uart0 => [0, 12, 16, 28],
-            Self::Uart1 => [4, 8, 20, 24],
+    pub fn new(id: UartId, config: &Config) -> Result<Self, InUse> {
+        let tx_pins = match id {
+            UartId::Uart0 => [0, 12, 16, 28],
+            UartId::Uart1 => [4, 8, 20, 24],
         };
-        assert!(first_tx.contains(&config.tx), "not a TX pin of this UART");
-        assert!(first_tx.iter().any(|tx| tx + 1 == config.rx), "not an RX pin of this UART");
-
-        resets::cycle(|w| match self {
-            Self::Uart0 => w.set_uart0(true),
-            Self::Uart1 => w.set_uart1(true),
-        });
+        assert!(tx_pins.contains(&config.tx), "not a TX pin of this UART");
+        assert!(tx_pins.iter().any(|tx| tx + 1 == config.rx), "not an RX pin of this UART");
         let (integer, fraction) = divider(PERI_CLOCK_HZ, config.baud_rate);
-        let regs = self.regs();
+
+        let claim = CLAIMS.claim(id as usize)?;
+        let mut tx = Pin::new(config.tx)?;
+        let mut rx = Pin::new(config.rx)?;
+
+        resets::cycle(|w| id.set_reset(w));
+        let regs = id.regs();
         regs.ibrd().write(|w| w.set_baud_divint(integer));
         regs.fbrd().write(|w| w.set_baud_divfrac(fraction));
         // The divider takes effect with this write.
@@ -61,8 +61,40 @@ impl Uart {
             w.set_txe(true);
         });
 
-        gpio::set_function(config.tx, Function::Uart);
-        gpio::set_function(config.rx, Function::Uart);
+        tx.set_function(Function::Uart);
+        rx.set_function(Function::Uart);
+        Ok(Self { id, _tx: tx, _rx: rx, _claim: claim })
+    }
+}
+
+impl Drop for Uart {
+    fn drop(&mut self) {
+        self.id.flush();
+        resets::hold(|w| self.id.set_reset(w));
+    }
+}
+
+/// Transmits by polling, for consoles, without owning the UART: there must be
+/// a `Uart` of it, whoever has it.
+#[derive(Clone, Copy)]
+pub enum UartId {
+    Uart0,
+    Uart1,
+}
+
+impl UartId {
+    const fn regs(self) -> regs::uart::Uart {
+        match self {
+            Self::Uart0 => UART0,
+            Self::Uart1 => UART1,
+        }
+    }
+
+    fn set_reset(self, w: &mut Reset) {
+        match self {
+            Self::Uart0 => w.set_uart0(true),
+            Self::Uart1 => w.set_uart1(true),
+        }
     }
 
     /// Waits for room in the FIFO, but not for the end of the transmission.
@@ -81,7 +113,7 @@ impl Uart {
 }
 
 /// Text: sends `\n` as `\r\n`.
-impl fmt::Write for Uart {
+impl fmt::Write for UartId {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         for (i, line) in s.split('\n').enumerate() {
             if i > 0 {

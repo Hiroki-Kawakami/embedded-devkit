@@ -35,8 +35,9 @@ class Settings:
             raise Error(f"toolchain `{r.arch['toolchain']}` for soc `{r.soc_name}` is not in this devShell; "
                         f"add `{r.soc_name}` to the socs of mkShell")
 
-        rustflags = []
-        cfgs = [("arch", r.arch_name), ("soc", r.soc_name), ("board", r.board_name)]
+        # rustc takes the spec from its sysroot, where the toolchain has it.
+        rustflags = ["-Zunstable-options"] if "target-spec" in r.arch else []
+        cfgs =[("arch", r.arch_name), ("soc", r.soc_name), ("board", r.board_name)]
         cfgs += [("has", value) for value in r.has]
         cfgs += [(name, value) for name, value in r.config.items() if isinstance(value, str)]
         for key, value in cfgs:

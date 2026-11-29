@@ -1,6 +1,8 @@
 # Upstream Rust nightly from static.rust-lang.org, pinned by nix/rust-nightly.json
-# (tools/rust_nightly/update.py), with rust-std for the given target triples.
-{ pkgs, targets }:
+# (tools/rust_nightly/update.py), with core and alloc for the given targets:
+# prebuilt ones for `targets`, and built here for `customTargets`, which maps
+# triples to target specs.
+{ pkgs, targets, customTargets }:
 
 let
   lib = pkgs.lib;
@@ -19,6 +21,23 @@ let
     in pkgs.fetchurl { inherit (pin) url; sha256 = pin.hash; };
 
   hostComponents = [ "rustc" "cargo" "rust-std" "rustfmt-preview" "clippy-preview" "rust-analyzer-preview" ];
+
+  # rustc finds a spec in this place by the name of its target. LTO needs
+  # embed-bitcode.
+  buildTarget = triple: spec: ''
+    target_dir=$out/lib/rustlib/${triple}
+    mkdir -p $target_dir/lib
+    cp ${spec} $target_dir/target.json
+    RUSTFLAGS="-Zunstable-options -Cembed-bitcode=yes" CARGO_HOME=$PWD/cargo-home \
+      $out/bin/cargo build --offline --release --manifest-path sysroot/Cargo.toml \
+      --config 'source.crates-io.replace-with="vendor"' \
+      --config "source.vendor.directory=\"$out/lib/rustlib/src/rust/library/vendor\"" \
+      -Zbuild-std=core,alloc -Zbuild-std-features=compiler-builtins-mem \
+      --target ${triple} --target-dir sysroot-target
+    for crate in core alloc compiler_builtins; do
+      find sysroot-target/${triple}/release -name "lib$crate-*.r*" -exec cp {} $target_dir/lib/ \;
+    done
+  '';
 in
 pkgs.stdenv.mkDerivation {
   pname = "rust-nightly";
@@ -42,6 +61,13 @@ pkgs.stdenv.mkDerivation {
       patchShebangs $component/install.sh
       $component/install.sh --prefix=$out --disable-ldconfig
     done
+    ${lib.optionalString pkgs.stdenv.isLinux "autoPatchelf $out"}
+
+    export PATH=$out/bin:$PATH
+    mkdir -p sysroot/src
+    echo '#![no_std]' > sysroot/src/lib.rs
+    printf '[package]\nname = "sysroot"\nversion = "0.0.0"\nedition = "2024"\n' > sysroot/Cargo.toml
+    ${lib.concatStrings (lib.mapAttrsToList buildTarget customTargets)}
     runHook postInstall
   '';
 }

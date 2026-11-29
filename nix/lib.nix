@@ -30,10 +30,17 @@ rec {
       lib = pkgs.lib;
 
       archs = lib.unique (lib.concatMap (s: (socInfo s).archs) socs);
-      toolchainTargets = id: lib.unique (map (a: (archInfo a).triple)
-        (builtins.filter (a: (archInfo a).toolchain == id) archs));
+      nightlyArchs = builtins.filter (a: (archInfo a).toolchain == "nightly") archs;
+      isCustom = a: (archInfo a) ? target-spec;
 
-      nightly = import ./rust.nix { inherit pkgs; targets = toolchainTargets "nightly"; };
+      nightly = import ./rust.nix {
+        inherit pkgs;
+        targets = lib.unique (map (a: (archInfo a).triple) (builtins.filter (a: !isCustom a) nightlyArchs));
+        customTargets = lib.listToAttrs (map (a: lib.nameValuePair (archInfo a).triple
+          # On its own in the store, so that other changes do not rebuild the toolchain.
+          (builtins.path { path = src + "/crates/arch/${a}/${(archInfo a).target-spec}"; name = "target.json"; }))
+          (builtins.filter isCustom nightlyArchs));
+      };
       toolchains = (pkgs.formats.toml { }).generate "devkit-toolchains.toml" {
         nightly = { rustc = "${nightly}/bin/rustc"; rustdoc = "${nightly}/bin/rustdoc"; };
       };

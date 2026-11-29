@@ -5,13 +5,14 @@
 
 use core::fmt::{Arguments, Write};
 
-use soc_rp2040::uart::{Config, Uart};
+use soc_rp2040::uart::{Config, Uart, UartId};
 
-const UART: Uart = Uart::Uart0;
+const UART: UartId = UartId::Uart0;
 const CONFIG: Config = Config { tx: 0, rx: 1, baud_rate: 115_200 };
 
+/// Keeps the UART for good. Panics if it is in use.
 pub fn init() {
-    UART.init(&CONFIG);
+    core::mem::forget(Uart::new(UART, &CONFIG).unwrap());
 }
 
 /// Returns once the text is transmitted.

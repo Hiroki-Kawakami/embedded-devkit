@@ -15,10 +15,15 @@ pub fn release(f: impl FnOnce(&mut Reset)) {
     while RESETS.reset_done().read().0 & blocks.0 != blocks.0 {}
 }
 
+/// Puts the blocks that `f` sets in reset.
+pub fn hold(f: impl FnOnce(&mut Reset)) {
+    RESETS.reset().set_bits(f);
+}
+
 /// Resets the blocks that `f` sets, and releases them.
 pub fn cycle(f: impl FnOnce(&mut Reset)) {
     let mut blocks = Reset::default();
     f(&mut blocks);
-    RESETS.reset().set_bits(|w| *w = blocks);
+    hold(|w| *w = blocks);
     release(|w| *w = blocks);
 }

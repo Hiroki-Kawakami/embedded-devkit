@@ -11,6 +11,7 @@ INCLUDE memory.x
 ENTRY(Reset);
 EXTERN(__RESET_VECTOR);
 EXTERN(__EXCEPTIONS);
+EXTERN(__INTERRUPTS);
 
 SECTIONS
 {
@@ -21,6 +22,7 @@ SECTIONS
     LONG(_stack_start);
     KEEP(*(.vector_table.reset));
     KEEP(*(.vector_table.exceptions));
+    KEEP(*(.vector_table.interrupts));
   } > CODE
 
   .text : ALIGN(4)
