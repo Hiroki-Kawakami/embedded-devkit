@@ -1,7 +1,18 @@
 archs = ["armv6m"]
-host-tools = ["openocd"]
+host-tools = ["openocd", "picotool"]
 
-[openocd]
-interface = "interface/cmsis-dap.cfg"
-target = "target/rp2040.cfg"
-adapter-khz = 5000
+[memory]
+sram = { origin = 0x20000000, length = 0x42000 }
+flash = { origin = 0x10000000, xip = true }
+
+[boot-mode]
+xip = { code = "flash", data = "sram" }
+lrun = { code = "sram", data = "sram" }
+
+[bootloader]
+flash = { offset = 0x0, length = 0x4000 }
+sram = { offset = 0x3c000, length = 0x6000 }
+
+[config]
+boot-mode = { default = "xip" }
+flash-type = { values = ["generic", "w25q"], default = "generic" }

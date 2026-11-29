@@ -1,1 +1,7 @@
 soc = "rp2040"
+
+[memory]
+flash = { length = 0x200000 }
+
+[config]
+flash-type = "w25q"

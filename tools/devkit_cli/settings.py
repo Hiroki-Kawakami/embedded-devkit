@@ -5,7 +5,9 @@ import os
 import tomllib
 from pathlib import Path
 
+from . import generate
 from .error import Error
+from .platform import cfg_name
 
 CONFIG = ".cargo/config.toml"
 LINK = ".devkit"
@@ -27,24 +29,32 @@ def toml_value(value):
 
 class Settings:
     def __init__(self, project, name, target, platform):
-        r = platform.resolve(target.board)
+        r = platform.resolve(target)
         toolchain = toolchains().get(r.arch["toolchain"])
         if toolchain is None:
             raise Error(f"toolchain `{r.arch['toolchain']}` for soc `{r.soc_name}` is not in this devShell; "
                         f"add `{r.soc_name}` to the socs of mkShell")
 
         rustflags = []
-        for key, value in [("arch", r.arch_name), ("soc", r.soc_name), ("board", r.board_name)]:
-            rustflags += ["--cfg", f'devkit_{key}="{value}"']
-        for value in r.has:
-            rustflags += ["--cfg", f'devkit_has="{value}"']
+        cfgs = [("arch", r.arch_name), ("soc", r.soc_name), ("board", r.board_name)]
+        cfgs += [("has", value) for value in r.has]
+        cfgs += r.config.items()
+        for key, value in cfgs:
+            rustflags += ["--cfg", f'{cfg_name(key)}="{value}"']
         for cfg in platform.check_cfgs():
             rustflags += ["--check-cfg", cfg]
         rustflags += [f"-Clink-arg={arg}" for arg in r.arch.get("link-args", [])]
 
         self.name = name
+        self.platform = platform
+        self.resolved = r
         self.triple = r.arch["triple"]
-        self.target_dir = project.root / "target" / "devkit" / name
+        target = project.root / "target"
+        self.target_dir = target / "devkit" / name
+        self.bootloader_dir = target / "bootloader" / name
+        self.image_dir = target / "image" / name
+        # Not in target_dir: plain `cargo clean` would remove it.
+        self.generated_dir = target / "generated" / name
         self.rustc = toolchain["rustc"]
         self.rustdoc = toolchain["rustdoc"]
         self.rustflags = rustflags
@@ -65,22 +75,36 @@ class Settings:
             "",
             "[env]",
             f"DEVKIT_TARGET = {toml_value(self.name)}",
+            f"DEVKIT_GENERATED = {toml_value(self.generated_dir / 'app')}",
             "",
         ])
 
-    def runner(self):
-        return ["devkit", "load", self.name]
+    def generate(self):
+        r = self.resolved
+        generate.write(self.generated_dir / "app", r, generate.app_memory(r))
+        generate.write(self.generated_dir / "bootloader", r, generate.bootloader_memory(r))
 
-    def env(self):
+    def runner(self, *options):
+        return ["devkit", "runner", *options, self.name]
+
+    def env(self, *runner_options):
         triple = self.triple.upper().replace("-", "_").replace(".", "_")
         return {
-            f"CARGO_TARGET_{triple}_RUNNER": " ".join(self.runner()),
+            f"CARGO_TARGET_{triple}_RUNNER": " ".join(self.runner(*runner_options)),
             "CARGO_BUILD_TARGET": self.triple,
             "CARGO_BUILD_TARGET_DIR": str(self.target_dir),
             "CARGO_BUILD_RUSTC": self.rustc,
             "CARGO_BUILD_RUSTDOC": self.rustdoc,
             "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(self.rustflags),
             "DEVKIT_TARGET": self.name,
+            "DEVKIT_GENERATED": str(self.generated_dir / "app"),
+        }
+
+    def bootloader_env(self):
+        return {
+            **self.env(),
+            "CARGO_BUILD_TARGET_DIR": str(self.bootloader_dir),
+            "DEVKIT_GENERATED": str(self.generated_dir / "bootloader"),
         }
 
 

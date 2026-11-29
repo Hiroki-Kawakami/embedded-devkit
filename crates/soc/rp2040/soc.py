@@ -1,0 +1,121 @@
+# Flashing and running on the RP2040, over SWD (OpenOCD) or USB (picotool).
+import struct
+
+from devkit_cli import process
+from devkit_cli.error import Error
+from devkit_cli.image import Elf
+from devkit_cli.openocd import OpenOcd
+from devkit_cli.soc import Soc, flasher, runner
+
+# The boot ROM loads the first 256 bytes of the flash here: boot2 and its CRC.
+BOOT2_ADDRESS = 0x20041f00
+BOOT2_SIZE = 256
+
+
+PSM_WDSEL = 0x40010008
+PSM_ALL_BUT_OSCILLATORS = 0x1fffc
+WATCHDOG_CTRL = 0x40058000
+WATCHDOG_CTRL_TRIGGER = 0x80000000
+WATCHDOG_SCRATCH4 = 0x4005801c
+# In scratch 4, makes the boot ROM start the program that scratch 5 to 7 name
+# instead of the flash (RP2040 datasheet, 2.8.1.1).
+WATCHDOG_BOOT_MAGIC = 0xb007c0d3
+
+WAIT_LOOP = 0x20000000
+WAIT_LOOP_CODE = 0xe7fe
+
+
+def watchdog_reset(*scratch):
+    """OpenOCD commands that reset the whole chip from a halted state, with
+    `scratch` in the watchdog's scratch registers from 4 on. OpenOCD's `reset`
+    leaves the clocks and peripherals as the last program set them."""
+    return [
+        *(f"mww {WATCHDOG_SCRATCH4 + 4 * i:#x} {value:#x}" for i, value in enumerate(scratch)),
+        f"mww {PSM_WDSEL:#x} {PSM_ALL_BUT_OSCILLATORS:#x}",
+        # The reset interrupts this write, so it fails even when it works.
+        "echo {Resetting the chip; a failed memory write is expected}",
+        f"catch {{mww {WATCHDOG_CTRL:#x} {WATCHDOG_CTRL_TRIGGER:#x}}}",
+        "sleep 100",
+        'if {[rp2040.core0 curstate] ne "running"} {error "the chip did not reset"}',
+    ]
+
+
+def reset_to_wait_loop():
+    """OpenOCD commands that reset the whole chip and halt it before anything in
+    flash runs. A vector catch would not do: the reset clears it."""
+    entry = WAIT_LOOP | 1
+    return [
+        f"mwh {WAIT_LOOP:#x} {WAIT_LOOP_CODE:#x}",
+        *watchdog_reset(WATCHDOG_BOOT_MAGIC, entry ^ (-WATCHDOG_BOOT_MAGIC & 0xffffffff), 0x20042000, entry),
+        "halt",
+        f'if {{[dict get [get_reg pc] pc] != {WAIT_LOOP:#x}}} {{error "the chip did not stop in the wait loop"}}',
+    ]
+
+
+def crc32(data):
+    """The boot ROM's checksum of boot2: CRC-32/MPEG-2, unlike zlib's neither
+    bit-reversed nor inverted."""
+    crc = 0xffffffff
+    for byte in data:
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = (crc << 1 ^ (0x04c11db7 if crc & 0x80000000 else 0)) & 0xffffffff
+    return crc
+
+
+class Rp2040(Soc):
+    openocd = OpenOcd("interface/cmsis-dap.cfg", "target/rp2040.cfg", speed=5000)
+
+    def bootloader_image(self, elf):
+        boot2 = [s for s in elf.segments if s.address == BOOT2_ADDRESS]
+        program = [s for s in elf.segments if s.address != BOOT2_ADDRESS]
+        if len(boot2) != 1 or len(boot2[0].data) > BOOT2_SIZE - 4:
+            raise Error("the bootloader has no boot2, or one that is too large")
+        image = boot2[0].data.ljust(BOOT2_SIZE - 4, b"\0")
+        image += struct.pack("<I", crc32(image))
+
+        origin = self.resolved.bootloader_sram.origin
+        for segment in program:
+            image = image.ljust(BOOT2_SIZE + segment.address - origin, b"\0") + segment.data
+        return image
+
+    def swd_write(self, elf):
+        files = self.write_files(elf)
+        # Not `write_image erase`: OpenOCD erases 64 KB blocks, and a file would
+        # erase those written before it in the same block.
+        return [
+            "reset halt",
+            *(f"flash erase_address pad {address:#x} {path.stat().st_size:#x}" for address, path in files),
+            *(f"flash write_image {{{path}}} {address:#x} bin" for address, path in files),
+            *(f"verify_image {{{path}}} {address:#x} bin" for address, path in files),
+        ]
+
+    @flasher("swd")
+    def flash_swd(self, elf):
+        self.openocd.run(*self.swd_write(elf))
+
+    @runner("swd")
+    def run_swd(self, elf):
+        if self.boot_mode == "lrun":
+            # Reset needs only the PC. Bit 0 of the entry is the Thumb bit.
+            self.openocd.run("reset halt", *reset_to_wait_loop(),
+                             f"load_image {{{elf}}}", f"resume {Elf(elf).entry & ~1:#x}")
+        else:
+            self.openocd.run(*self.swd_write(elf), *watchdog_reset(0))
+
+    @flasher("usb")
+    def flash_usb(self, elf):
+        for address, path in self.write_files(elf):
+            try:
+                process.run(["picotool", "load", "-u", "-v", path, "-t", "bin", "-o", f"{address:#x}"])
+            except Error as e:
+                raise Error(f"{e}; the board has to be in BOOTSEL mode: "
+                            "hold its BOOTSEL button while connecting it to USB")
+
+    @runner("usb", default=True)
+    def run_usb(self, elf):
+        self.flash_usb(elf)
+        process.run(["picotool", "reboot"])
+
+
+SOC = Rp2040

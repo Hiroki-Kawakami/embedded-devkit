@@ -9,9 +9,22 @@ from .error import Error, check_keys
 
 KEYS = {
     "arch": ({"triple", "toolchain", "link-args"}, {"triple", "toolchain"}),
-    "soc": ({"archs", "has", "host-tools", "openocd"}, {"archs"}),
-    "board": ({"soc", "has"}, {"soc"}),
+    "soc": ({"archs", "has", "host-tools", "memory", "boot-mode", "bootloader", "config"},
+            {"archs", "memory", "boot-mode", "bootloader", "config"}),
+    "board": ({"soc", "has", "memory", "boot-mode", "config"}, {"soc"}),
 }
+
+
+@dataclass(frozen=True)
+class Memory:
+    name: str
+    origin: int
+    length: int
+    xip: bool = False
+
+    @property
+    def end(self):
+        return self.origin + self.length
 
 
 @dataclass
@@ -20,8 +33,57 @@ class Resolved:
     soc_name: str
     board_name: str
     arch: dict
-    soc: dict
     has: list
+    memory: dict
+    # Where the bootloader is stored, and what it uses while it runs.
+    bootloader_flash: Memory
+    bootloader_sram: Memory
+    # The rest of the flash: where the application image is stored.
+    app_flash: Memory
+    # The memories of the boot mode.
+    code: Memory
+    data: Memory
+    config: dict
+
+
+def merge(soc, board):
+    """The tables of `soc`, with those of `board` added or overriding single keys."""
+    merged = {name: dict(table) for name, table in soc.items()}
+    for name, table in board.items():
+        merged.setdefault(name, {}).update(table)
+    return merged
+
+
+def resolve_memory(tables):
+    memory = {}
+    for name, table in tables.items():
+        check_keys(f"memory `{name}`", table, {"origin", "length", "xip"}, required={"origin", "length"})
+        memory[name] = Memory(name, table["origin"], table["length"], table.get("xip", False))
+    return memory
+
+
+def resolve_config(soc, boot_modes, layers):
+    """Values of the items in the soc's [config], from its defaults and then
+    each (where, table) of `layers`."""
+    values, choices = {}, {}
+    for name, item in soc.items():
+        if name == "boot-mode":
+            check_keys(f"soc config `{name}`", item, {"default"})
+            choices[name] = sorted(boot_modes)
+        else:
+            check_keys(f"soc config `{name}`", item, {"values", "default"}, required={"values"})
+            choices[name] = item["values"]
+        if "default" in item:
+            values[name] = item["default"]
+    for where, table in layers:
+        check_keys(f"{where} config", table, choices)
+        values.update(table)
+    for name, allowed in choices.items():
+        if name not in values:
+            raise Error(f"config `{name}` is not set")
+        if values[name] not in allowed:
+            raise Error(f"config `{name}` is `{values[name]}`; expected one of {', '.join(allowed)}")
+    return values
 
 
 class Platform:
@@ -53,27 +115,69 @@ class Platform:
     def names(self, layer):
         return sorted(d.name for d in (self.crates() / layer).iterdir() if (d / f"{layer}.toml").is_file())
 
-    def resolve(self, board_name):
+    def resolve(self, target):
+        board_name = target.board
         board = self.load("board", board_name)
-        soc = self.load("soc", board["soc"])
+        soc_name = board["soc"]
+        soc = self.load("soc", soc_name)
         if len(soc["archs"]) != 1:
-            raise Error(f"soc `{board['soc']}` has several archs; choosing one is not supported yet")
+            raise Error(f"soc `{soc_name}` has several archs; choosing one is not supported yet")
         arch_name = soc["archs"][0]
         has = sorted(set(soc.get("has", [])) | set(board.get("has", [])))
-        return Resolved(arch_name, board["soc"], board_name, self.load("arch", arch_name), soc, has)
+
+        memory = resolve_memory(merge(soc["memory"], board.get("memory", {})))
+        boot_modes = merge(soc["boot-mode"], board.get("boot-mode", {}))
+        config = resolve_config(soc["config"], boot_modes, [
+            (f"board `{board_name}`", board.get("config", {})),
+            ("target", target.config),
+        ])
+
+        def find(where, name):
+            if name not in memory:
+                raise Error(f"{where}: no memory `{name}`")
+            return memory[name]
+
+        check_keys("bootloader", soc["bootloader"], {"flash", "sram"}, required={"flash", "sram"})
+        bootloader = {}
+        for name, table in soc["bootloader"].items():
+            check_keys(f"bootloader `{name}`", table, {"offset", "length"}, required={"offset", "length"})
+            whole = find("bootloader", name)
+            if table["offset"] + table["length"] > whole.length:
+                raise Error(f"bootloader `{name}` does not fit in memory `{name}`")
+            bootloader[name] = Memory(name, whole.origin + table["offset"], table["length"], whole.xip)
+        flash, app_start = memory["flash"], bootloader["flash"].end
+        app_flash = Memory("flash", app_start, flash.end - app_start, flash.xip)
+
+        mode = boot_modes[config["boot-mode"]]
+        where = f"boot-mode `{config['boot-mode']}`"
+        check_keys(where, mode, {"code", "data"}, required={"code", "data"})
+        code, data = find(where, mode["code"]), find(where, mode["data"])
+        if code.xip and code.name != app_flash.name:
+            raise Error(f"{where}: the application is stored in `{app_flash.name}`, not `{code.name}`")
+        if data.xip:
+            raise Error(f"{where}: memory `{data.name}` is not writable")
+
+        return Resolved(arch_name, soc_name, board_name, self.load("arch", arch_name), has, memory,
+                        bootloader["flash"], bootloader["sram"], app_flash, code, data, config)
 
     def check_cfgs(self):
         """`--check-cfg` values covering every arch, soc and board, so code for
         other targets does not warn."""
-        has = set()
+        cfgs = {layer: set(self.names(layer)) for layer in ("arch", "soc", "board")}
         for layer in ("soc", "board"):
-            for name in self.names(layer):
-                has.update(self.load(layer, name).get("has", []))
+            for name in cfgs[layer]:
+                data = self.load(layer, name)
+                cfgs.setdefault("has", set()).update(data.get("has", []))
+                cfgs.setdefault("boot-mode", set()).update(data.get("boot-mode", {}))
+                if layer == "soc":
+                    for item, table in data["config"].items():
+                        cfgs.setdefault(item, set()).update(table.get("values", []))
 
-        def values(names):
-            return ", ".join(f'"{n}"' for n in sorted(names))
+        def quoted(values):
+            return ", ".join(f'"{v}"' for v in sorted(values))
 
-        cfgs = [f"cfg(devkit_{layer}, values({values(self.names(layer))}))" for layer in ("arch", "soc", "board")]
-        if has:
-            cfgs.append(f"cfg(devkit_has, values({values(has)}))")
-        return cfgs
+        return [f"cfg({cfg_name(name)}, values({quoted(values)}))" for name, values in cfgs.items() if values]
+
+
+def cfg_name(name):
+    return "devkit_" + name.replace("-", "_")

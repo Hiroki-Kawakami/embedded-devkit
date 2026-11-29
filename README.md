@@ -39,14 +39,37 @@ devkit = { path = ".devkit/devkit" }
 | `targets` | list the targets |
 | `switch [target]` | write `.cargo/config.toml` for the target, so plain `cargo` and rust-analyzer build it |
 | `build [target] [cargo args]` | `cargo build` for the target (default: the switched one, else `default`), leaving the switched target as it is |
-| `run [target] [cargo args]` | `cargo run`: build, load the image into RAM over the debug probe and start it |
-| `load <target> <elf>` | load and start an ELF; the cargo runner of every target, so plain `cargo run` works after `switch` |
+| `run [target] [--runner R] [cargo args]` | `cargo run`: build, then start it with a runner |
+| `flash [target] [--runner R] [cargo args]` | build, then write it to flash without starting it |
 
-On the RP2040 the debug probe is a CMSIS-DAP adapter (a Pico running
-Raspberry Pi's debugprobe firmware), driven by OpenOCD.
+A runner is a way to run an application on the SoC. `runner = "<name>"` in a
+target of `devkit.toml` changes its default, also for plain `cargo run` after
+`switch`. The RP2040 has:
+
+| runner | does |
+|---|---|
+| `usb` (default) | writes to flash with picotool and reboots; the board has to be in BOOTSEL mode |
+| `swd` | `xip`: writes to flash with OpenOCD and resets; `lrun`: loads into SRAM, leaving the flash as it is |
+
+`swd` needs a CMSIS-DAP adapter (a Pico running Raspberry Pi's debugprobe
+firmware).
+
+A target's `config` sets the items that the SoC defines in its `soc.toml`:
+
+```toml
+[targets.pico]
+board = "pico"
+config = { boot-mode = "lrun" }
+```
+
+| item | values |
+|---|---|
+| `boot-mode` | `xip` (default): code executes in place from flash; `lrun`: the bootloader loads the application into SRAM and runs it there |
+| `flash-type` (RP2040) | set by the board. `w25q`: quad reads of Winbond W25Q; `generic`: slow reads that work with any flash |
 
 Code branches on the target with `devkit_arch`, `devkit_soc`, `devkit_board`
-and `devkit_has` cfgs, e.g. `#[cfg(devkit_soc = "rp2040")]`.
+and `devkit_has` cfgs, e.g. `#[cfg(devkit_soc = "rp2040")]`, and on the config
+items likewise: `#[cfg(devkit_boot_mode = "xip")]`.
 
 `.devkit`, `.cargo/config.toml` and `target/` are generated; keep them out of
 git.

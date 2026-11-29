@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * Section layout for ARMv6-M. The SoC's memory.x defines the CODE and RAM
- * regions and _stack_start.
+ * Section layout for ARMv6-M. memory.x, generated for the target, defines the
+ * CODE and RAM regions and _stack_start.
  */
 
 INCLUDE memory.x

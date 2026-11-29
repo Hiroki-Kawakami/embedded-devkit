@@ -11,6 +11,8 @@ FILE = "devkit.toml"
 @dataclass
 class Target:
     board: str
+    runner: str | None
+    config: dict
 
 
 class Project:
@@ -33,8 +35,8 @@ class Project:
         check_keys(path, data, {"default", "targets"})
         targets = {}
         for name, t in data.get("targets", {}).items():
-            check_keys(f"{path}: target `{name}`", t, {"board"}, required={"board"})
-            targets[name] = Target(board=t["board"])
+            check_keys(f"{path}: target `{name}`", t, {"board", "runner", "config"}, required={"board"})
+            targets[name] = Target(t["board"], t.get("runner"), t.get("config", {}))
         default = data.get("default")
         if default is not None and default not in targets:
             raise Error(f"{path}: default target `{default}` is not defined")

@@ -2,3 +2,4 @@ default = "pico"
 
 [targets.pico]
 board = "pico"
+runner = "swd"
