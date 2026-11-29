@@ -38,7 +38,7 @@ rec {
         nightly = { rustc = "${nightly}/bin/rustc"; rustdoc = "${nightly}/bin/rustdoc"; };
       };
 
-      hostTools = { "probe-rs" = pkgs.probe-rs-tools; };
+      hostTools = { "openocd" = pkgs.openocd; };
       tools = map (t: hostTools.${t}) (lib.unique (lib.concatMap (s: (socInfo s).host-tools or [ ]) socs));
     in
     pkgs.mkShell {

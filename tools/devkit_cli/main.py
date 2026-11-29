@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 
+from . import load as loader
 from . import settings
 from .error import Error
 from .platform import Platform
@@ -17,7 +18,10 @@ project (the nearest devkit.toml):
   switch  [target]                write .cargo/config.toml for the target, so
                                   plain cargo and rust-analyzer build it
   build   [target] [cargo args]   cargo build for the target, leaving the
-                                  switched target as it is"""
+                                  switched target as it is
+  run     [target] [cargo args]   cargo run: build, load into the target's RAM
+                                  over the debug probe and start it
+  load    <target> <elf>          load and start an ELF (cargo's runner)"""
 
 
 def split_target(args):
@@ -46,12 +50,17 @@ def switch(project, name):
     return 0
 
 
-def build(project, name, cargo_args):
+def cargo(project, command, name, cargo_args):
     platform = Platform.from_env()
     name, target = project.target(name or settings.active(project))
     s = Settings(project, name, target, platform)
     settings.link_crates(project, platform)
-    return subprocess.run(["cargo", "build", *cargo_args], cwd=project.root, env={**os.environ, **s.env()}).returncode
+    return subprocess.run(["cargo", command, *cargo_args], cwd=project.root, env={**os.environ, **s.env()}).returncode
+
+
+def load(project, name, elf):
+    name, target = project.target(name)
+    return loader.load(Platform.from_env().resolve(target.board), elf)
 
 
 def run(args):
@@ -73,9 +82,13 @@ def run(args):
         if len(rest) > 1:
             raise Error("usage: devkit switch [target]")
         return switch(Project.find(dir), rest[0] if rest else None)
-    if command == "build":
+    if command in ("build", "run"):
         name, cargo_args = split_target(rest)
-        return build(Project.find(dir), name, cargo_args)
+        return cargo(Project.find(dir), command, name, cargo_args)
+    if command == "load":
+        if len(rest) < 2:
+            raise Error("usage: devkit load <target> <elf>")
+        return load(Project.find(dir), rest[0], rest[1])
     if command in ("help", "-h", "--help"):
         print(USAGE)
         return 0

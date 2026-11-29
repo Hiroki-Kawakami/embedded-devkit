@@ -1,2 +1,7 @@
 archs = ["armv6m"]
-host-tools = ["probe-rs"]
+host-tools = ["openocd"]
+
+[openocd]
+interface = "interface/cmsis-dap.cfg"
+target = "target/rp2040.cfg"
+adapter-khz = 5000

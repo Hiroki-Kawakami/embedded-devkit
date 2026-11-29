@@ -61,14 +61,20 @@ class Settings:
             "",
             f"[target.{toml_value(self.triple)}]",
             f"rustflags = {toml_value(self.rustflags)}",
+            f"runner = {toml_value(self.runner())}",
             "",
             "[env]",
             f"DEVKIT_TARGET = {toml_value(self.name)}",
             "",
         ])
 
+    def runner(self):
+        return ["devkit", "load", self.name]
+
     def env(self):
+        triple = self.triple.upper().replace("-", "_").replace(".", "_")
         return {
+            f"CARGO_TARGET_{triple}_RUNNER": " ".join(self.runner()),
             "CARGO_BUILD_TARGET": self.triple,
             "CARGO_BUILD_TARGET_DIR": str(self.target_dir),
             "CARGO_BUILD_RUSTC": self.rustc,

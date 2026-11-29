@@ -9,7 +9,7 @@ from .error import Error, check_keys
 
 KEYS = {
     "arch": ({"triple", "toolchain", "link-args"}, {"triple", "toolchain"}),
-    "soc": ({"archs", "has", "host-tools"}, {"archs"}),
+    "soc": ({"archs", "has", "host-tools", "openocd"}, {"archs"}),
     "board": ({"soc", "has"}, {"soc"}),
 }
 
@@ -20,6 +20,7 @@ class Resolved:
     soc_name: str
     board_name: str
     arch: dict
+    soc: dict
     has: list
 
 
@@ -59,7 +60,7 @@ class Platform:
             raise Error(f"soc `{board['soc']}` has several archs; choosing one is not supported yet")
         arch_name = soc["archs"][0]
         has = sorted(set(soc.get("has", [])) | set(board.get("has", [])))
-        return Resolved(arch_name, board["soc"], board_name, self.load("arch", arch_name), has)
+        return Resolved(arch_name, board["soc"], board_name, self.load("arch", arch_name), soc, has)
 
     def check_cfgs(self):
         """`--check-cfg` values covering every arch, soc and board, so code for

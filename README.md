@@ -39,6 +39,11 @@ devkit = { path = ".devkit/devkit" }
 | `targets` | list the targets |
 | `switch [target]` | write `.cargo/config.toml` for the target, so plain `cargo` and rust-analyzer build it |
 | `build [target] [cargo args]` | `cargo build` for the target (default: the switched one, else `default`), leaving the switched target as it is |
+| `run [target] [cargo args]` | `cargo run`: build, load the image into RAM over the debug probe and start it |
+| `load <target> <elf>` | load and start an ELF; the cargo runner of every target, so plain `cargo run` works after `switch` |
+
+On the RP2040 the debug probe is a CMSIS-DAP adapter (a Pico running
+Raspberry Pi's debugprobe firmware), driven by OpenOCD.
 
 Code branches on the target with `devkit_arch`, `devkit_soc`, `devkit_board`
 and `devkit_has` cfgs, e.g. `#[cfg(devkit_soc = "rp2040")]`.
