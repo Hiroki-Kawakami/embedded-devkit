@@ -5,21 +5,30 @@ from dataclasses import replace
 from .image import HEADER_SIZE
 
 
+# What the kernel needs besides the interrupt stacks of the other cores, and
+# some for the application.
+MIN_HEAP = 0x1000
+
+
 def app_memory(resolved):
-    """The code and data memories the application is linked to."""
-    code = resolved.code
+    """The code and data memories the application is linked to, and the sizes
+    of its main stack, its interrupt stack and the smallest heap it can have."""
+    code, config = resolved.code, resolved.config
     if code.xip:
         flash = resolved.app_flash
         code = replace(flash, origin=flash.origin + HEADER_SIZE, length=flash.length - HEADER_SIZE)
-    return code, resolved.data
+    interrupt_stack = config["interrupt-stack-size"]
+    heap = MIN_HEAP + (config["cores"] - 1) * interrupt_stack
+    return code, resolved.data, config["main-stack-size"], interrupt_stack, heap
 
 
 def bootloader_memory(resolved):
-    """The same for the bootloader, which runs from RAM."""
-    return resolved.bootloader_sram, resolved.bootloader_sram
+    """The same for the bootloader, which runs from RAM. It has no heap, and
+    only one stack, which takes what is left."""
+    return resolved.bootloader_sram, resolved.bootloader_sram, 0, 0, 0
 
 
-def memory_x(code, data):
+def memory_x(code, data, main_stack, interrupt_stack, heap):
     lines = ["MEMORY", "{"]
     for memory in dict.fromkeys((code, data)):
         lines.append(f"  {memory.name} : ORIGIN = {memory.origin:#x}, LENGTH = {memory.length:#x}")
@@ -29,7 +38,9 @@ def memory_x(code, data):
         f'REGION_ALIAS("CODE", {code.name});',
         f'REGION_ALIAS("RAM", {data.name});',
         "",
-        f"_stack_start = ORIGIN({data.name}) + LENGTH({data.name});",
+        f"_main_stack_size = {main_stack:#x};",
+        f"_interrupt_stack_size = {interrupt_stack:#x};",
+        f"_min_heap_size = {heap:#x};",
         "",
     ]
     return "\n".join(lines)

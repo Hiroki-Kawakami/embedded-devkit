@@ -54,8 +54,7 @@ fn __devkit_atomic_unlock() {
     unlock(ATOMIC_LOCK);
 }
 
-#[unsafe(no_mangle)]
-fn __devkit_critical_enter() -> bool {
+pub(crate) fn critical_enter() -> bool {
     let on = interrupt::is_on();
     loop {
         interrupt::turn_off();
@@ -72,8 +71,9 @@ fn __devkit_critical_enter() -> bool {
     }
 }
 
-#[unsafe(no_mangle)]
-fn __devkit_critical_exit(on: bool) {
+/// # Safety
+/// As for `Platform::critical_exit`.
+pub(crate) unsafe fn critical_exit(on: bool) {
     let depth = unsafe { &mut *DEPTH.0[SIO.cpuid().read() as usize].get() };
     *depth -= 1;
     if *depth == 0 {

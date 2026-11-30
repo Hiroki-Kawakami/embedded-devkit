@@ -5,5 +5,13 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[features]
+# Adds `thread::stats()`. Without it, nothing is counted.
+sched-stats = []
+
 [dependencies]
 devkit-log = { path = "../log" }
+
+# The cfg is from the CLI, which the unit tests do without.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(devkit_cores, values("1", "2"))'] }

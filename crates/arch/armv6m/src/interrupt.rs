@@ -17,6 +17,7 @@ const ICER: Reg<u32, RW> = unsafe { Reg::new(0xe000_e180) };
 const ISPR: Reg<u32, RW> = unsafe { Reg::new(0xe000_e200) };
 const ICPR: Reg<u32, RW> = unsafe { Reg::new(0xe000_e280) };
 const IPR: usize = 0xe000_e400;
+const VTOR: Reg<usize, RW> = unsafe { Reg::new(0xe000_ed08) };
 
 const FIRST_EXCEPTION: usize = 16;
 
@@ -44,9 +45,25 @@ pub unsafe fn turn_on() {
 /// The interrupt being handled, unless it is an exception or none.
 #[inline(always)]
 pub fn current() -> Option<usize> {
+    ipsr().checked_sub(FIRST_EXCEPTION)
+}
+
+/// Whether an interrupt or exception is being handled.
+#[inline(always)]
+pub fn is_handling() -> bool {
+    ipsr() != 0
+}
+
+#[inline(always)]
+fn ipsr() -> usize {
     let ipsr: usize;
     unsafe { asm!("mrs {}, IPSR", out(reg) ipsr, options(nomem, nostack, preserves_flags)) };
-    (ipsr & 0x3f).checked_sub(FIRST_EXCEPTION)
+    ipsr & 0x3f
+}
+
+/// The address of the vector table, for another core to use, too.
+pub fn vector_table() -> usize {
+    VTOR.read()
 }
 
 /// # Safety

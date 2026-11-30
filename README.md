@@ -65,14 +65,37 @@ config = { boot-mode = "lrun" }
 | item | values |
 |---|---|
 | `boot-mode` | `xip` (default): code executes in place from flash; `lrun`: the bootloader loads the application into SRAM and runs it there |
+| `cores` | how many cores run threads: 1 or 2 (default) |
+| `main-stack-size` | stack of `main`, in bytes (default: 8192) |
+| `interrupt-stack-size` | stack for interrupt handlers of each core, in bytes (default: 2048) |
 | `flash-type` (RP2040) | set by the board. `w25q`: quad reads of Winbond W25Q; `generic`: slow reads that work with any flash |
 | `sys-clock-hz` (RP2040) | clk_sys, 48 to 133 MHz (default: 125 MHz). The build fails if the PLL cannot make it from the crystal |
 | `xosc-hz` (RP2040) | set by the board: the frequency of its crystal |
 
 Code branches on the target with `devkit_arch`, `devkit_soc`, `devkit_board`
 and `devkit_has` cfgs, e.g. `#[cfg(devkit_soc = "rp2040")]`, and on the config
-items likewise: `#[cfg(devkit_boot_mode = "xip")]`. Integer items are constants
-instead: `devkit::soc::config::SYS_CLOCK_HZ`.
+items likewise: `#[cfg(devkit_boot_mode = "xip")]`. Integer items are constants:
+`devkit::soc::config::SYS_CLOCK_HZ`. Those that are a choice of integers are
+both: `#[cfg(devkit_cores = "2")]` and `devkit::soc::config::CORES`.
+
+`main` is the first thread of a preemptive kernel. `devkit::thread` has threads
+as `std::thread` does, with priorities from 0 to 31 (default: 5), optional
+pinning to a core, and stacks of 4096 bytes by default. `devkit::sync` has
+`Mutex` and `RwLock`, with priority inheritance (not from readers), and
+`Semaphore`, `channel`, `OnceLock` and `LazyLock`. Interrupt handlers may
+unpark threads, give semaphores and `try_send` to channels.
+
+`alloc` uses the heap, which takes the RAM that is left. Memory with certain
+properties comes from `devkit::heap::Caps`, as in `Vec::new_in(Caps::DMA)`.
+Allocate only in threads, with interrupts on; memory may be freed anywhere. The
+board may add memory with `heap::add_region`.
+
+A stack that overflows stops the program with a message. A function whose frame
+is so large that it skips the 32 bytes that are guarded can overwrite other
+memory first.
+
+The `sched-stats` feature of `devkit` adds `thread::stats()`, which tells how
+often and for how long each thread ran, among others.
 
 `devkit::error!`, `warn!`, `info!`, `debug!` and `trace!` log to the board's
 console, as do panics. `debug!` and `trace!` are dropped until

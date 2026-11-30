@@ -10,6 +10,7 @@
 
 mod atomic;
 pub mod interrupt;
+pub mod thread;
 
 unsafe extern "C" {
     fn Reset() -> !;
@@ -30,7 +31,7 @@ static __RESET_VECTOR: unsafe extern "C" fn() -> ! = Reset;
 #[used]
 static __EXCEPTIONS: [Option<unsafe extern "C" fn()>; 14] = [
     Some(default_handler), // NMI
-    Some(default_handler), // HardFault
+    Some(thread::HardFault),
     None,
     None,
     None,
@@ -41,7 +42,7 @@ static __EXCEPTIONS: [Option<unsafe extern "C" fn()>; 14] = [
     Some(default_handler), // SVCall
     None,
     None,
-    Some(default_handler), // PendSV
+    Some(thread::PendSV),
     Some(default_handler), // SysTick
 ];
 

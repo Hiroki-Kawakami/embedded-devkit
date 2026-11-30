@@ -9,11 +9,14 @@
 
 mod atomic;
 pub mod clocks;
+mod cores;
 pub mod gpio;
 pub mod interrupt;
+mod platform;
 pub mod regs;
 mod resets;
 mod sync;
+mod time;
 pub mod uart;
 
 pub use atomic::AtomicBits;
@@ -27,4 +30,6 @@ pub mod config {
 pub fn init() {
     sync::init();
     clocks::init();
+    time::init();
+    platform::init_heap();
 }

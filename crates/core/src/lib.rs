@@ -4,10 +4,21 @@
  */
 
 #![cfg_attr(not(test), no_std)]
+#![feature(allocator_ext)]
 
+extern crate alloc;
+
+mod bitflags;
 pub mod claim;
+pub mod heap;
+pub mod platform;
 pub mod reg;
 pub mod sync;
+pub mod thread;
+pub mod time;
+mod zeroable;
+
+pub use zeroable::Zeroable;
 
 /// Makes `$main` (a `fn() -> !`) the program's entry point, with nothing
 /// initialized but its memory.
@@ -25,6 +36,7 @@ macro_rules! raw_entry {
 #[cfg(all(target_os = "none", not(test)))]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
+    thread::kernel::stop();
     devkit_log::write(format_args!("{info}\n"));
     loop {
         core::hint::spin_loop();

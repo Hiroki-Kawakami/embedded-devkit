@@ -39,7 +39,7 @@ class Settings:
         rustflags = ["-Zunstable-options"] if "target-spec" in r.arch else []
         cfgs =[("arch", r.arch_name), ("soc", r.soc_name), ("board", r.board_name)]
         cfgs += [("has", value) for value in r.has]
-        cfgs += [(name, value) for name, value in r.config.items() if isinstance(value, str)]
+        cfgs += [(name, r.config[name]) for name in r.choices]
         for key, value in cfgs:
             rustflags += ["--cfg", f'{cfg_name(key)}="{value}"']
         for cfg in platform.check_cfgs():

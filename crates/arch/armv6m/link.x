@@ -3,10 +3,16 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * Section layout for ARMv6-M. memory.x, generated for the target, defines the
- * CODE and RAM regions and _stack_start.
+ * CODE and RAM regions, and the sizes of the stacks at the end of RAM and of
+ * the smallest heap between them and .bss.
  */
 
 INCLUDE memory.x
+
+/* Multiples of the size of the MPU's subregions, which guard the stacks. */
+_interrupt_stack_start = ORIGIN(RAM) + LENGTH(RAM);
+_stack_start = (_interrupt_stack_start - _interrupt_stack_size) & ~31;
+_heap_end = (_stack_start - _main_stack_size) & ~31;
 
 ENTRY(Reset);
 EXTERN(__RESET_VECTOR);
@@ -53,6 +59,7 @@ SECTIONS
     . = ALIGN(4);
     __ebss = .;
   } > RAM
+  _heap_start = ALIGN(8);
 
   /DISCARD/ :
   {
@@ -60,3 +67,5 @@ SECTIONS
     *(.ARM.extab .ARM.extab.*);
   }
 }
+
+ASSERT(_heap_start + _min_heap_size <= _heap_end, "no RAM is left for the heap: use less, or reduce main-stack-size or interrupt-stack-size");

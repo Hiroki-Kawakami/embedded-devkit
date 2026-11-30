@@ -1,0 +1,586 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * Runs what `Sched` decides on the hardware.
+ */
+
+use alloc::sync::Arc;
+use core::alloc::{Allocator, Layout};
+use core::cell::{Cell, UnsafeCell};
+use core::fmt::Arguments;
+use core::mem::ManuallyDrop;
+use core::ptr::{self, NonNull};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
+
+#[cfg(feature = "sched-stats")]
+use super::counters::{CoreCounters, ThreadCounters};
+use super::sched::{self, ANY_CORE, NO_SLOT, Node, Requests, Switch};
+use super::{DEFAULT_PRIORITY, Inheritance, Name, SpawnError, ThreadId};
+use crate::heap::{self, Caps};
+use crate::platform::{self, STACK_ALIGN, STACK_GUARD};
+use crate::sync::{Spinlock, critical};
+
+pub const CORES: usize = if cfg!(devkit_cores = "1") { 1 } else { 2 };
+const GROUPS: usize = if CORES == 1 { 1 } else { CORES + 1 };
+
+type Sched = sched::Sched<CORES, GROUPS>;
+
+static SCHED: Spinlock<Sched> = Spinlock::new(Sched::new());
+
+static RUNNING: [AtomicU32; CORES] = [const { AtomicU32::new(ThreadId::NONE.bits()) }; CORES];
+static IDLE: [AtomicPtr<Tcb>; CORES] = [const { AtomicPtr::new(ptr::null_mut()) }; CORES];
+static INTERRUPT_STACKS: [AtomicUsize; CORES] = [const { AtomicUsize::new(0) }; CORES];
+
+// The bits of `notify`. Each is for one kind of waiting, which clears it.
+const LOCK: u8 = 1 << 0;
+pub(super) const PARK: u8 = 1 << 1;
+pub(super) const JOIN: u8 = 1 << 2;
+
+/// What stacks are filled with, to tell how much was used. If it is gone right
+/// after the guard, the stack has overflowed.
+const FILL: u32 = 0xa5a5_a5a5;
+const IDLE_STACK: usize = 176;
+/// How close to its limit a stack pointer makes an overflow likely.
+const NEAR_LIMIT: usize = 128;
+
+#[derive(Clone, Copy)]
+struct Stack {
+    /// The stack starts at the next multiple of `STACK_GUARD`. The heap is not
+    /// asked to align it, as it could not reuse freed stacks then.
+    block: usize,
+    end: usize,
+    /// `None` if it is not from the heap.
+    caps: Option<Caps>,
+}
+
+impl Stack {
+    fn layout(size: usize) -> Option<Layout> {
+        Layout::from_size_align(size, STACK_ALIGN).ok()
+    }
+
+    fn new(size: usize, caps: Caps) -> Option<Self> {
+        let block = caps.allocate(Self::layout(size)?).ok()?.cast::<u8>();
+        let usable = unsafe { heap::usable_size(block) };
+        let block = block.as_ptr().expose_provenance();
+        let stack = Self { block, end: (block + usable) & !(STACK_ALIGN - 1), caps: Some(caps) };
+        unsafe { stack.fill(stack.end) };
+        Some(stack)
+    }
+
+    unsafe fn free(&self) {
+        if let (Some(caps), Some(layout)) = (self.caps, Self::layout(self.end - self.block)) {
+            unsafe { caps.deallocate(NonNull::new_unchecked(ptr::with_exposed_provenance_mut(self.block)), layout) };
+        }
+    }
+
+    fn start(&self) -> usize {
+        self.block.next_multiple_of(STACK_GUARD)
+    }
+
+    // Volatile, as the compiler does not know that this is a stack.
+    unsafe fn fill(&self, end: usize) {
+        for address in (self.start()..end).step_by(size_of::<u32>()) {
+            unsafe { ptr::with_exposed_provenance_mut::<u32>(address).write_volatile(FILL) };
+        }
+    }
+
+    fn unused(&self) -> usize {
+        let words = (self.start() + STACK_GUARD..self.end).step_by(size_of::<u32>());
+        words.take_while(|&address| is_filled(address)).count() * size_of::<u32>()
+    }
+
+    fn has_overflowed(&self, sp: usize) -> bool {
+        let limit = self.start() + STACK_GUARD;
+        sp < limit || !is_filled(limit)
+    }
+}
+
+fn is_filled(address: usize) -> bool {
+    unsafe { ptr::with_exposed_provenance::<u32>(address).read_volatile() == FILL }
+}
+
+/// A thread, or the idle loop of a core. Kept by the scheduler until the
+/// thread ends, and by each `Thread`.
+#[repr(C)]
+pub struct Tcb {
+    /// First, as the scheduler points to it.
+    node: UnsafeCell<Node>,
+    /// `NONE` for an idle loop.
+    id: Cell<ThreadId>,
+    /// While it does not run.
+    sp: Cell<usize>,
+    stack: Stack,
+    pub(super) name: Name,
+}
+
+// `id` is set before the thread starts, `node` and `sp` belong to the
+// scheduler.
+unsafe impl Send for Tcb {}
+unsafe impl Sync for Tcb {}
+
+pub(super) type TcbRef = Arc<Tcb, Caps>;
+
+impl Tcb {
+    fn new(name: Name, node: Node, stack: Stack) -> Result<TcbRef, SpawnError> {
+        let tcb = Self {
+            node: UnsafeCell::new(node),
+            id: Cell::new(ThreadId::NONE),
+            sp: Cell::new(stack.end),
+            stack,
+            name,
+        };
+        Arc::try_new_in(tcb, Caps::INTERNAL).map_err(|_| {
+            unsafe { stack.free() };
+            SpawnError::NoMemory
+        })
+    }
+
+    fn into_raw(this: TcbRef) -> *mut Self {
+        Arc::into_raw_with_allocator(this).0.cast_mut()
+    }
+
+    unsafe fn from_raw(this: *const Self) -> TcbRef {
+        unsafe { Arc::from_raw_in(this, Caps::INTERNAL) }
+    }
+
+    pub(super) fn id(&self) -> ThreadId {
+        self.id.get()
+    }
+
+    pub(super) fn base_priority(&self) -> u8 {
+        critical(|| unsafe { (*self.node.get()).inheritance.base })
+    }
+
+    pub(super) fn set_base_priority(&self, priority: u8) {
+        critical(|| unsafe {
+            (*self.node.get()).inheritance.base = priority;
+            crate::sync::priority_changed(self.id());
+        });
+    }
+
+    pub(super) fn affinity(&self) -> Option<u32> {
+        let affinity = critical(|| unsafe { (*self.node.get()).affinity() });
+        (affinity != ANY_CORE).then_some(affinity as u32)
+    }
+
+    pub(super) fn unused_stack(&self) -> usize {
+        if with(|sched, _, _| sched.find(self.id()).is_some()) { self.stack.unused() } else { 0 }
+    }
+}
+
+/// Runs `f` with the calling core and the time, and then follows the requests.
+fn with<R>(f: impl FnOnce(&mut Sched, usize, u64) -> R) -> R {
+    SCHED.with(|sched| {
+        let here = platform::core();
+        let out = f(sched, here, platform::now());
+        let Requests { switch, alarm } = core::mem::take(&mut sched.requests);
+        if switch & 1 << here != 0 {
+            platform::request_switch();
+        }
+        if alarm & 1 << here != 0 {
+            platform::set_alarm(sched.next_event(here));
+        }
+        for core in (0..CORES).filter(|&core| core != here && (switch | alarm) & 1 << core != 0) {
+            #[cfg(feature = "sched-stats")]
+            sched.count_interrupt(here);
+            platform::interrupt_core(core);
+        }
+        out
+    })
+}
+
+#[cfg(feature = "sched-stats")]
+pub(super) fn core_counters(core: usize) -> CoreCounters {
+    with(|sched, _, now| sched.core_counters(core, now))
+}
+
+#[cfg(feature = "sched-stats")]
+pub(super) fn thread_counters(slot: u8) -> Option<(Name, u8, ThreadCounters)> {
+    with(|sched, _, now| {
+        if slot as usize >= sched.capacity() {
+            return None;
+        }
+        let (node, counters) = sched.thread_counters(slot, now)?;
+        let tcb = unsafe { &*node.cast::<Tcb>() };
+        Some((tcb.name, unsafe { (*node).inheritance.base }, counters))
+    })
+}
+
+/// `None` until the kernel runs.
+fn current<'a>() -> Option<&'a Tcb> {
+    unsafe { platform::current().cast::<Tcb>().as_ref() }
+}
+
+pub(super) fn current_ref() -> TcbRef {
+    let tcb = current().expect("the kernel is not running");
+    let tcb = ManuallyDrop::new(unsafe { Tcb::from_raw(tcb) });
+    Arc::clone(&tcb)
+}
+
+pub(crate) fn current_id() -> ThreadId {
+    current().map_or(ThreadId::MAIN, Tcb::id)
+}
+
+/// With what it inherits.
+pub(crate) fn current_priority() -> u8 {
+    current().map_or(DEFAULT_PRIORITY, |tcb| critical(|| unsafe { (*tcb.node.get()).priority }))
+}
+
+/// Inside the critical section. `None` if the thread has ended.
+pub(crate) fn with_inheritance<R>(id: ThreadId, f: impl FnOnce(&mut Inheritance) -> R) -> Option<R> {
+    with(|sched, _, _| sched.find(id).map(|node| f(&mut node.inheritance)))
+}
+
+/// Inside the critical section. Makes the priority of the thread what it
+/// inherits, and returns what it is blocked with if that is another than
+/// before.
+pub(crate) fn update_priority(id: ThreadId) -> Option<NonNull<()>> {
+    with(|sched, here, now| {
+        let node = sched.find(id)?;
+        let (priority, blocked) = (node.inheritance.priority(), node.inheritance.blocked);
+        if priority == node.priority {
+            return None;
+        }
+        sched.set_priority(id, priority, here, now);
+        NonNull::new(blocked)
+    })
+}
+
+pub(crate) fn is_idle() -> bool {
+    current().is_some_and(|tcb| tcb.id() == ThreadId::NONE)
+}
+
+pub(crate) fn runs_elsewhere(id: ThreadId) -> bool {
+    CORES > 1 && id != ThreadId::NONE && RUNNING.iter().any(|r| r.load(Ordering::Relaxed) == id.bits())
+}
+
+/// Returns false at `deadline`, and true after `wake_locker`, perhaps of an
+/// earlier wait.
+pub(crate) fn wait_for_lock(deadline: u64) -> bool {
+    wait(LOCK, deadline) != 0
+}
+
+pub(crate) fn wake_locker(id: ThreadId) {
+    notify(id, LOCK);
+}
+
+/// Waits until the calling thread is notified of some of `bits`, which it
+/// returns, or until `deadline`. What it was notified of before counts, too.
+pub(super) fn wait(bits: u8, deadline: u64) -> u8 {
+    assert!(platform::can_wait(), "waited in an interrupt handler or with interrupts off");
+    loop {
+        // The switch takes place at the end of `with`, or shortly after.
+        if let Some(taken) = with(|sched, here, now| sched.wait(here, bits, deadline, now)) {
+            return taken;
+        }
+    }
+}
+
+pub(super) fn notify(id: ThreadId, bits: u8) {
+    with(|sched, here, now| sched.notify(id, bits, here, now));
+}
+
+pub(super) fn yield_now() {
+    assert!(platform::can_wait(), "yielded in an interrupt handler or with interrupts off");
+    with(|sched, here, _| sched.yield_now(here));
+}
+
+/// Nothing that has to be dropped may be left on the stack.
+pub(super) fn exit() -> ! {
+    with(|sched, here, _| sched.exit(here));
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+fn make_room() -> Result<(), SpawnError> {
+    loop {
+        let (is_full, capacity) = with(|sched, _, _| (sched.is_full(), sched.capacity()));
+        if !is_full {
+            return Ok(());
+        }
+        let larger = Sched::larger(capacity).ok_or(SpawnError::TooManyThreads)?;
+        let block = Caps::INTERNAL.allocate(Sched::tables_layout(larger)).map_err(|_| SpawnError::NoMemory)?;
+        let (unused, capacity) = with(|sched, _, _| unsafe { sched.grow(block.cast().as_ptr(), larger) });
+        if let Some(unused) = NonNull::new(unused) {
+            unsafe { Caps::INTERNAL.deallocate(unused, Sched::tables_layout(capacity)) };
+        }
+    }
+}
+
+pub(super) struct NewThread {
+    pub name: Name,
+    pub stack_size: usize,
+    pub stack_caps: Caps,
+    pub priority: u8,
+    pub affinity: u8,
+    pub entry: extern "C" fn(*mut ()) -> !,
+    pub arg: *mut (),
+}
+
+/// # Safety
+/// `entry` must be safe to call with `arg`.
+pub(super) unsafe fn spawn(new: NewThread) -> Result<TcbRef, SpawnError> {
+    let stack = Stack::new(new.stack_size, new.stack_caps).ok_or(SpawnError::NoMemory)?;
+    let tcb = Tcb::new(new.name, Node::new(new.priority, new.affinity), stack)?;
+    tcb.sp.set(unsafe { platform::init_context(stack.end, new.entry, new.arg) });
+    let node = Tcb::into_raw(tcb.clone()).cast::<Node>();
+    loop {
+        let room = make_room();
+        let added = room.is_ok()
+            && with(|sched, here, now| {
+                let Some(id) = (unsafe { sched.register(node) }) else { return false };
+                tcb.id.set(id);
+                sched.add(id, here, now);
+                true
+            });
+        if added {
+            return Ok(tcb);
+        }
+        if let Err(e) = room {
+            unsafe {
+                drop(Tcb::from_raw(node.cast()));
+                stack.free();
+            }
+            return Err(e);
+        }
+    }
+}
+
+extern "C" fn idle(_: *mut ()) -> ! {
+    loop {
+        platform::idle();
+    }
+}
+
+fn make_idle(core: usize) -> Result<(), SpawnError> {
+    let stack = Stack::new(IDLE_STACK, Caps::INTERNAL).ok_or(SpawnError::NoMemory)?;
+    let tcb = Tcb::new(Name::new("idle"), Node::new(0, core as u8), stack)?;
+    tcb.sp.set(unsafe { platform::init_context(stack.end, idle, ptr::null_mut()) });
+    IDLE[core].store(Tcb::into_raw(tcb), Ordering::Relaxed);
+    Ok(())
+}
+
+extern "C" fn core_main() -> ! {
+    let idle_loop = with(|sched, here, now| {
+        let idle_loop = IDLE[here].load(Ordering::Relaxed);
+        unsafe {
+            platform::set_current(idle_loop.cast());
+            platform::guard_stack((*idle_loop).stack.start());
+        }
+        sched.start(here, None, now);
+        STARTED.fetch_or(1 << here, Ordering::Release);
+        idle_loop
+    });
+    unsafe { platform::leave_interrupt_stack((*idle_loop).stack.end, idle) }
+}
+
+/// Starts the kernel on all cores, with the caller as its first thread. The
+/// platform must be ready. Called once, on the first core.
+pub fn start() {
+    let stack = platform::main_stack();
+    let stack = Stack { block: stack.start, end: stack.end, caps: None };
+    let main = Tcb::new(Name::new("main"), Node::new(DEFAULT_PRIORITY, ANY_CORE), stack);
+    let main = Tcb::into_raw(main.unwrap());
+    make_idle(0).unwrap();
+    make_room().unwrap();
+
+    let interrupt_stack = critical(|| unsafe {
+        // Leaves alone what is in use, also by `fill`.
+        let here = (&raw const stack).addr();
+        stack.fill((here - 1024).max(stack.start()) & !3);
+        let interrupt_stack = platform::start_kernel();
+        INTERRUPT_STACKS[0].store(interrupt_stack.start, Ordering::Relaxed);
+        platform::guard_stack(stack.start());
+        with(|sched, here, now| {
+            let id = sched.register(main.cast()).unwrap();
+            debug_assert!(id == ThreadId::MAIN);
+            (*main).id.set(id);
+            platform::set_current(main.cast());
+            RUNNING[here].store(id.bits(), Ordering::Relaxed);
+            sched.start(here, Some(id), now);
+            STARTED.fetch_or(1 << here, Ordering::Relaxed);
+        });
+        interrupt_stack
+    });
+
+    // Nothing moves the caller off the first core yet.
+    for (core, start) in INTERRUPT_STACKS.iter().enumerate().skip(1) {
+        make_idle(core).unwrap();
+        let stack = Stack::new(interrupt_stack.len(), Caps::INTERNAL).unwrap();
+        start.store(stack.start(), Ordering::Relaxed);
+        unsafe { platform::start_core(core, stack.start()..stack.end, core_main) };
+        while STARTED.load(Ordering::Acquire) & 1 << core == 0 {
+            core::hint::spin_loop();
+        }
+    }
+}
+
+/// See `Platform::request_switch`.
+///
+/// # Safety
+/// Only for the platform.
+pub unsafe extern "C" fn switch(sp: usize) -> usize {
+    let previous = current().unwrap();
+    previous.sp.set(sp);
+    if previous.stack.has_overflowed(sp) {
+        panic!("the stack of thread `{}` has overflowed", previous.name.as_str());
+    }
+    let (next, ended) = with(|sched, here, now| {
+        let Switch { running, ended } = sched.switch(here, now);
+        let next = match running {
+            NO_SLOT => IDLE[here].load(Ordering::Relaxed),
+            slot => sched.pointer(slot).cast::<Tcb>(),
+        };
+        let id = unsafe { (*next).id() };
+        RUNNING[here].store(id.bits(), Ordering::Relaxed);
+        unsafe { platform::set_current(next.cast()) };
+        platform::set_alarm(sched.next_event(here));
+        let next = unsafe { &*next };
+        // Not later: another core may run the previous thread to its end, and
+        // what its stack is used for next has to be accessible here.
+        unsafe { platform::guard_stack(next.stack.start()) };
+        (next, ended)
+    });
+    if !ended.is_null() {
+        unsafe { Tcb::from_raw(ended.cast()).stack.free() };
+    }
+    next.sp.get()
+}
+
+/// See `Platform::set_alarm`.
+pub fn alarm() {
+    while with(|sched, here, now| sched.expire(here, now)) {}
+    with(|sched, here, _| platform::set_alarm(sched.next_event(here)));
+}
+
+/// See `Platform::interrupt_core`.
+pub fn interrupted() {
+    if STOPPED_BY.load(Ordering::Relaxed) != NOT_STOPPED {
+        halt();
+    }
+    with(|sched, here, _| {
+        if sched.is_pending(here) {
+            platform::request_switch();
+        }
+        platform::set_alarm(sched.next_event(here));
+    });
+    if let Some(Call { run, arg }) = CALLS.with(|calls| calls[platform::core()].take()) {
+        critical(|| unsafe { run(arg) });
+    }
+}
+
+struct Call {
+    run: unsafe fn(*mut ()),
+    arg: *mut (),
+}
+
+unsafe impl Send for Call {}
+
+static CALLS: Spinlock<[Option<Call>; CORES]> = Spinlock::new([const { None }; CORES]);
+
+/// Runs `f` on `core` in a critical section, while no interrupt handler runs
+/// there unless it is the caller, and returns once it has. Panics if `core` is
+/// another one and has not started, or cannot be waited for, as in interrupt
+/// handlers or with interrupts off.
+pub fn call_on<R: Send, F: FnOnce() -> R + Send>(core: usize, f: F) -> R {
+    struct Task<F, R> {
+        f: Cell<Option<F>>,
+        out: Cell<Option<R>>,
+        done: AtomicBool,
+    }
+
+    unsafe fn run<R, F: FnOnce() -> R>(task: *mut ()) {
+        let task = unsafe { &*task.cast::<Task<F, R>>() };
+        task.out.set(task.f.take().map(|f| f()));
+        // `task` may be gone after this.
+        task.done.store(true, Ordering::Release);
+    }
+
+    let task = Task { f: Cell::new(Some(f)), out: Cell::new(None), done: AtomicBool::new(false) };
+    let arg = (&raw const task).cast_mut().cast::<()>();
+    let can_wait = platform::can_wait();
+    // True once it has run, or will on the other core. Until then the caller
+    // may move to another one.
+    let post = || {
+        critical(|| {
+            if platform::core() == core {
+                unsafe { run::<R, F>(arg) };
+                return true;
+            }
+            assert!(core < CORES && STARTED.load(Ordering::Relaxed) & 1 << core != 0, "core {core} has not started");
+            assert!(can_wait, "another core called in an interrupt handler or with interrupts off");
+            CALLS.with(|calls| {
+                let free = calls[core].is_none();
+                if free {
+                    calls[core] = Some(Call { run: run::<R, F>, arg });
+                    #[cfg(feature = "sched-stats")]
+                    with(|sched, here, _| sched.count_interrupt(here));
+                    platform::interrupt_core(core);
+                }
+                free
+            })
+        })
+    };
+    while !post() {
+        core::hint::spin_loop();
+    }
+    while !task.done.load(Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
+    task.out.take().unwrap()
+}
+
+const NOT_STOPPED: u32 = u32::MAX;
+static STOPPED_BY: AtomicU32 = AtomicU32::new(NOT_STOPPED);
+/// Bit masks of cores.
+static STOPPED: AtomicU32 = AtomicU32::new(0);
+static STARTED: AtomicU32 = AtomicU32::new(0);
+
+fn halt() -> ! {
+    platform::turn_off_interrupts();
+    STOPPED.fetch_or(1 << platform::core(), Ordering::Release);
+    loop {
+        platform::idle();
+    }
+}
+
+/// Stops everything but the caller, for good. If another core already did,
+/// also the caller. A core that keeps its interrupts off may go on.
+pub(crate) fn stop() {
+    platform::turn_off_interrupts();
+    let here = platform::core();
+    let by = STOPPED_BY.compare_exchange(NOT_STOPPED, here as u32, Ordering::Relaxed, Ordering::Relaxed);
+    if by.is_err_and(|by| by != here as u32) {
+        halt();
+    }
+    let others = STARTED.load(Ordering::Relaxed) & !(1 << here);
+    (0..CORES).filter(|core| others & 1 << core != 0).for_each(platform::interrupt_core);
+    let start = platform::now();
+    while STOPPED.load(Ordering::Acquire) & others != others && platform::now() - start < 1000 {
+        core::hint::spin_loop();
+    }
+}
+
+/// Reports a fault of the code that ran with `sp`, and stops. `what` ends in a
+/// newline.
+pub fn fault(sp: usize, in_handler: bool, what: Arguments) -> ! {
+    stop();
+    let limit = match current() {
+        Some(tcb) if !in_handler => {
+            devkit_log::write(format_args!("fault in thread `{}`", tcb.name.as_str()));
+            tcb.stack.start()
+        }
+        _ => {
+            let core = platform::core();
+            devkit_log::write(format_args!("fault in an interrupt handler on core {core}"));
+            INTERRUPT_STACKS[core].load(Ordering::Relaxed)
+        }
+    };
+    let overflow = if sp < limit + STACK_GUARD + NEAR_LIMIT { ", probably a stack overflow" } else { "" };
+    devkit_log::write(format_args!("{overflow}\n{what}"));
+    loop {
+        core::hint::spin_loop();
+    }
+}

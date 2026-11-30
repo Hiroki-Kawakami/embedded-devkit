@@ -44,6 +44,8 @@ class Resolved:
     code: Memory
     data: Memory
     config: dict
+    # The items of config that are one of several values, which are cfgs.
+    choices: list
 
 
 def merge(soc, board):
@@ -88,8 +90,9 @@ def resolve_config(soc, boot_modes, layers):
         else:
             check_keys(where, item, {"values", "default"}, required={"values"})
             allowed = item["values"]
-        if value not in allowed:
-            raise Error(f"config `{name}` is `{value}`; expected one of {', '.join(allowed)}")
+        # True and 1.0 are equal to 1 in Python.
+        if not any(type(value) is type(a) and value == a for a in allowed):
+            raise Error(f"config `{name}` is `{value}`; expected one of {', '.join(map(str, allowed))}")
     return values
 
 
@@ -164,8 +167,9 @@ class Platform:
         if data.xip:
             raise Error(f"{where}: memory `{data.name}` is not writable")
 
+        choices = [name for name, item in soc["config"].items() if item.get("type") != "int"]
         return Resolved(arch_name, soc_name, board_name, self.load("arch", arch_name), has, memory,
-                        bootloader["flash"], bootloader["sram"], app_flash, code, data, config)
+                        bootloader["flash"], bootloader["sram"], app_flash, code, data, config, choices)
 
     def check_cfgs(self):
         """`--check-cfg` values covering every arch, soc and board, so code for
@@ -178,7 +182,7 @@ class Platform:
                 cfgs.setdefault("boot-mode", set()).update(data.get("boot-mode", {}))
                 if layer == "soc":
                     for item, table in data["config"].items():
-                        cfgs.setdefault(item, set()).update(table.get("values", []))
+                        cfgs.setdefault(item, set()).update(map(str, table.get("values", [])))
 
         def quoted(values):
             return ", ".join(f'"{v}"' for v in sorted(values))

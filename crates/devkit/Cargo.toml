@@ -5,6 +5,9 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[features]
+sched-stats = ["devkit-core/sched-stats"]
+
 [dependencies]
 devkit-core = { path = "../core" }
 devkit-log = { path = "../log" }

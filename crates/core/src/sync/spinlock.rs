@@ -5,25 +5,21 @@
 
 use core::cell::{Cell, UnsafeCell};
 
-// Defined by the soc crate, and bound by the linker so that they work before
-// anything is initialized. `enter` returns what `exit` takes.
-unsafe extern "Rust" {
-    fn __devkit_critical_enter() -> bool;
-    fn __devkit_critical_exit(restore: bool);
-}
+use crate::platform;
 
 /// Runs `f` with interrupts off on this core, and no other core in a critical
-/// section. May be nested. Keep `f` short.
+/// section. May be nested. Keep `f` short, and free of anything that blocks,
+/// allocates or takes longer the more there is of something.
 pub fn critical<R>(f: impl FnOnce() -> R) -> R {
     struct Section(bool);
 
     impl Drop for Section {
         fn drop(&mut self) {
-            unsafe { __devkit_critical_exit(self.0) };
+            unsafe { platform::critical_exit(self.0) };
         }
     }
 
-    let _section = Section(unsafe { __devkit_critical_enter() });
+    let _section = Section(platform::critical_enter());
     f()
 }
 
@@ -43,7 +39,7 @@ impl<T> Spinlock<T> {
         Self { busy: Cell::new(false), data: UnsafeCell::new(value) }
     }
 
-    /// From any context. Keep `f` short, and free of anything that blocks.
+    /// From any context. `f` is subject to the same as that of `critical`.
     pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         critical(|| {
             if self.busy.replace(true) {
@@ -67,35 +63,8 @@ impl<T> Spinlock<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use crate::platform::host::DEPTH;
     use std::thread;
-
-    // A critical section for the host: threads for cores, without interrupts.
-    static LOCKED: AtomicBool = AtomicBool::new(false);
-
-    thread_local! {
-        static DEPTH: Cell<u32> = const { Cell::new(0) };
-    }
-
-    #[unsafe(no_mangle)]
-    fn __devkit_critical_enter() -> bool {
-        if DEPTH.get() == 0 {
-            while LOCKED.swap(true, Ordering::Acquire) {
-                thread::yield_now();
-            }
-        }
-        DEPTH.set(DEPTH.get() + 1);
-        false
-    }
-
-    #[unsafe(no_mangle)]
-    fn __devkit_critical_exit(_restore: bool) {
-        DEPTH.set(DEPTH.get() - 1);
-        if DEPTH.get() == 0 {
-            LOCKED.store(false, Ordering::Release);
-        }
-    }
 
     #[test]
     fn excludes_other_threads() {

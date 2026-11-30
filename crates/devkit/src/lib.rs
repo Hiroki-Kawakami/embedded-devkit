@@ -21,8 +21,9 @@ pub use soc_rp2040 as soc;
 #[cfg(devkit_board = "pico")]
 pub use board_pico as board;
 
-/// Makes `$main` (a `fn() -> !`) the application's entry point. The soc and
-/// then the board are initialized before it.
+/// Makes `$main` (a `fn() -> !`) the application's entry point. The soc is
+/// initialized, the kernel started and the board initialized before it. It
+/// runs as the first thread, of priority 5.
 #[macro_export]
 macro_rules! entry {
     ($main:path) => {
@@ -38,5 +39,6 @@ macro_rules! entry {
 #[doc(hidden)]
 pub fn init() {
     soc::init();
+    platform::start();
     board::init();
 }
