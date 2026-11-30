@@ -22,7 +22,6 @@ EXTERN(__INTERRUPTS);
 
 SECTIONS
 {
-  /* probe-rs boots an image from RAM only when this section is named .vector_table. */
   .vector_table ORIGIN(CODE) : ALIGN(256)
   {
     __vector_table = .;

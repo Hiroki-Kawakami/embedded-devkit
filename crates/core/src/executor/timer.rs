@@ -178,9 +178,11 @@ enum Deadline {
     At(u64),
 }
 
-/// Must be polled on an executor, or it panics.
+/// Must be polled on an executor, or it panics. Lets others run at least once,
+/// even if it is due.
 pub struct Timer {
     deadline: Deadline,
+    polled: bool,
     /// The one it waits on.
     executor: Option<Arc<Inner>>,
     node: UnsafeCell<Node>,
@@ -200,7 +202,8 @@ pub fn sleep_until(time: Instant) -> Timer {
 
 impl Timer {
     const fn new(deadline: Deadline) -> Self {
-        Self { deadline, executor: None, node: UnsafeCell::new(Node::new()), _pinned: PhantomPinned }
+        let node = UnsafeCell::new(Node::new());
+        Self { deadline, polled: false, executor: None, node, _pinned: PhantomPinned }
     }
 
     fn cancel(&mut self) {
@@ -220,7 +223,10 @@ impl Future for Timer {
             Deadline::After(d) => deadline(d),
         };
         this.deadline = Deadline::At(time);
-        if platform::now() >= time {
+        // Otherwise, a future that keeps waiting for too short a time would
+        // never let others run.
+        let polled = core::mem::replace(&mut this.polled, true);
+        if polled && platform::now() >= time {
             this.cancel();
             return Poll::Ready(());
         }

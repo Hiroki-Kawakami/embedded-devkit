@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 use std::collections::HashSet;
-use std::future::{Future, poll_fn};
+use std::future::{Future, pending, poll_fn};
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -514,6 +514,28 @@ fn a_future_whose_timers_are_always_due_lets_tasks_run() {
             Poll::Pending
         })
         .await;
+    });
+}
+
+#[test]
+fn waiting_for_no_time_lets_tasks_run() {
+    let past = Instant::now();
+    block_on(async {
+        for kind in 0..3 {
+            let done = Rc::new(Cell::new(false));
+            let set = done.clone();
+            local_spawner().await.spawn_local(async move { set.set(true) });
+            let mut waits = 0;
+            while !done.get() {
+                waits += 1;
+                assert!(waits < 100, "the task never ran");
+                match kind {
+                    0 => sleep(Duration::ZERO).await,
+                    1 => sleep_until(past).await,
+                    _ => assert_eq!(timeout(Duration::ZERO, pending::<()>()).await, Err(Elapsed)),
+                }
+            }
+        }
     });
 }
 
