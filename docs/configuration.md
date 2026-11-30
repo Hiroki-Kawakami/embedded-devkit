@@ -1,0 +1,151 @@
+# Configuration
+
+Archs, SoCs and boards each have a TOML file in their crate's directory. The CLI
+combines those of a target with its part of `devkit.toml`. They are the only
+layers with settings; other crates have cargo features.
+
+The CLI rejects keys that it does not know, in these files and in `devkit.toml`.
+
+## Files
+
+### `arch.toml`
+
+| key | |
+|---|---|
+| `triple` | the Rust target |
+| `target-spec` | the file of its definition, if it is not an upstream target (optional) |
+| `toolchain` | which [toolchain](toolchain.md) builds it |
+| `link-args` | arguments for the linker (optional) |
+
+### `soc.toml`
+
+| key | |
+|---|---|
+| `archs` | its archs; only one is supported for now |
+| `has` | what it is capable of, as values of the `devkit_has` cfg (optional) |
+| `host-tools` | the tools its runners need, as `nix/lib.nix` names them (optional) |
+| `[memory]` | its memories |
+| `[boot-mode]` | its [boot modes](boot.md#boot-modes) |
+| `[bootloader]` | which parts of `flash` and `sram` the bootloader takes: where it is stored, and what it uses while it runs |
+| `[config]` | its settings |
+| `[code-memory]` | which memory `ram` is in `[code]` |
+| `[code]` | [where groups of code go](code-placement.md) by default |
+
+### `board.toml`
+
+| key | |
+|---|---|
+| `soc` | its SoC |
+| `has` | added to that of the SoC (optional) |
+| `[memory]`, `[boot-mode]` | added to those of the SoC, or overriding single keys of them (optional) |
+| `[config]`, `[code]` | its values for the settings of the SoC (optional) |
+
+## Memories and boot modes
+
+A memory has an `origin` and a `length` in bytes. `xip = true` is for those that
+code is stored in and runs from in place. They cannot be used for data, or for
+code that is copied.
+
+```toml
+[memory]
+sram = { origin = 0x20000000, length = 0x42000 }
+flash = { origin = 0x10000000, xip = true }
+```
+
+A SoC leaves out what depends on the board, here the length of the flash, and
+the board completes it:
+
+```toml
+[memory]
+flash = { length = 0x200000 }
+```
+
+A boot mode names the memories for code and for data:
+
+```toml
+[boot-mode]
+xip = { code = "flash", data = "sram" }
+lrun = { code = "sram", data = "sram" }
+```
+
+A board can add memories, and boot modes that use them. If a memory has to be
+initialized first, the crate of the layer that defines it does that.
+
+## `config`
+
+A SoC defines the settings, and what they may be:
+
+```toml
+[config]
+boot-mode = { default = "xip" }
+cores = { values = [1, 2], default = 2 }
+main-stack-size = { type = "int", range = [1024, 131072], default = 8192 }
+```
+
+| definition | values |
+|---|---|
+| `values` | one of these strings or integers |
+| `type = "int"` | an integer in `range`, whose limits are included |
+| `boot-mode` | the name of a boot mode, also one of the board; every SoC has this one |
+
+Boards and targets only choose values, which override the `default`. The target
+overrides the board:
+
+```
+soc.toml (default)  <-  board.toml  <-  devkit.toml
+```
+
+A setting without a `default` has to be set by the board or target. Only boards
+know some values, such as the frequency of the crystal.
+
+The README of each SoC lists its settings. The CLI itself uses `boot-mode`,
+`cores`, `main-stack-size` and `interrupt-stack-size`, so every SoC has to define
+these, the last three as integers.
+
+`code` is combined in the same order. Its names are not defined anywhere, as
+applications have their own.
+
+## In code
+
+Every crate, and the application, can use these cfgs:
+
+| cfg | |
+|---|---|
+| `devkit_arch`, `devkit_soc`, `devkit_board` | the names of the layers: `#[cfg(devkit_soc = "rp2040")]` |
+| `devkit_has` | each value of `has` |
+| `devkit_<setting>` | each setting that is a choice, with `_` for `-`: `#[cfg(devkit_boot_mode = "xip")]` |
+
+`--check-cfg` covers the names and values of all archs, SoCs and boards. Code for
+other targets causes no warnings, but misspelled names and values do.
+
+Integers are constants of the SoC's crate: `devkit::soc::config::SYS_CLOCK_HZ`.
+Choices of integers are both: `#[cfg(devkit_cores = "2")]` and
+`devkit::soc::config::CORES`. The module also has `APP_FLASH`,
+`BOOTLOADER_FLASH`, `BOOTLOADER_SRAM`, `XIP` and `RAM`, which are address ranges.
+
+Unit tests on the host run without the CLI, so without these cfgs.
+
+## From settings to code
+
+```
+arch.toml, soc.toml, board.toml, devkit.toml
+  | the CLI
+  +-> rustflags: cfgs, link-args
+  +-> target/generated/<target>/{app,bootloader}/
+        memory.x    the memories, their roles, and the sizes of the stacks and the smallest heap
+        code.x      the sections of the groups in RAM
+        config.rs   the constants
+          | build.rs of the SoC's crate, which finds them by $DEVKIT_GENERATED
+          +-> OUT_DIR: link.x of the arch includes memory.x and code.x,
+                       and the crate includes config.rs as `config`
+```
+
+The application and the bootloader are linked to different memories. They have
+separate files, and `code.x` of the bootloader is always empty.
+
+A file whose contents stay the same is not written again. Cargo rebuilds the
+SoC's crate if one changes, then the crates that depend on it, and links again.
+`devkit-core` and the arch's crate are not rebuilt for them.
+
+`DEVKIT_TARGET` is the name of the target. `devkit` finds the switched target by
+it in `.cargo/config.toml`.

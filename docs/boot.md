@@ -1,0 +1,106 @@
+# Boot
+
+```
+boot ROM -> first stage (if the SoC needs one) -> bootloader -> application
+```
+
+The bootloader is a program of its own, one for each SoC. `devkit-boot` has the
+common part: loading the application image. What the boot ROM needs before it,
+and how the bootloader gets into RAM, is up to the SoC, as on
+[the RP2040](../crates/soc/rp2040/boot/README.md).
+
+## Boot modes
+
+| mode | |
+|---|---|
+| `xip` | code runs in place from flash, and data is in SRAM |
+| `lrun` | the bootloader loads code and data into SRAM and runs them there |
+
+These are the modes of the RP2040. SoCs and boards define their own by naming
+the [memories](configuration.md#memories-and-boot-modes) for code and data, so
+that another mode could load into external RAM.
+
+The mode only decides where the application is linked to, and how runners start
+it. The bootloader does not know about it: it runs in place what is in memory
+for that, and copies the rest to where it belongs. As the program of `lrun` is
+linked to SRAM, a debugger can also load it there directly.
+
+## Application image
+
+`tools/devkit_cli/image.py` makes the image from the segments of the ELF, and
+`devkit-boot` reads it. It is stored after the bootloader's part of the flash. It
+starts with a header of 256 bytes. All numbers are 32-bit and little-endian:
+
+| offset | |
+|---|---|
+| 0 | the magic, `DKIM` |
+| 4 | the entry point |
+| 8 | how many segments there are, up to 20 |
+| 12 | reserved, 0 |
+| 16 | the segments, 12 bytes each: address, offset in the image, size |
+
+Segments that run in place are stored at their address, so the application is
+linked to the flash after the header. The others follow them, aligned to 4
+bytes. `.bss` has no contents and is not in the image.
+
+With `xip`, the initial values of `.data` and the code for RAM are stored in the
+flash and are part of the segments that stay there. `Reset` copies them, not the
+bootloader.
+
+The bootloader checks the header and all segments before it copies any:
+
+- Each has to be entirely within one memory.
+- Those that are copied must not overlap what the bootloader uses, including its
+  stack.
+- The SoC has to be able to map each that runs in place.
+
+It then copies them and jumps to the entry point. There is no checksum or
+signature.
+
+| error | |
+|---|---|
+| 1 | there is no image |
+| 2 | the header is damaged, or a segment is in no memory |
+| 3 | a segment would overwrite the bootloader |
+| 4 | a segment cannot be mapped |
+
+`image.py` makes the same checks for memories and the overlap, so a program that
+cannot be loaded is already an error when its image is made. `.bss`, the heap and
+the stacks may overlap the bootloader, which no longer runs by the time they are
+used.
+
+## Memory layout
+
+The bootloader does not divide the RAM: the application can use all of it. This
+is how the arch's `link.x` uses the memory for data, from its start:
+
+```
+low     the program: vector table, .text, .rodata     lrun only
+        .ram_code                                     xip only
+        .data, .bss
+        heap
+        stack of main                                 main-stack-size
+        stack for interrupts of the first core        interrupt-stack-size
+high
+```
+
+The stacks for interrupts of other cores, and those of all other threads, come
+from the heap. Linking fails if the heap would be smaller than 4096 bytes and
+the stacks for interrupts of the other cores.
+
+In `lrun`, what is loaded must end before the RAM of the bootloader starts, even
+if the whole program would fit into the RAM.
+
+## `Reset`
+
+The boot ROM or bootloader starts the application at the arch's `Reset`, which is
+in assembly, as Rust code may already use memory that is not initialized. It
+
+1. sets the stack pointer, and the vector table, as a debugger or bootloader may
+   have left another one,
+2. clears `.bss`, and copies `.data` and `.ram_code`,
+3. calls `__devkit_start`, where
+   [the application starts](architecture.md#start-of-an-application).
+
+It can therefore be started without the bootloader, as debuggers do, if the
+memories it uses are initialized.

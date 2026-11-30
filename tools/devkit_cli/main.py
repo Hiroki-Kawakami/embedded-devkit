@@ -1,4 +1,4 @@
-# embedded-devkit command line, also run as `cargo devkit`. See README.md.
+# embedded-devkit command line, also run as `cargo devkit`. See docs/cli.md.
 import os
 import subprocess
 import sys

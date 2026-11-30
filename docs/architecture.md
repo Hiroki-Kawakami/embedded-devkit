@@ -1,0 +1,145 @@
+# Architecture
+
+## Layers
+
+| layer | crates | has |
+|---|---|---|
+| common | `devkit-core`, `devkit-log`, `devkit-macros`, `devkit-boot` | what does not depend on the hardware |
+| arch | `crates/arch/*` | the CPU: startup, linker script, interrupts, thread switching |
+| SoC | `crates/soc/*` | the chip: registers, clocks, peripherals, memories, runners, bootloader |
+| board | `crates/board/*` | what is around the chip: its flash, crystal and console |
+| facade | `devkit` | the crates of the target under one name, and their initialization |
+
+A crate depends only on those to its left:
+
+```
+devkit-log, devkit-macros <- devkit-core <- arch-* <- soc-* <- board-* <- devkit <- application
+```
+
+`board-*` also takes `devkit-log` directly, to register the console. `devkit-boot`
+depends on nothing; a SoC's bootloader is a separate program that depends on it
+and on `devkit`. Libraries that applications add depend on the crates they need
+rather than on the facade.
+
+A board is made for one SoC, so its crate uses that SoC's crate directly.
+
+The facade selects the crates with dependencies that are conditional on
+`devkit_arch`, `devkit_soc` and `devkit_board`. Only those of the target are
+built. What an application may or may not need is not part of the facade; its
+own `Cargo.toml` names it.
+
+### Calls to lower layers
+
+Common code needs some things that only the hardware layers can do. These are
+bound when linking, so they work before anything is initialized and there is
+no circular dependency:
+
+| from | to | what |
+|---|---|---|
+| `devkit-core` | SoC | the `Platform` trait, which `devkit_core::platform!` implements as `__devkit_*` functions |
+| arch | SoC | handling an interrupt (`__devkit_interrupt`), and the lock of atomics if the arch needs one |
+| arch | application | the entry point (`__devkit_start`), which `entry!` and `raw_entry!` define |
+
+`devkit-log` depends on no other crate, so that any can log. The board registers
+its output at run time.
+
+## Rules
+
+- **No concrete names in common crates.** They describe what hardware can do,
+  and never name a chip, board or driver, not even as an example. What is
+  specific to an implementation stays there, and its callers decide how to
+  handle it.
+- **Only archs, SoCs and boards have settings** ([configuration](configuration.md)).
+  Other crates use cargo features. Every crate and application can branch on the
+  resulting cfgs.
+- **A crate of its own** needs one of these reasons: the dependencies would be
+  circular otherwise; targets or applications differ in whether they use it,
+  which includes separate programs; or it is meant to be replaced as a whole. A
+  procedural macro has to be one, too.
+- **Names.** Crates of the three layers are called after their layer, as in
+  `soc-rp2040`. Others take the prefix `devkit-` only where the name would be
+  too general without it.
+- **Registers** have the same interface on all SoCs, that of
+  `devkit_core::reg`: `UART0.cr().modify(|w| w.set_uarten(true))`. The
+  definitions are in `src/regs/` of the SoC's crate and cover all its
+  peripherals. They are generated once from what the vendor publishes, and
+  committed. The header of each file tells the source and its license. The
+  generators are not kept.
+- **Clocks** are set up wherever it suits the SoC.
+
+## Ownership of hardware
+
+Peripherals, pins and interrupts are claimed at run time with
+`devkit_core::claim`. Taking one that is in use returns `InUse`, and dropping it
+releases it. If taking several fails, those taken so far are released.
+
+Output on a panic is an exception: it writes to the registers of the console
+whoever owns them, as nothing else runs any more.
+
+## Execution
+
+Threads are what gets the CPU. They have priorities and run on all cores of the
+kernel, up to two of the same kind. Executors run inside threads and have no
+priorities of their own, nor do interrupts run any. Code that computes for long
+or blocks has its own thread, and I/O usually runs as futures on a
+`LocalExecutor` in one thread. See [threads](../crates/core/docs/thread.md) and
+[the executor](../crates/core/docs/executor.md).
+
+A critical section (`devkit_core::sync::critical`) turns interrupts off on its
+core and excludes the critical sections of all cores: there is a single lock.
+They have to be short. They do not block or allocate, and do nothing that takes
+longer the more there is of something. The exceptions are the wait queues of
+locks, semaphores and channels, which are sorted by priority: adding a waiter
+takes longer the more there are that wait for the same thing.
+
+## Start of an application
+
+[Booting](boot.md) ends at the arch's `Reset`, which prepares the memory and
+calls what `entry!` defines:
+
+1. `soc::init()`: locks, clocks, time and the heap.
+2. The kernel starts. The caller becomes its first thread, and the other cores
+   start. Interrupts get their own stacks.
+3. `board::init()`: the console. From here on, all of the API can be used.
+4. The application's `main`, in the first thread, with priority 5.
+
+The output of the log is set in step 3, so a panic or fault before that shows
+nothing. It takes a debugger to see it.
+
+`raw_entry!` skips all of this and calls its function with only the memory
+prepared. Bootloaders use it, and contain no scheduler or executor.
+
+## Adding to it
+
+### A board
+
+1. Add `crates/board/<name>` with a `board.toml` and a crate `board-<name>`,
+   whose `init()` sets up the console and calls `devkit_log::set_output`.
+2. Add the dependency to `crates/devkit/Cargo.toml` and the re-export to its
+   `lib.rs`, both conditional on `devkit_board`.
+3. Update the [lock files](../README.md#lock-files).
+
+### A SoC
+
+1. Add `crates/soc/<name>` with a `soc.toml` and a crate `soc-<name>`. The crate
+   implements `Platform` and `__devkit_interrupt`, and the functions that its
+   arch takes from it. Its `build.rs` copies the
+   [generated files](configuration.md#from-settings-to-code) to `OUT_DIR`.
+2. Add `soc.py`, with a class of [runners](cli.md#adding-runners).
+3. Add the bootloader as `crates/soc/<name>/boot`, a crate `soc-<name>-boot`
+   that implements `devkit_boot::Soc`.
+4. Add host tools that are new to `hostTools` in `nix/lib.nix`.
+5. Add it to the facade as for a board, with `devkit_soc`.
+6. Mark functions with the [groups](code-placement.md) its `soc.toml` sets.
+
+A SoC with several archs cannot be built yet: the CLI takes exactly one.
+
+### An arch
+
+1. Add `crates/arch/<name>` with an `arch.toml` and a crate `arch-<name>`. It
+   has the linker script, which includes `memory.x` and `code.x`, and the
+   startup code, which also copies the code for RAM.
+2. If it uses the nightly and an upstream target, update the
+   [pinned files](toolchain.md#updating-the-nightly), which are only those of
+   the targets in use.
+3. Add it to the facade as for a board, with `devkit_arch`.

@@ -1,0 +1,218 @@
+# devkit-core
+
+What programs need whatever the hardware: threads, synchronization, an async
+executor, time and a heap. The facade exports all of it as `devkit::*`.
+
+| module | |
+|---|---|
+| `thread` | preemptive threads with priorities, on all cores ([design](docs/thread.md)) |
+| `sync` | locks, semaphores, channels and others, for threads and futures |
+| `executor` | futures, tasks and timers ([design](docs/executor.md)) |
+| `time` | `Instant`, in microseconds since boot, and `Duration` |
+| `heap` | the global allocator, and memory with certain properties ([design](docs/heap.md)) |
+| `RingBuffer` | a queue of bytes |
+| `claim` | which parts of the hardware are in use |
+| `reg` | access to registers |
+| `platform` | what the arch and SoC crates implement |
+| `bitflags!`, `Zeroable` | sets of flags, and types that may be all zeros |
+| `raw_entry!` | the entry point of a program without the kernel, such as a bootloader |
+| `#[code]` | [code placement](../../docs/code-placement.md), from [`devkit-macros`](../macros/README.md) |
+
+The feature `sched-stats` adds `thread::stats()`. Without it, nothing is counted.
+
+## Where it may be used
+
+| | in threads | in interrupt handlers, or with interrupts off |
+|---|---|---|
+| what may wait: `sleep`, `lock`, `take`, `recv`, `block_on` and others | yes | no; it panics once it has to wait |
+| allocating or resizing memory | yes | no; debug builds panic |
+| freeing memory | yes | yes |
+| `unpark`, `give`, `signal`, `oneshot` `send`, waking a `Waker` of an executor | yes | yes |
+| `try_*` of semaphores, channels and signals | yes | yes |
+| `critical`, `Spinlock` | yes | yes |
+
+Waiting in a future, other than with `.await`, blocks its thread, and so all other
+futures of its executor.
+
+The kernel starts before `main`, so all of this works there. What runs before it,
+such as `soc::init()`, must not wait.
+
+## Threads
+
+`devkit::thread` is much like `std::thread`: `spawn`, `scope`, `sleep`, `park` and
+`Builder`. Dropping a `JoinHandle` lets its thread run on.
+
+| `Builder` | default | |
+|---|---|---|
+| `priority` | 5 | 0 to 31; higher ones run first |
+| `core` | any | the only core to run on |
+| `stack_size` | 4096 | in bytes, of which up to 56 cannot be used |
+| `stack_caps` | `INTERNAL` | which memory the stack is in |
+| `name` | `thread` | up to 16 bytes are kept |
+
+Threads of the same priority take turns, every 10 ms. There can be up to 255.
+
+`stack_size` is not checked. If it is too small for the registers that a new
+thread starts with, `spawn` overwrites other memory.
+
+A panic stops the whole program, with a message on the console. So does a stack
+that overflows. Functions whose frames are so large that they skip the 32 guarded
+bytes can overwrite other memory first.
+
+`thread::stats()` tells how often each thread started, was preempted, ended its
+slice or changed its core, and how long it ran; and for each core, how often it
+switched threads, how often it interrupted another one for the kernel, and how
+long it was idle. Taking it before and after something measures what is between.
+
+## Synchronization
+
+Threads and futures can share all of these. What waits in a thread has an async
+counterpart, which is safe to drop before it finishes.
+
+| | for threads | for futures |
+|---|---|---|
+| `Mutex` | `lock` | `lock_async` |
+| `RwLock` | `read`, `write` | `read_async`, `write_async` |
+| `Semaphore` | `take` | `take_async` |
+| `channel` | `send`, `recv` | `send_async`, `recv_async` |
+| `Signal` | `wait` | `wait_async` |
+| `oneshot` | `recv` | the `Receiver` is a future |
+| `OnceLock`, `LazyLock` | when first used | |
+
+Semaphores and channels can also wait with a timeout (`take_timeout`,
+`send_timeout`, `recv_timeout`), and signals with `wait_timeout`. For futures,
+`executor::timeout` applies to anything.
+
+- **Order.** What waits is served by priority, and within one, first come, first
+  served. A future has the priority of the thread that polled it when it began to
+  wait. `RwLock` keeps new readers out while a writer waits. For `OnceLock` and
+  `LazyLock`, the order is that of their `Mutex`.
+- **Priority inheritance.** The owner of a `Mutex`, or of a `RwLock` for writing,
+  runs at least at the priority of the highest that waits for it. That goes on to
+  the owner of what it waits for itself, for up to 8 locks. There is none for
+  readers, as they are not known. Of a lock taken with `lock_async` or
+  `write_async`, the owner is the thread that polled the future. If tasks move
+  between the threads of a shared `Executor`, or a guard is sent to another thread,
+  the priority of the wrong thread may be raised. The lock itself still works.
+- **`Signal`** holds the latest value, for one that waits. A second one that
+  begins to wait takes the place of the first, which may then wait forever.
+- **`oneshot`** is for a single value. `recv` returns `Err(Closed)` if the sender
+  goes without sending, and `send` returns the value if the receiver has gone.
+
+### Channels
+
+`channel(capacity)` can have any number of senders and receivers. The capacity
+is at least 1.
+
+- `send` returns the value as an error once there is no receiver left, also while
+  it waits.
+- `recv` returns `None` once there is no sender left and all values were received.
+- `try_*` and `*_timeout` do not tell "full" or "empty" from closed. `is_closed`
+  does.
+- Dropping the last receiver drops the values that are left.
+- Values are moved in critical sections, so they should be small.
+
+Waiting futures and threads are treated differently:
+
+- **A future is given a right,** to take a value or to put one in, and uses it
+  when it is polled next. It may be dropped between being woken and polled, and a
+  value that it already had would be lost. If it is dropped, its right goes to the
+  next one that waits.
+- **A thread is given the value itself,** or its value is taken from it, before it
+  is woken. It stays where it is while it waits. With only a right, it would have
+  to run before anything else could be received or sent. That takes many more
+  thread switches, and was several times to more than ten times slower in
+  measurements.
+
+A value or space that a future has a right to is reserved until it is polled or
+dropped. `try_recv` can then return `None` although there are values, and the
+whole channel can be stuck if it has a small capacity and an executor does not
+get to poll the future.
+
+Values leave the channel in the order they were sent. A thread that waits is
+therefore given the oldest one, and the new one takes its place. A right is not
+for a particular value, so a thread that began to wait later can still get an
+older value than a future that has a right.
+
+If a sender and a receiver both wait, the sender also only gets a right, even if it
+is a thread. Otherwise, one critical section could go on from one to the next.
+
+### Critical sections
+
+`critical` runs a function with interrupts off and no other core in a critical
+section. `Spinlock` holds data that is accessed in one. Both can be nested, but
+the same `Spinlock` cannot: it panics. See
+[the rules](../../docs/architecture.md#execution) for what may be done in them.
+
+## Executor
+
+`block_on` runs a future on the calling thread, along with the tasks it spawns.
+`thread::Builder::spawn_local_executor` starts a thread that runs a
+`LocalExecutor`. Its tasks stay on that thread, so their futures need not be
+`Send`. For tasks on several cores, create an `Executor` and call its `run` in a
+thread on each of them. This is for spreading futures, not for long computations,
+for which threads are better.
+
+```rust
+let total = block_on(async {
+    let task = spawner().await.spawn(async { 1 });
+    sleep(Duration::from_millis(10)).await;
+    task.await
+});
+```
+
+- `sleep`, `sleep_until` and `timeout` have to be polled on an executor, or they
+  panic.
+- Awaiting a `JoinHandle` gives the output of the task. Dropping it lets the task
+  run on, and `abort` drops the task's future some time later.
+- `LocalExecutor::run_ready` runs what is ready and returns, for threads that have
+  their own loop.
+- A future that never returns `Pending` keeps others from running. Waiting for a
+  timer always returns it at least once, even for no time.
+
+## Heap
+
+`alloc` uses the heap. Memory with certain properties comes from `heap::Caps`:
+
+```rust
+let buffer = Vec::<u8, _>::with_capacity_in(512, Caps::DMA);
+```
+
+| `Caps` | |
+|---|---|
+| `DEFAULT` | what `alloc` uses |
+| `INTERNAL`, `EXTERNAL` | inside or outside the chip |
+| `DMA` | usable for DMA |
+| `CACHE_ALIGNED` | shares no cache line with other allocations |
+| `Caps::soc(n)` | up to 16 that a SoC defines |
+
+`zeroed_box`, `zeroed_slice` and `try_vec` return an error if memory runs out.
+`zeroed_box` does not need stack for the value. `free_size`, `minimum_free_size`,
+`largest_free_block` and `total_size` tell how much there is. Boards can add
+memory with `heap::add_region`.
+
+## Platform
+
+The SoC's crate implements `platform::Platform` with the arch's crate, and binds
+it with `platform!`. `platform.rs` tells what each function has to do. The SoC
+also calls these:
+
+| | |
+|---|---|
+| `platform::start` | starts the kernel; `devkit::init` calls it |
+| `platform::switch` | chooses the next thread, after the registers were saved |
+| `platform::alarm` | the core's alarm has gone off |
+| `platform::interrupted` | another core has interrupted this one |
+| `platform::fault` | reports a fault, with the thread and whether its stack overflowed |
+| `platform::call_on` | runs a short function on another core, which then runs no interrupt handler |
+
+Switching, alarms and interrupts from other cores must have the lowest interrupt
+priority, so that they do not interrupt other handlers.
+
+Time is in microseconds. Converting between `Instant` and `Duration` only takes
+32-bit arithmetic for up to about 71 minutes, and no division of more than 64
+bits for longer times, as 32-bit CPUs are slow at those.
+
+Unit tests use a host implementation of the platform and of threads. The
+scheduler itself (`thread/sched.rs`) does not depend on the hardware, and is
+tested with random operations.
