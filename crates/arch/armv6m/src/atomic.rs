@@ -9,6 +9,8 @@
 
 use core::arch::asm;
 
+use devkit_core::code;
+
 use crate::interrupt;
 
 // Defined by the soc crate. Not the lock of critical sections, in which
@@ -45,6 +47,7 @@ macro_rules! atomics {
         $($fetch:ident($old:ident, $value:ident) = $new:expr,)*;)*) => {$(
         // A single load sees a value from before or after what others do
         // under the lock, never in between.
+        #[code(kernel)]
         #[unsafe(no_mangle)]
         unsafe extern "C" fn $load(ptr: *const $ty, _order: i32) -> $ty {
             let value = unsafe { ptr.read_volatile() };
@@ -54,11 +57,13 @@ macro_rules! atomics {
 
         // Under the lock, because it would be lost between the load and the
         // store of another core.
+        #[code(kernel)]
         #[unsafe(no_mangle)]
         unsafe extern "C" fn $store(ptr: *mut $ty, value: $ty, _order: i32) {
             locked(|| unsafe { ptr.write_volatile(value) });
         }
 
+        #[code(kernel)]
         #[unsafe(no_mangle)]
         unsafe extern "C" fn $exchange(ptr: *mut $ty, value: $ty, _order: i32) -> $ty {
             locked(|| unsafe {
@@ -68,6 +73,7 @@ macro_rules! atomics {
             })
         }
 
+        #[code(kernel)]
         #[unsafe(no_mangle)]
         unsafe extern "C" fn $compare_exchange(
             ptr: *mut $ty,
@@ -91,6 +97,7 @@ macro_rules! atomics {
         }
 
         $(
+            #[code(kernel)]
             #[unsafe(no_mangle)]
             unsafe extern "C" fn $fetch(ptr: *mut $ty, $value: $ty, _order: i32) -> $ty {
                 locked(|| unsafe {

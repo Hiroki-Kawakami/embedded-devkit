@@ -7,6 +7,7 @@ use core::cell::UnsafeCell;
 
 use arch_armv6m::interrupt as nvic;
 use devkit_core::claim::{Claim, Claims, InUse};
+use devkit_core::code;
 use devkit_core::platform::call_on;
 
 use crate::cores::core;
@@ -101,6 +102,7 @@ impl Drop for Interrupt {
     }
 }
 
+#[code(kernel)]
 #[unsafe(no_mangle)]
 fn __devkit_interrupt(irq: usize) {
     match unsafe { *TABLE.0[irq].get() }.0 {

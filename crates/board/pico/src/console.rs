@@ -8,7 +8,7 @@ use core::fmt::{Arguments, Write};
 use soc_rp2040::uart::{Config, Uart, UartId};
 
 const UART: UartId = UartId::Uart0;
-const CONFIG: Config = Config { tx: 0, rx: 1, baud_rate: 115_200 };
+const CONFIG: Config = Config { tx: 0, rx: 1, baud_rate: 115_200, loopback: false };
 
 /// Keeps the UART for good. Panics if it is in use.
 pub fn init() {

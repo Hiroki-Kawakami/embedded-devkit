@@ -29,8 +29,8 @@ pub(crate) use id::ThreadId;
 pub(crate) use inherit::{Donor, Inheritance};
 #[cfg(not(test))]
 pub(crate) use kernel::{
-    current_id, current_priority, is_idle, runs_elsewhere, update_priority, wait_for_lock, wake_locker,
-    with_inheritance,
+    current_id, current_priority, executor, is_idle, notify, runs_elsewhere, set_executor, take_notified,
+    update_priority, wait, with_inheritance,
 };
 #[cfg(not(test))]
 pub use spawn::*;
@@ -40,6 +40,27 @@ pub use stats::{CoreStats, Stats, ThreadStats, stats};
 #[cfg(not(test))]
 const DEFAULT_PRIORITY: u8 = 5;
 const NAME_LEN: usize = 16;
+
+// The bits of `notify`. Each is for one kind of waiting, which clears it.
+const LOCK: u8 = 1 << 0;
+#[cfg(not(test))]
+const PARK: u8 = 1 << 1;
+#[cfg(not(test))]
+const JOIN: u8 = 1 << 2;
+/// An executor has something to do.
+pub(crate) const EXECUTOR: u8 = 1 << 3;
+/// The future of `block_on` was woken.
+pub(crate) const BLOCK_ON: u8 = 1 << 4;
+
+/// Returns false at `deadline`, and true after `wake_locker`, perhaps of an
+/// earlier wait.
+pub(crate) fn wait_for_lock(deadline: u64) -> bool {
+    wait(LOCK, deadline) != 0
+}
+
+pub(crate) fn wake_locker(id: ThreadId) {
+    notify(id, LOCK);
+}
 
 #[derive(Clone, Copy)]
 struct Name {

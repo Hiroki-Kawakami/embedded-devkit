@@ -9,9 +9,10 @@ use core::cell::UnsafeCell;
 use core::marker::PhantomData;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-use super::kernel::{self, CORES, JOIN, NewThread, PARK, TcbRef};
+use super::kernel::{self, CORES, NewThread, TcbRef};
 use super::sched::{ANY_CORE, NEVER, PRIORITIES};
-use super::{DEFAULT_PRIORITY, Name, SpawnError, ThreadId};
+use super::{DEFAULT_PRIORITY, JOIN, Name, PARK, SpawnError, ThreadId};
+use crate::code;
 use crate::heap::Caps;
 use crate::time::{Duration, deadline};
 
@@ -78,6 +79,7 @@ impl Thread {
     }
 
     /// Ends the thread's `park`, or else its next one. From any context.
+    #[code(kernel)]
     pub fn unpark(&self) {
         kernel::notify(self.tcb.id(), PARK);
     }

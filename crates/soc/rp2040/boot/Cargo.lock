@@ -37,10 +37,15 @@ name = "devkit-core"
 version = "0.1.0"
 dependencies = [
  "devkit-log",
+ "devkit-macros",
 ]
 
 [[package]]
 name = "devkit-log"
+version = "0.1.0"
+
+[[package]]
+name = "devkit-macros"
 version = "0.1.0"
 
 [[package]]

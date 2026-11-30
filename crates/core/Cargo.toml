@@ -11,6 +11,7 @@ sched-stats = []
 
 [dependencies]
 devkit-log = { path = "../log" }
+devkit-macros = { path = "../macros" }
 
 # The cfg is from the CLI, which the unit tests do without.
 [lints.rust]

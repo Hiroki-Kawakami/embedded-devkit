@@ -11,6 +11,7 @@ use core::ops::Range;
 use core::ptr::null_mut;
 
 use arch_armv6m::{interrupt, thread};
+use devkit_core::code;
 
 use crate::interrupt::{Interrupt, Irq};
 use crate::regs::{PSM, SIO};
@@ -103,6 +104,7 @@ fn init_interrupt(core: usize) {
     core::mem::forget(interrupt);
 }
 
+#[code(kernel)]
 unsafe fn handler(_: *mut ()) {
     // Before `interrupted`, or it may miss what it is interrupted for next.
     drain();
@@ -114,6 +116,7 @@ unsafe fn handler(_: *mut ()) {
     devkit_core::platform::interrupted();
 }
 
+#[inline(always)]
 pub(crate) fn interrupt_other() {
     unsafe { asm!("dmb", options(nostack, preserves_flags)) };
     // If it is full, the other core is yet to be interrupted.

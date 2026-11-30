@@ -82,8 +82,8 @@ class Settings:
 
     def generate(self):
         r = self.resolved
-        generate.write(self.generated_dir / "app", r, generate.app_memory(r))
-        generate.write(self.generated_dir / "bootloader", r, generate.bootloader_memory(r))
+        generate.write(self.generated_dir / "app", r, generate.app_memory(r), r.ram_groups)
+        generate.write(self.generated_dir / "bootloader", r, generate.bootloader_memory(r), [])
 
     def runner(self, *options):
         return ["devkit", "runner", *options, self.name]

@@ -13,6 +13,13 @@ lrun = { code = "sram", data = "sram" }
 flash = { offset = 0x0, length = 0x4000 }
 sram = { offset = 0x3c000, length = 0x6000 }
 
+[code-memory]
+ram = "sram"
+
+[code]
+kernel = "ram"
+uart-isr = "normal"
+
 [config]
 boot-mode = { default = "xip" }
 cores = { values = [1, 2], default = 2 }

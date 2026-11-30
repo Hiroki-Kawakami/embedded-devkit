@@ -1,5 +1,6 @@
-# The files $DEVKIT_GENERATED holds for the build scripts: memory.x, for the
-# linker script of the arch, and config.rs, the constants of the soc crate.
+# The files $DEVKIT_GENERATED holds for the build scripts: memory.x and code.x,
+# for the linker script of the arch, and config.rs, the constants of the soc
+# crate.
 from dataclasses import replace
 
 from .image import HEADER_SIZE
@@ -11,32 +12,35 @@ MIN_HEAP = 0x1000
 
 
 def app_memory(resolved):
-    """The code and data memories the application is linked to, and the sizes
-    of its main stack, its interrupt stack and the smallest heap it can have."""
+    """The memories for code, data and code in RAM that the application is
+    linked to, and the sizes of its main stack, its interrupt stack and the
+    smallest heap it can have."""
     code, config = resolved.code, resolved.config
     if code.xip:
         flash = resolved.app_flash
         code = replace(flash, origin=flash.origin + HEADER_SIZE, length=flash.length - HEADER_SIZE)
     interrupt_stack = config["interrupt-stack-size"]
     heap = MIN_HEAP + (config["cores"] - 1) * interrupt_stack
-    return code, resolved.data, config["main-stack-size"], interrupt_stack, heap
+    return code, resolved.data, resolved.ram_code, config["main-stack-size"], interrupt_stack, heap
 
 
 def bootloader_memory(resolved):
     """The same for the bootloader, which runs from RAM. It has no heap, and
     only one stack, which takes what is left."""
-    return resolved.bootloader_sram, resolved.bootloader_sram, 0, 0, 0
+    sram = resolved.bootloader_sram
+    return sram, sram, sram, 0, 0, 0
 
 
-def memory_x(code, data, main_stack, interrupt_stack, heap):
+def memory_x(code, data, ram_code, main_stack, interrupt_stack, heap):
     lines = ["MEMORY", "{"]
-    for memory in dict.fromkeys((code, data)):
+    for memory in dict.fromkeys((code, data, ram_code)):
         lines.append(f"  {memory.name} : ORIGIN = {memory.origin:#x}, LENGTH = {memory.length:#x}")
     lines += [
         "}",
         "",
         f'REGION_ALIAS("CODE", {code.name});',
         f'REGION_ALIAS("RAM", {data.name});',
+        f'REGION_ALIAS("RAM_CODE", {ram_code.name});',
         "",
         f"_main_stack_size = {main_stack:#x};",
         f"_interrupt_stack_size = {interrupt_stack:#x};",
@@ -44,6 +48,11 @@ def memory_x(code, data, main_stack, interrupt_stack, heap):
         "",
     ]
     return "\n".join(lines)
+
+
+def code_x(groups):
+    """The input sections of `groups`, which the linker script puts into RAM."""
+    return "".join(f"*(.code.{group}.*)\n" for group in groups)
 
 
 def config_rs(resolved):
@@ -72,10 +81,11 @@ def config_rs(resolved):
     ])
 
 
-def write(dir, resolved, memory):
+def write(dir, resolved, memory, ram_groups):
     """Leaves unchanged files alone, so that cargo does not rebuild for them."""
     dir.mkdir(parents=True, exist_ok=True)
-    for name, text in [("memory.x", memory_x(*memory)), ("config.rs", config_rs(resolved))]:
+    files = [("memory.x", memory_x(*memory)), ("code.x", code_x(ram_groups)), ("config.rs", config_rs(resolved))]
+    for name, text in files:
         path = dir / name
         if not path.is_file() or path.read_text() != text:
             path.write_text(text)

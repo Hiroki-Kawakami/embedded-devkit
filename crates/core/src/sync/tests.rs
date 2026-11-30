@@ -12,7 +12,7 @@ use std::thread::{self, Thread};
 use std::time::Duration;
 
 use super::raw::RawLock;
-use super::{LazyLock, Mutex, OnceLock, RwLock, Semaphore, channel};
+use super::{LazyLock, Mutex, OnceLock, RwLock, Semaphore, Signal, channel, oneshot};
 use crate::heap::tests::Random;
 use crate::thread::{ThreadId, current_id, priority_of, set_priority};
 
@@ -648,23 +648,350 @@ fn channel_keeps_the_order_and_waits() {
     let (tx, rx) = channel(2);
     assert_eq!(rx.try_recv(), None);
     assert_eq!(rx.recv_timeout(Duration::from_millis(2)), None);
-    tx.send(Box::new(1));
+    tx.send(Box::new(1)).unwrap();
     assert!(tx.try_send(Box::new(2)).is_ok());
     assert_eq!(tx.try_send(Box::new(3)), Err(Box::new(3)));
     assert_eq!(tx.send_timeout(Box::new(4), Duration::from_millis(2)), Err(Box::new(4)));
     let h = {
         let tx = tx.clone();
-        thread::spawn(move || (5..10).for_each(|n| tx.send(Box::new(n))))
+        thread::spawn(move || (5..10).for_each(|n| tx.send(Box::new(n)).unwrap()))
     };
     thread::sleep(Duration::from_millis(10));
-    let got: Vec<_> = (0..7).map(|_| *rx.recv()).collect();
+    let got: Vec<_> = (0..7).map(|_| *rx.recv().unwrap()).collect();
     assert_eq!(got, [1, 2, 5, 6, 7, 8, 9]);
     h.join().unwrap();
 
-    let h = thread::spawn(move || *rx.recv());
+    let h = thread::spawn(move || *rx.recv().unwrap());
     thread::sleep(Duration::from_millis(10));
     assert!(tx.try_send(Box::new(11)).is_ok());
     assert_eq!(h.join().unwrap(), 11);
+}
+
+#[test]
+fn senders_get_the_value_back_without_a_receiver() {
+    let (tx, rx) = channel(1);
+    let value = Arc::new(());
+    tx.send(value.clone()).unwrap();
+    let waiting: Vec<_> = (0..3)
+        .map(|n| {
+            let (tx, value) = (tx.clone(), value.clone());
+            thread::spawn(move || if n == 0 { block_on(tx.send_async(value)) } else { tx.send(value) })
+        })
+        .collect();
+    thread::sleep(Duration::from_millis(20));
+    let other = rx.clone();
+    drop(rx);
+    assert!(!tx.is_closed() && waiting.iter().all(|h| !h.is_finished()));
+    drop(other);
+    assert!(waiting.into_iter().all(|h| h.join().unwrap().is_err()));
+    assert!(tx.is_closed());
+    assert!(tx.send(value.clone()).is_err() && tx.try_send(value.clone()).is_err());
+    assert!(block_on(tx.send_async(value.clone())).is_err());
+    assert!(tx.send_timeout(value.clone(), Duration::MAX).is_err());
+    // Also that which was sent.
+    assert_eq!(Arc::strong_count(&value), 1);
+}
+
+#[test]
+fn receivers_get_what_is_left_without_a_sender() {
+    let (tx, rx) = channel(2);
+    tx.send(1).unwrap();
+    tx.send(2).unwrap();
+    drop(tx.clone());
+    drop(tx);
+    assert!(!rx.is_closed());
+    assert_eq!((rx.recv(), rx.is_closed(), block_on(rx.recv_async())), (Some(1), false, Some(2)));
+    assert!(rx.is_closed());
+    assert_eq!((rx.recv(), rx.try_recv(), block_on(rx.recv_async())), (None, None, None));
+    assert_eq!(rx.recv_timeout(Duration::MAX), None);
+
+    let (tx, rx) = channel::<u8>(2);
+    let waiting: Vec<_> = (0..3)
+        .map(|n| {
+            let rx = rx.clone();
+            thread::spawn(move || if n == 0 { block_on(rx.recv_async()) } else { rx.recv() })
+        })
+        .collect();
+    thread::sleep(Duration::from_millis(20));
+    drop(tx);
+    assert!(waiting.into_iter().all(|h| h.join().unwrap().is_none()));
+}
+
+#[test]
+fn a_dropped_receive_passes_its_value_on() {
+    let (tx, rx) = channel(2);
+    let (first_count, first) = counter();
+    let (second_count, second) = counter();
+    let mut a = Box::pin(rx.recv_async());
+    let mut b = Box::pin(rx.recv_async());
+    assert!(a.as_mut().poll(&mut Context::from_waker(&first)).is_pending());
+    assert!(b.as_mut().poll(&mut Context::from_waker(&second)).is_pending());
+    tx.send(1).unwrap();
+    assert_eq!((first_count.0.load(Ordering::SeqCst), second_count.0.load(Ordering::SeqCst)), (1, 0));
+    // The value is the first one's, and may still be given back, so the
+    // channel is not finished for the second one.
+    assert_eq!(rx.try_recv(), None);
+    drop(tx);
+    assert_eq!(second_count.0.load(Ordering::SeqCst), 0);
+    assert!(b.as_mut().poll(&mut Context::from_waker(&second)).is_pending() && !rx.is_closed());
+    drop(a);
+    assert_eq!(second_count.0.load(Ordering::SeqCst), 1);
+    assert_eq!(b.as_mut().poll(&mut Context::from_waker(&second)), Poll::Ready(Some(1)));
+    assert!(rx.is_closed());
+}
+
+#[test]
+fn the_last_value_taken_ends_the_wait_of_others() {
+    let (tx, rx) = channel(1);
+    let (_, waker) = counter();
+    let mut cx = Context::from_waker(&waker);
+    let mut a = Box::pin(rx.recv_async());
+    let mut b = Box::pin(rx.recv_async());
+    assert!(a.as_mut().poll(&mut cx).is_pending() && b.as_mut().poll(&mut cx).is_pending());
+    tx.send(1).unwrap();
+    drop(tx);
+    assert!(b.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(a.as_mut().poll(&mut cx), Poll::Ready(Some(1)));
+    assert_eq!(b.as_mut().poll(&mut cx), Poll::Ready(None));
+}
+
+#[test]
+fn a_dropped_send_passes_its_space_on() {
+    let (tx, rx) = channel(1);
+    let (_, waker) = counter();
+    let mut cx = Context::from_waker(&waker);
+    tx.send(1).unwrap();
+    let mut a = Box::pin(tx.send_async(2));
+    let mut b = Box::pin(tx.send_async(3));
+    assert!(a.as_mut().poll(&mut cx).is_pending() && b.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(rx.recv(), Some(1));
+    assert_eq!((tx.try_send(4), rx.try_recv()), (Err(4), None));
+    drop(a);
+    assert_eq!(b.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
+    assert_eq!((rx.recv(), rx.try_recv()), (Some(3), None));
+    drop(b);
+    assert_eq!((tx.try_send(5), rx.recv()), (Ok(()), Some(5)));
+}
+
+#[test]
+fn a_dropped_take_passes_the_count_on() {
+    let s = Semaphore::new(0, 1);
+    let (_, waker) = counter();
+    let mut cx = Context::from_waker(&waker);
+    let mut a = Box::pin(s.take_async());
+    let mut b = Box::pin(s.take_async());
+    let mut c = Box::pin(s.take_async());
+    assert!(a.as_mut().poll(&mut cx).is_pending() && b.as_mut().poll(&mut cx).is_pending());
+    assert!(c.as_mut().poll(&mut cx).is_pending());
+    assert!(s.give());
+    assert!(!s.try_take() && s.count() == 0);
+    drop(b);
+    drop(a);
+    assert!(c.as_mut().poll(&mut cx).is_ready());
+    assert_eq!(s.count(), 0);
+
+    // It does not go beyond the maximum.
+    let mut a = Box::pin(s.take_async());
+    assert!(a.as_mut().poll(&mut cx).is_pending());
+    assert!(s.give() && s.give() && !s.give());
+    drop(a);
+    assert_eq!(s.count(), 1);
+    assert!(Box::pin(s.take_async()).as_mut().poll(&mut cx).is_ready());
+}
+
+#[test]
+fn futures_and_threads_wait_by_priority() {
+    let s = Arc::new(Semaphore::new(0, 10));
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let handles: Vec<_> = [1, 3, 2, 3]
+        .into_iter()
+        .enumerate()
+        .map(|(n, priority)| {
+            let (s, order) = (s.clone(), order.clone());
+            let h = thread::spawn(move || {
+                set_priority(current_id(), priority);
+                if n % 2 == 0 { block_on(s.take_async()) } else { s.take() }
+                order.lock().push(n);
+            });
+            thread::sleep(Duration::from_millis(20));
+            h
+        })
+        .collect();
+    for n in 1..=4 {
+        assert!(s.give());
+        while order.lock().len() < n {
+            thread::yield_now();
+        }
+    }
+    handles.into_iter().for_each(|h| h.join().unwrap());
+    assert_eq!(*order.lock(), [1, 3, 2, 0]);
+}
+
+/// Polls `future` up to `polls` times, and drops it if it is not done then.
+fn poll_some<F: Future>(future: F, polls: usize) -> Option<F::Output> {
+    let (_, waker) = counter();
+    let mut cx = Context::from_waker(&waker);
+    let mut future = pin!(future);
+    for n in 0..polls {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            return Some(output);
+        }
+        thread::park_timeout(Duration::from_micros(n as u64 * 20));
+    }
+    None
+}
+
+#[test]
+fn nothing_is_lost_or_doubled_when_waits_are_dropped() {
+    const SENT: usize = 3_000;
+    for capacity in [1, 3] {
+        let (tx, rx) = channel(capacity);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let receivers: Vec<_> = (0..4)
+            .map(|n| {
+                let (rx, seen) = (rx.clone(), seen.clone());
+                thread::spawn(move || {
+                    let mut random = Random(n + 1);
+                    while !rx.is_closed() {
+                        let value = match random.below(5) {
+                            0 => rx.recv(),
+                            1 => rx.try_recv(),
+                            2 => rx.recv_timeout(Duration::from_micros(random.below(60) as u64)),
+                            3 => poll_some(rx.recv_async(), random.below(4)).flatten(),
+                            _ => block_on(rx.recv_async()),
+                        };
+                        seen.lock().extend(value);
+                    }
+                })
+            })
+            .collect();
+        let senders: Vec<_> = (0..4)
+            .map(|n| {
+                let tx = tx.clone();
+                thread::spawn(move || {
+                    let mut random = Random(n as u64 + 100);
+                    let mut sent = Vec::new();
+                    for i in 0..SENT {
+                        let value = n * SENT + i;
+                        let done = match random.below(5) {
+                            0 => tx.send(value).is_ok(),
+                            1 => tx.try_send(value).is_ok(),
+                            2 => tx.send_timeout(value, Duration::from_micros(random.below(60) as u64)).is_ok(),
+                            3 => poll_some(tx.send_async(value), random.below(4)).is_some(),
+                            _ => block_on(tx.send_async(value)).is_ok(),
+                        };
+                        if done {
+                            sent.push(value);
+                        }
+                    }
+                    sent
+                })
+            })
+            .collect();
+        drop((tx, rx));
+        let mut sent: Vec<_> = senders.into_iter().flat_map(|h| h.join().unwrap()).collect();
+        receivers.into_iter().for_each(|h| h.join().unwrap());
+        let mut seen = Arc::try_unwrap(seen).ok().unwrap().into_inner();
+        sent.sort();
+        seen.sort();
+        assert!(sent.len() > SENT && sent == seen, "{} sent, {} received", sent.len(), seen.len());
+    }
+}
+
+#[test]
+fn no_count_is_lost_when_takes_are_dropped() {
+    let s = Arc::new(Semaphore::new(3, 3));
+    let held = Arc::new(AtomicUsize::new(0));
+    let handles: Vec<_> = (0..6)
+        .map(|seed| {
+            let (s, held) = (s.clone(), held.clone());
+            thread::spawn(move || {
+                let mut random = Random(seed + 1);
+                for _ in 0..3000 {
+                    let taken = match random.below(4) {
+                        0 => {
+                            s.take();
+                            true
+                        }
+                        1 => s.take_timeout(Duration::from_micros(random.below(40) as u64)),
+                        2 => poll_some(s.take_async(), random.below(4)).is_some(),
+                        _ => {
+                            block_on(s.take_async());
+                            true
+                        }
+                    };
+                    if taken {
+                        assert!(held.fetch_add(1, Ordering::SeqCst) < 3);
+                        held.fetch_sub(1, Ordering::SeqCst);
+                        assert!(s.give());
+                    }
+                }
+            })
+        })
+        .collect();
+    handles.into_iter().for_each(|h| h.join().unwrap());
+    assert_eq!(s.count(), 3);
+}
+
+#[test]
+fn signal_keeps_the_latest_value() {
+    let signal = Arc::new(Signal::new());
+    signal.signal(1);
+    signal.signal(2);
+    assert_eq!((signal.try_take(), signal.try_take()), (Some(2), None));
+    assert_eq!(signal.wait_timeout(Duration::from_millis(2)), None);
+    for n in 0..100 {
+        let h = {
+            let signal = signal.clone();
+            thread::spawn(move || if n % 2 == 0 { signal.wait() } else { block_on(signal.wait_async()) })
+        };
+        if n % 3 == 0 {
+            thread::sleep(Duration::from_micros(200));
+        }
+        signal.signal(n);
+        assert_eq!(h.join().unwrap(), n);
+    }
+
+    // Dropping what waits loses nothing.
+    let (count, waker) = counter();
+    let mut wait = Box::pin(signal.wait_async());
+    assert!(wait.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
+    signal.signal(7);
+    assert_eq!(count.0.load(Ordering::SeqCst), 1);
+    drop(wait);
+    assert_eq!(signal.wait(), 7);
+}
+
+#[test]
+fn oneshot_delivers_or_reports_the_other_side_gone() {
+    let (tx, rx) = oneshot::channel();
+    assert!(!tx.is_closed());
+    tx.send(5).unwrap();
+    assert_eq!(rx.recv(), Ok(5));
+
+    let (tx, rx) = oneshot::channel();
+    drop(rx);
+    assert!(tx.is_closed());
+    assert_eq!(tx.send(5), Err(5));
+
+    for n in 0..4 {
+        let (tx, rx) = oneshot::channel::<u8>();
+        let h = thread::spawn(move || if n % 2 == 0 { rx.recv() } else { block_on(rx) });
+        thread::sleep(Duration::from_millis(5));
+        if n < 2 {
+            tx.send(n).unwrap();
+            assert_eq!(h.join().unwrap(), Ok(n));
+        } else {
+            drop(tx);
+            assert_eq!(h.join().unwrap(), Err(oneshot::Closed));
+        }
+    }
+
+    let value = Arc::new(());
+    let (tx, rx) = oneshot::channel();
+    tx.send(value.clone()).unwrap();
+    drop(rx);
+    assert_eq!(Arc::strong_count(&value), 1);
 }
 
 #[test]
@@ -702,8 +1029,8 @@ fn channel_loses_nothing_and_drops_what_is_left() {
         senders.into_iter().for_each(|h| h.join().unwrap());
     });
     assert_eq!(Arc::strong_count(&value), 1);
-    tx.send((0, 0, value.clone()));
-    tx.send((0, 1, value.clone()));
+    tx.send((0, 0, value.clone())).unwrap();
+    tx.send((0, 1, value.clone())).unwrap();
     drop((tx, rx));
     assert_eq!(Arc::strong_count(&value), 1);
 }

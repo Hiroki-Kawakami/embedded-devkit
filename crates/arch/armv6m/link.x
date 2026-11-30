@@ -2,9 +2,10 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * Section layout for ARMv6-M. memory.x, generated for the target, defines the
- * CODE and RAM regions, and the sizes of the stacks at the end of RAM and of
- * the smallest heap between them and .bss.
+ * Section layout for ARMv6-M. Two files are generated for the target. memory.x
+ * defines the CODE, RAM and RAM_CODE regions, and the sizes of the stacks at
+ * the end of RAM and of the smallest heap between them and .bss. code.x lists
+ * the input sections for RAM_CODE.
  */
 
 INCLUDE memory.x
@@ -31,9 +32,19 @@ SECTIONS
     KEEP(*(.vector_table.interrupts));
   } > CODE
 
+  /* Before .text, which takes the other .code sections. */
+  .ram_code : ALIGN(4)
+  {
+    __sram_code = .;
+    INCLUDE code.x
+    . = ALIGN(4);
+    __eram_code = .;
+  } > RAM_CODE AT > CODE
+  __siram_code = LOADADDR(.ram_code);
+
   .text : ALIGN(4)
   {
-    *(.text .text.*);
+    *(.text .text.* .code.*);
   } > CODE
 
   .rodata : ALIGN(4)

@@ -10,6 +10,7 @@ use core::arch::asm;
 use core::cell::UnsafeCell;
 
 use arch_armv6m::interrupt;
+use devkit_core::code;
 
 use crate::regs::SIO;
 
@@ -44,16 +45,19 @@ fn barrier() {
     unsafe { asm!("dmb", options(nostack, preserves_flags)) };
 }
 
+#[code(kernel)]
 #[unsafe(no_mangle)]
 fn __devkit_atomic_lock() {
     while !try_lock(ATOMIC_LOCK) {}
 }
 
+#[code(kernel)]
 #[unsafe(no_mangle)]
 fn __devkit_atomic_unlock() {
     unlock(ATOMIC_LOCK);
 }
 
+#[inline(always)]
 pub(crate) fn critical_enter() -> bool {
     let on = interrupt::is_on();
     loop {
@@ -73,6 +77,7 @@ pub(crate) fn critical_enter() -> bool {
 
 /// # Safety
 /// As for `Platform::critical_exit`.
+#[inline(always)]
 pub(crate) unsafe fn critical_exit(on: bool) {
     let depth = unsafe { &mut *DEPTH.0[SIO.cpuid().read() as usize].get() };
     *depth -= 1;

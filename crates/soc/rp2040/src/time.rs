@@ -8,6 +8,8 @@
 
 use core::ptr::null_mut;
 
+use devkit_core::code;
+
 use crate::config::XOSC_HZ;
 use crate::cores::core;
 use crate::interrupt::{Interrupt, Irq};
@@ -29,6 +31,7 @@ pub(crate) fn init() {
     resets::cycle(|w| w.set_timer(true));
 }
 
+#[inline(always)]
 pub(crate) fn now() -> u64 {
     // Not TIMEHR and TIMELR, which latch for both cores at once.
     let mut high = TIMER.timerawh().read();
@@ -51,12 +54,14 @@ pub(crate) fn init_alarm(core: usize) {
     core::mem::forget(interrupt);
 }
 
+#[code(kernel)]
 unsafe fn alarm(_: *mut ()) {
     TIMER.intr().write(|w| w.0 = 1 << core());
     devkit_core::platform::alarm();
 }
 
 /// For the calling core, which is `core`. With interrupts off.
+#[code(kernel)]
 pub(crate) fn set_alarm(core: usize, time: u64) {
     TIMER.armed().write(|w| w.0 = 1 << core);
     if time == u64::MAX {

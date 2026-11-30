@@ -43,6 +43,14 @@ impl Instant {
     pub fn since_boot(&self) -> Duration {
         Duration::from_micros(self.0)
     }
+
+    pub(crate) fn micros(&self) -> u64 {
+        self.0
+    }
+
+    pub(crate) fn from_micros(micros: u64) -> Self {
+        Self(micros)
+    }
 }
 
 impl Add<Duration> for Instant {

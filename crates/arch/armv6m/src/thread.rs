@@ -161,7 +161,7 @@ unsafe extern "C" {
 }
 
 global_asm!(
-    ".section .text.PendSV, \"ax\"",
+    ".section .code.kernel.PendSV, \"ax\"",
     ".global PendSV",
     ".type PendSV, %function",
     ".thumb_func",

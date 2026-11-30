@@ -78,12 +78,54 @@ items likewise: `#[cfg(devkit_boot_mode = "xip")]`. Integer items are constants:
 `devkit::soc::config::SYS_CLOCK_HZ`. Those that are a choice of integers are
 both: `#[cfg(devkit_cores = "2")]` and `devkit::soc::config::CORES`.
 
+With `xip`, code that is not in the cache has to be read from flash first. A
+target's `code` sets where groups of functions are: `normal` (in flash) or
+`ram` (copied to RAM at startup). With `lrun`, everything is in RAM.
+
+```toml
+[targets.pico]
+board = "pico"
+code = { uart-isr = "ram", my-isr = "ram" }
+```
+
+| group | default (RP2040) | functions |
+|---|---|---|
+| `kernel` | `ram` | scheduling, switching, waiting, notifying, locks, atomics, the entry of interrupts, and what wakes threads and futures |
+| `uart-isr` | `normal` | the interrupt handler of `Uart::buffered` |
+
+Applications add functions to these or to their own groups with
+`#[devkit::code(my_isr)]`, which is `my-isr` in `devkit.toml`. A misspelled
+group in `devkit.toml` has no effect. Only the functions themselves are moved,
+along with what is inlined into them: not other functions that they call, nor
+constants. Without optimization, that is little. This is for speed. It does not
+let them run while the flash cannot be read.
+
 `main` is the first thread of a preemptive kernel. `devkit::thread` has threads
 as `std::thread` does, with priorities from 0 to 31 (default: 5), optional
 pinning to a core, and stacks of 4096 bytes by default. `devkit::sync` has
 `Mutex` and `RwLock`, with priority inheritance (not from readers), and
-`Semaphore`, `channel`, `OnceLock` and `LazyLock`. Interrupt handlers may
-unpark threads, give semaphores and `try_send` to channels.
+`Semaphore`, `channel`, `oneshot`, `Signal`, `OnceLock` and `LazyLock`.
+Interrupt handlers may unpark threads, give semaphores, signal and `try_send`
+to channels.
+
+`send` to a channel returns the value as an error once there is no receiver,
+and `recv` returns `None` once there is no sender and nothing left. A `Signal`
+holds the latest value, for one that waits.
+
+`devkit::executor` runs futures. `block_on` runs one on the calling thread,
+and `Builder::spawn_local_executor` starts a thread for futures that need not
+be `Send`. To spread futures over several threads, call `run` of one shared
+`Executor` in each of them. There are `sleep`, `sleep_until` and `timeout`, and
+threads and futures share semaphores, channels and signals: futures use
+`take_async`, `send_async`, `recv_async` and `wait_async`. A future must not
+call what blocks, as that stops the others on its thread.
+
+`Uart::buffered` of the RP2040 splits a UART into halves with buffers, for
+threads (`read`, `write`, `flush`) and futures (`read_async`, `write_async`,
+`flush_async`). Errors are reported at their place in what was received.
+Flush before dropping both halves, which discards what was not sent.
+`loopback` in its `Config` connects TX to RX inside the chip.
+`Errors::OVERRUN` tells of bytes that were lost, as they were not read in time.
 
 `alloc` uses the heap, which takes the RAM that is left. Memory with certain
 properties comes from `devkit::heap::Caps`, as in `Vec::new_in(Caps::DMA)`.

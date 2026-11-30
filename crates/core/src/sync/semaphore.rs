@@ -3,88 +3,92 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use core::ptr;
+use core::future::Future;
+use core::pin::Pin;
+use core::ptr::null_mut;
+use core::task::{Context, Poll};
 
 use super::Spinlock;
-use super::queue::{WaitQueue, Waiter, wake};
+use super::queue::{Acquire, Gate, Rights, acquire, wake};
+use crate::code;
 use crate::time::{Duration, Instant, deadline};
 
-/// Threads take in the order of their priorities. What does not wait may be
-/// called from any context.
+/// Threads and futures take in the order of their priorities. What does not
+/// wait may be called from any context.
 pub struct Semaphore {
     state: Spinlock<State>,
 }
 
 struct State {
-    count: u32,
+    rights: Rights,
     max: u32,
-    takers: WaitQueue,
 }
 
 impl Semaphore {
     /// Panics if `max` is 0 or less than `initial`.
     pub const fn new(initial: u32, max: u32) -> Self {
         assert!(max > 0 && initial <= max);
-        Self { state: Spinlock::new(State { count: initial, max, takers: WaitQueue::new() }) }
+        Self { state: Spinlock::new(State { rights: Rights::new(initial), max }) }
     }
 
+    /// Blocks the calling thread, and so every future of an executor it runs.
     pub fn take(&self) {
-        self.take_until(u64::MAX);
+        acquire(&self, null_mut(), u64::MAX);
     }
 
     pub fn try_take(&self) -> bool {
-        self.state.with(State::try_take)
+        self.state.with(|state| state.rights.take())
     }
 
     /// Returns false after `timeout`.
     pub fn take_timeout(&self, timeout: Duration) -> bool {
-        self.take_until(deadline(timeout))
+        self.try_take() || acquire(&self, null_mut(), deadline(timeout)).is_some()
     }
 
     /// Returns false at `deadline`.
     pub fn take_deadline(&self, deadline: Instant) -> bool {
-        self.take_until(deadline.since_boot().as_micros() as u64)
+        acquire(&self, null_mut(), deadline.micros()).is_some()
     }
 
-    fn take_until(&self, deadline: u64) -> bool {
-        if self.try_take() {
-            return true;
-        }
-        let waiter = Waiter::new(ptr::null_mut());
-        let taken = self.state.with(|state| {
-            let taken = state.try_take();
-            if !taken {
-                unsafe { state.takers.push(&waiter) };
-            }
-            taken
-        });
-        taken || waiter.wait(deadline) || !self.state.with(|state| state.takers.remove(&waiter))
+    /// Takes nothing if the future is dropped before it returns.
+    pub fn take_async(&self) -> SemaphoreTake<'_> {
+        SemaphoreTake(Acquire::new(self))
     }
 
     /// Returns false if the count is at its maximum.
+    #[code(kernel)]
     pub fn give(&self) -> bool {
-        let (given, thread) = self.state.with(|state| {
-            let thread = state.takers.pop(|_| ());
-            let given = thread.is_some() || state.count < state.max;
-            if given && thread.is_none() {
-                state.count += 1;
-            }
-            (given, thread)
+        let mut given = false;
+        let waiting = self.state.with(|state| {
+            given = state.rights.free() < state.max;
+            if given { state.rights.put() } else { None }
         });
-        wake(thread);
+        wake(waiting);
         given
     }
 
     pub fn count(&self) -> u32 {
-        self.state.with(|state| state.count)
+        self.state.with(|state| state.rights.free())
     }
 }
 
-impl State {
-    // While threads wait, the count is 0.
-    fn try_take(&mut self) -> bool {
-        let taken = self.count > 0;
-        self.count -= taken as u32;
-        taken
+impl Gate for &Semaphore {
+    fn with<R>(&self, f: impl FnOnce(&mut Rights, bool) -> R) -> R {
+        self.state.with(|state| f(&mut state.rights, false))
+    }
+
+    fn give_back(&self) {
+        // Lost if the count has reached its maximum meanwhile.
+        self.give();
+    }
+}
+
+pub struct SemaphoreTake<'a>(Acquire<&'a Semaphore>);
+
+impl Future for SemaphoreTake<'_> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        unsafe { self.map_unchecked_mut(|this| &mut this.0) }.poll_acquire(cx).map(|_| ())
     }
 }

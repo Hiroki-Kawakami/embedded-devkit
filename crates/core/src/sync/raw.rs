@@ -8,9 +8,10 @@ use core::marker::PhantomPinned;
 use core::pin::Pin;
 use core::ptr;
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
-use core::task::{Context, Poll, Waker};
+use core::task::{Context, Poll};
 
 use super::critical;
+use super::queue::Wake;
 use crate::platform;
 use crate::thread::{self, Donor, ThreadId};
 
@@ -43,24 +44,6 @@ const _: () = assert!(ThreadId::BITS + SHIFT <= u32::BITS);
 
 const fn writer(owner: ThreadId) -> u32 {
     WRITER | owner.bits() << SHIFT
-}
-
-enum Wake {
-    Thread(ThreadId),
-    Waker(Option<Waker>),
-}
-
-impl Wake {
-    fn wake(self) {
-        match self {
-            Wake::Thread(id) => thread::wake_locker(id),
-            Wake::Waker(waker) => {
-                if let Some(waker) = waker {
-                    waker.wake();
-                }
-            }
-        }
-    }
 }
 
 /// Fields other than `state` belong to the critical section while linked.
@@ -505,10 +488,7 @@ impl RawLock {
             let w = picked[i];
             unsafe {
                 self.unlink(w);
-                wakes[i] = Some(match &mut (*w).wake {
-                    Wake::Thread(id) => Wake::Thread(*id),
-                    Wake::Waker(waker) => Wake::Waker(waker.take()),
-                });
+                wakes[i] = Some((*w).wake.take());
                 // `w` may be gone after this.
                 (*w).state.store(if handoff[i] { GRANTED } else { RETRY }, Ordering::Release);
             }

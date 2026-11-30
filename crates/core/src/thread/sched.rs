@@ -13,6 +13,7 @@ use core::ptr;
 #[cfg(feature = "sched-stats")]
 use super::counters::{CoreCounters, ThreadCounters};
 use super::{Inheritance, ThreadId};
+use crate::code;
 
 pub const PRIORITIES: u32 = 32;
 pub const NEVER: u64 = u64::MAX;
@@ -327,6 +328,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
         }
     }
 
+    #[inline(always)]
     fn push(&mut self, slot: u8, front: bool) {
         let node = self.node(slot);
         let (group, priority) = (Self::group(node), node.priority as usize);
@@ -350,6 +352,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
         }
     }
 
+    #[code(kernel)]
     fn unqueue(&mut self, slot: u8) {
         let node = self.node(slot);
         let (group, priority) = (Self::group(node), node.priority as usize);
@@ -367,6 +370,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
     }
 
     /// The level of the first thread ready to run on `core`, 0 if none is.
+    #[inline(always)]
     fn ready_level(&self, core: usize) -> u8 {
         let mut ready = self.ready[if CORES == 1 { 0 } else { core }];
         if CORES > 1 {
@@ -399,6 +403,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
 impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
     /// Decides whether a thread that was just queued preempts what runs on
     /// some core. Idle cores come first, as their level is the lowest.
+    #[code(kernel)]
     fn place(&mut self, slot: u8, here: usize, now: u64) {
         let node = self.node(slot);
         let (level, last) = (node.level(), node.core as usize);
@@ -415,6 +420,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
 
     /// Preempts what runs on `core` if a thread of a higher priority is ready,
     /// or makes sure that its slice runs out if one of the same is.
+    #[inline(always)]
     fn check(&mut self, core: usize, now: u64) {
         let level = self.ready_level(core);
         let this = &mut self.cores[core];
@@ -442,6 +448,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
 
     /// Chooses what `core`, which is the calling one, runs from now on. The
     /// registers of what ran until now must have been saved.
+    #[code(kernel)]
     pub fn switch(&mut self, core: usize, now: u64) -> Switch {
         let mut ended = ptr::null_mut();
         let mut runnable = NO_SLOT;
@@ -514,6 +521,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
         Switch { running: runnable, ended }
     }
 
+    #[code(kernel)]
     fn wake(&mut self, slot: u8, here: usize, now: u64) {
         self.remove_deadline(slot);
         self.node(slot).slice = SLICE;
@@ -556,6 +564,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
     /// Takes the `wanted` bits that the running thread was notified of. If
     /// there are none, and it is before `deadline`, makes the thread wait for
     /// either once it is switched from, and returns `None`.
+    #[inline(always)]
     pub fn wait(&mut self, here: usize, wanted: u8, deadline: u64, now: u64) -> Option<u8> {
         if let Some(node) = self.running(here) {
             let taken = node.notified & wanted;
@@ -579,6 +588,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
         }
     }
 
+    #[code(kernel)]
     pub fn set_priority(&mut self, id: ThreadId, priority: u8, here: usize, now: u64) {
         let Some(node) = self.find(id) else { return };
         if node.priority == priority {
@@ -622,6 +632,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
     }
 
     /// When `core` has to call `expire`.
+    #[inline(always)]
     pub fn next_event(&self, core: usize) -> u64 {
         // The pending switch looks at the slice.
         let slice_end = if self.cores[core].pending { NEVER } else { self.cores[core].slice_end };
@@ -686,6 +697,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
         self.node(slot).deadline_index = index as u8;
     }
 
+    #[code(kernel)]
     fn add_deadline(&mut self, core: usize, slot: u8) {
         let index = self.cores[core].deadlines as usize;
         self.cores[core].deadlines += 1;
@@ -693,6 +705,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
         self.move_deadline(core, index, slot);
     }
 
+    #[inline(always)]
     fn remove_deadline(&mut self, slot: u8) {
         let node = self.node(slot);
         let (core, index) = (node.deadline_core as usize, node.deadline_index);
@@ -710,6 +723,7 @@ impl<const CORES: usize, const GROUPS: usize> Sched<CORES, GROUPS> {
 
     /// Puts `slot` at `index`, which is vacant, or where it has to go from
     /// there.
+    #[code(kernel)]
     fn move_deadline(&mut self, core: usize, mut index: usize, slot: u8) {
         let len = self.cores[core].deadlines as usize;
         let deadline = self.node(slot).deadline;

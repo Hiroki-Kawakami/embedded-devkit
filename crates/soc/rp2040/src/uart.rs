@@ -3,8 +3,11 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
+mod buffered;
+
 use core::fmt;
 
+pub use buffered::{BufferConfig, BufferError, Errors, UartRx, UartTx};
 use devkit_core::claim::{Claim, Claims, InUse};
 
 use crate::clocks::PERI_CLOCK_HZ;
@@ -21,11 +24,15 @@ pub struct Config {
     pub tx: usize,
     pub rx: usize,
     pub baud_rate: u32,
+    /// Receives what is transmitted, instead of what is on the RX pin.
+    pub loopback: bool,
 }
 
-/// A UART and its pins, 8N1. It stops when this is dropped.
+/// A UART and its pins, 8N1. It stops when this is dropped, once what is in
+/// its FIFO is transmitted.
 pub struct Uart {
     id: UartId,
+    baud_rate: u32,
     _tx: Pin,
     _rx: Pin,
     _claim: Claim,
@@ -59,11 +66,12 @@ impl Uart {
         regs.cr().write(|w| {
             w.set_uarten(true);
             w.set_txe(true);
+            w.set_lbe(config.loopback);
         });
 
         tx.set_function(Function::Uart);
         rx.set_function(Function::Uart);
-        Ok(Self { id, _tx: tx, _rx: rx, _claim: claim })
+        Ok(Self { id, baud_rate: config.baud_rate, _tx: tx, _rx: rx, _claim: claim })
     }
 }
 

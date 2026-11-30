@@ -114,21 +114,25 @@ macro_rules! platform {
         const _: () = {
             use $crate::platform::Platform;
 
+            #[$crate::code(kernel)]
             #[unsafe(no_mangle)]
             fn __devkit_critical_enter() -> bool {
                 <$platform as Platform>::critical_enter()
             }
 
+            #[$crate::code(kernel)]
             #[unsafe(no_mangle)]
             unsafe fn __devkit_critical_exit(restore: bool) {
                 unsafe { <$platform as Platform>::critical_exit(restore) }
             }
 
+            #[$crate::code(kernel)]
             #[unsafe(no_mangle)]
             fn __devkit_can_wait() -> bool {
                 <$platform as Platform>::can_wait()
             }
 
+            #[$crate::code(kernel)]
             #[unsafe(no_mangle)]
             fn __devkit_now() -> u64 {
                 <$platform as Platform>::now()
@@ -139,31 +143,37 @@ macro_rules! platform {
                 <$platform as Platform>::turn_off_interrupts()
             }
 
+            #[$crate::code(kernel)]
             #[unsafe(no_mangle)]
             fn __devkit_core() -> usize {
                 <$platform as Platform>::core()
             }
 
+            #[$crate::code(kernel)]
             #[unsafe(no_mangle)]
             fn __devkit_current() -> *mut () {
                 <$platform as Platform>::current()
             }
 
+            #[$crate::code(kernel)]
             #[unsafe(no_mangle)]
             unsafe fn __devkit_set_current(current: *mut ()) {
                 unsafe { <$platform as Platform>::set_current(current) }
             }
 
+            #[$crate::code(kernel)]
             #[unsafe(no_mangle)]
             fn __devkit_request_switch() {
                 <$platform as Platform>::request_switch()
             }
 
+            #[$crate::code(kernel)]
             #[unsafe(no_mangle)]
             fn __devkit_set_alarm(time: u64) {
                 <$platform as Platform>::set_alarm(time)
             }
 
+            #[$crate::code(kernel)]
             #[unsafe(no_mangle)]
             fn __devkit_interrupt_core(core: usize) {
                 <$platform as Platform>::interrupt_core(core)
@@ -210,6 +220,7 @@ macro_rules! platform {
                 unsafe { <$platform as Platform>::init_context(stack_end, entry, arg) }
             }
 
+            #[$crate::code(kernel)]
             #[unsafe(no_mangle)]
             unsafe fn __devkit_guard_stack(start: usize) {
                 unsafe { <$platform as Platform>::guard_stack(start) }

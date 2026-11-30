@@ -17,6 +17,7 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering
 use super::counters::{CoreCounters, ThreadCounters};
 use super::sched::{self, ANY_CORE, NO_SLOT, Node, Requests, Switch};
 use super::{DEFAULT_PRIORITY, Inheritance, Name, SpawnError, ThreadId};
+use crate::code;
 use crate::heap::{self, Caps};
 use crate::platform::{self, STACK_ALIGN, STACK_GUARD};
 use crate::sync::{Spinlock, critical};
@@ -31,11 +32,6 @@ static SCHED: Spinlock<Sched> = Spinlock::new(Sched::new());
 static RUNNING: [AtomicU32; CORES] = [const { AtomicU32::new(ThreadId::NONE.bits()) }; CORES];
 static IDLE: [AtomicPtr<Tcb>; CORES] = [const { AtomicPtr::new(ptr::null_mut()) }; CORES];
 static INTERRUPT_STACKS: [AtomicUsize; CORES] = [const { AtomicUsize::new(0) }; CORES];
-
-// The bits of `notify`. Each is for one kind of waiting, which clears it.
-const LOCK: u8 = 1 << 0;
-pub(super) const PARK: u8 = 1 << 1;
-pub(super) const JOIN: u8 = 1 << 2;
 
 /// What stacks are filled with, to tell how much was used. If it is gone right
 /// after the guard, the stack has overflowed.
@@ -110,12 +106,13 @@ pub struct Tcb {
     id: Cell<ThreadId>,
     /// While it does not run.
     sp: Cell<usize>,
+    executor: Cell<*const ()>,
     stack: Stack,
     pub(super) name: Name,
 }
 
 // `id` is set before the thread starts, `node` and `sp` belong to the
-// scheduler.
+// scheduler, and `executor` to the thread.
 unsafe impl Send for Tcb {}
 unsafe impl Sync for Tcb {}
 
@@ -127,6 +124,7 @@ impl Tcb {
             node: UnsafeCell::new(node),
             id: Cell::new(ThreadId::NONE),
             sp: Cell::new(stack.end),
+            executor: Cell::new(ptr::null()),
             stack,
             name,
         };
@@ -170,6 +168,7 @@ impl Tcb {
 }
 
 /// Runs `f` with the calling core and the time, and then follows the requests.
+#[inline(always)]
 fn with<R>(f: impl FnOnce(&mut Sched, usize, u64) -> R) -> R {
     SCHED.with(|sched| {
         let here = platform::core();
@@ -218,16 +217,19 @@ pub(super) fn current_ref() -> TcbRef {
     Arc::clone(&tcb)
 }
 
+#[code(kernel)]
 pub(crate) fn current_id() -> ThreadId {
     current().map_or(ThreadId::MAIN, Tcb::id)
 }
 
 /// With what it inherits.
+#[code(kernel)]
 pub(crate) fn current_priority() -> u8 {
     current().map_or(DEFAULT_PRIORITY, |tcb| critical(|| unsafe { (*tcb.node.get()).priority }))
 }
 
 /// Inside the critical section. `None` if the thread has ended.
+#[code(kernel)]
 pub(crate) fn with_inheritance<R>(id: ThreadId, f: impl FnOnce(&mut Inheritance) -> R) -> Option<R> {
     with(|sched, _, _| sched.find(id).map(|node| f(&mut node.inheritance)))
 }
@@ -235,6 +237,7 @@ pub(crate) fn with_inheritance<R>(id: ThreadId, f: impl FnOnce(&mut Inheritance)
 /// Inside the critical section. Makes the priority of the thread what it
 /// inherits, and returns what it is blocked with if that is another than
 /// before.
+#[code(kernel)]
 pub(crate) fn update_priority(id: ThreadId) -> Option<NonNull<()>> {
     with(|sched, here, now| {
         let node = sched.find(id)?;
@@ -255,19 +258,10 @@ pub(crate) fn runs_elsewhere(id: ThreadId) -> bool {
     CORES > 1 && id != ThreadId::NONE && RUNNING.iter().any(|r| r.load(Ordering::Relaxed) == id.bits())
 }
 
-/// Returns false at `deadline`, and true after `wake_locker`, perhaps of an
-/// earlier wait.
-pub(crate) fn wait_for_lock(deadline: u64) -> bool {
-    wait(LOCK, deadline) != 0
-}
-
-pub(crate) fn wake_locker(id: ThreadId) {
-    notify(id, LOCK);
-}
-
 /// Waits until the calling thread is notified of some of `bits`, which it
 /// returns, or until `deadline`. What it was notified of before counts, too.
-pub(super) fn wait(bits: u8, deadline: u64) -> u8 {
+#[code(kernel)]
+pub(crate) fn wait(bits: u8, deadline: u64) -> u8 {
     assert!(platform::can_wait(), "waited in an interrupt handler or with interrupts off");
     loop {
         // The switch takes place at the end of `with`, or shortly after.
@@ -277,16 +271,35 @@ pub(super) fn wait(bits: u8, deadline: u64) -> u8 {
     }
 }
 
-pub(super) fn notify(id: ThreadId, bits: u8) {
+/// Takes those of `bits` that the calling thread was notified of.
+#[code(kernel)]
+pub(crate) fn take_notified(bits: u8) -> u8 {
+    with(|sched, here, now| sched.wait(here, bits, 0, now)).unwrap_or(0)
+}
+
+/// From any context.
+#[code(kernel)]
+pub(crate) fn notify(id: ThreadId, bits: u8) {
     with(|sched, here, now| sched.notify(id, bits, here, now));
 }
 
+/// The executor that the calling thread polls for, null at first.
+pub(crate) fn executor() -> *const () {
+    current().map_or(ptr::null(), |tcb| tcb.executor.get())
+}
+
+pub(crate) fn set_executor(executor: *const ()) {
+    current().expect("the kernel is not running").executor.set(executor);
+}
+
+#[code(kernel)]
 pub(super) fn yield_now() {
     assert!(platform::can_wait(), "yielded in an interrupt handler or with interrupts off");
     with(|sched, here, _| sched.yield_now(here));
 }
 
 /// Nothing that has to be dropped may be left on the stack.
+#[code(kernel)]
 pub(super) fn exit() -> ! {
     with(|sched, here, _| sched.exit(here));
     loop {
@@ -421,6 +434,7 @@ pub fn start() {
 ///
 /// # Safety
 /// Only for the platform.
+#[code(kernel)]
 pub unsafe extern "C" fn switch(sp: usize) -> usize {
     let previous = current().unwrap();
     previous.sp.set(sp);
@@ -450,12 +464,14 @@ pub unsafe extern "C" fn switch(sp: usize) -> usize {
 }
 
 /// See `Platform::set_alarm`.
+#[code(kernel)]
 pub fn alarm() {
     while with(|sched, here, now| sched.expire(here, now)) {}
     with(|sched, here, _| platform::set_alarm(sched.next_event(here)));
 }
 
 /// See `Platform::interrupt_core`.
+#[code(kernel)]
 pub fn interrupted() {
     if STOPPED_BY.load(Ordering::Relaxed) != NOT_STOPPED {
         halt();

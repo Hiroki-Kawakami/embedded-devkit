@@ -10,10 +10,13 @@ use crate::platform;
 /// Runs `f` with interrupts off on this core, and no other core in a critical
 /// section. May be nested. Keep `f` short, and free of anything that blocks,
 /// allocates or takes longer the more there is of something.
+// Always, as `code` would not apply to an `f` that is not inlined.
+#[inline(always)]
 pub fn critical<R>(f: impl FnOnce() -> R) -> R {
     struct Section(bool);
 
     impl Drop for Section {
+        #[inline(always)]
         fn drop(&mut self) {
             unsafe { platform::critical_exit(self.0) };
         }
@@ -40,6 +43,7 @@ impl<T> Spinlock<T> {
     }
 
     /// From any context. `f` is subject to the same as that of `critical`.
+    #[inline(always)]
     pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         critical(|| {
             if self.busy.replace(true) {

@@ -6,7 +6,7 @@
  */
 
 use std::cell::Cell;
-use std::ptr::NonNull;
+use std::ptr::{self, NonNull};
 use std::sync::Mutex;
 use std::thread::{self, Thread};
 use std::time::Duration;
@@ -20,6 +20,7 @@ struct Entry {
     /// `None` once it has ended.
     inheritance: Option<Inheritance>,
     priority: u8,
+    notified: u8,
 }
 
 // `Inheritance` is only accessed in the critical section.
@@ -41,11 +42,12 @@ thread_local! {
     static ME: Me = {
         let mut threads = THREADS.lock().unwrap();
         let inheritance = Some(Inheritance::new(0));
-        threads.push(Entry { thread: thread::current(), inheritance, priority: 0 });
+        threads.push(Entry { thread: thread::current(), inheritance, priority: 0, notified: 0 });
         let n = threads.len() as u32 - 1;
         Me(ThreadId::new((n % 255) as u8, n / 255))
     };
     pub(crate) static IS_IDLE: Cell<bool> = const { Cell::new(false) };
+    static EXECUTOR: Cell<*const ()> = const { Cell::new(ptr::null()) };
 }
 
 fn index(id: ThreadId) -> usize {
@@ -96,16 +98,39 @@ pub(crate) fn runs_elsewhere(_id: ThreadId) -> bool {
     true
 }
 
-pub(crate) fn wait_for_lock(deadline: u64) -> bool {
-    if deadline == u64::MAX {
-        thread::park();
-        return true;
+pub(crate) fn wait(bits: u8, deadline: u64) -> u8 {
+    assert!(platform::can_wait());
+    loop {
+        let taken = take_notified(bits);
+        let left = deadline.saturating_sub(platform::now());
+        if taken != 0 || left == 0 {
+            return taken;
+        }
+        // Spurious wakeups are normal, and overflows are avoided.
+        thread::park_timeout(Duration::from_micros(left.min(10_000_000)));
     }
-    let left = deadline.saturating_sub(platform::now());
-    thread::park_timeout(Duration::from_micros(left));
-    left > 0
 }
 
-pub(crate) fn wake_locker(id: ThreadId) {
-    THREADS.lock().unwrap()[index(id)].thread.unpark();
+pub(crate) fn take_notified(bits: u8) -> u8 {
+    let id = current_id();
+    let mut threads = THREADS.lock().unwrap();
+    let entry = &mut threads[index(id)];
+    let taken = entry.notified & bits;
+    entry.notified &= !taken;
+    taken
+}
+
+pub(crate) fn notify(id: ThreadId, bits: u8) {
+    let mut threads = THREADS.lock().unwrap();
+    let entry = &mut threads[index(id)];
+    entry.notified |= bits;
+    entry.thread.unpark();
+}
+
+pub(crate) fn executor() -> *const () {
+    EXECUTOR.get()
+}
+
+pub(crate) fn set_executor(executor: *const ()) {
+    EXECUTOR.set(executor);
 }

@@ -1,6 +1,7 @@
 # The arch, soc and board layers under $DEVKIT_SRC/crates, each described by
 # crates/<layer>/<name>/<layer>.toml.
 import os
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,10 +10,16 @@ from .error import Error, check_keys
 
 KEYS = {
     "arch": ({"triple", "target-spec", "toolchain", "link-args"}, {"triple", "toolchain"}),
-    "soc": ({"archs", "has", "host-tools", "memory", "boot-mode", "bootloader", "config"},
-            {"archs", "memory", "boot-mode", "bootloader", "config"}),
-    "board": ({"soc", "has", "memory", "boot-mode", "config"}, {"soc"}),
+    "soc": ({"archs", "has", "host-tools", "memory", "boot-mode", "bootloader", "config", "code-memory", "code"},
+            {"archs", "memory", "boot-mode", "bootloader", "config", "code-memory", "code"}),
+    "board": ({"soc", "has", "memory", "boot-mode", "config", "code"}, {"soc"}),
 }
+
+CODE_PLACES = ["normal", "ram"]
+# As devkit-macros makes it from the argument of `code`. It is part of a
+# pattern in the linker script.
+CODE_GROUP = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+RESERVED_CODE_GROUPS = {"ram"}
 
 
 @dataclass(frozen=True)
@@ -46,6 +53,9 @@ class Resolved:
     config: dict
     # The items of config that are one of several values, which are cfgs.
     choices: list
+    # The groups of code that are copied from flash to `ram_code`.
+    ram_code: Memory
+    ram_groups: list
 
 
 def merge(soc, board):
@@ -94,6 +104,22 @@ def resolve_config(soc, boot_modes, layers):
         if not any(type(value) is type(a) and value == a for a in allowed):
             raise Error(f"config `{name}` is `{value}`; expected one of {', '.join(map(str, allowed))}")
     return values
+
+
+def resolve_code(layers):
+    """Where each group of code goes, by the last of `layers` that has it.
+    Applications have their own groups, so there is no list to check against."""
+    places = {}
+    for where, table in layers:
+        for name, place in table.items():
+            if not CODE_GROUP.fullmatch(name):
+                raise Error(f"{where} code `{name}`: expected lowercase words and digits, with `-` in between")
+            if name in RESERVED_CODE_GROUPS:
+                raise Error(f"{where} code `{name}`: the name is reserved")
+            if place not in CODE_PLACES:
+                raise Error(f"{where} code `{name}` is `{place}`; expected one of {', '.join(CODE_PLACES)}")
+        places.update(table)
+    return places
 
 
 class Platform:
@@ -167,9 +193,22 @@ class Platform:
         if data.xip:
             raise Error(f"{where}: memory `{data.name}` is not writable")
 
+        check_keys("code-memory", soc["code-memory"], {"ram"}, required={"ram"})
+        ram_code = find("code-memory", soc["code-memory"]["ram"])
+        if ram_code.xip:
+            raise Error(f"code-memory: memory `{ram_code.name}` is not writable")
+        places = resolve_code([
+            (f"soc `{soc_name}`", soc["code"]),
+            (f"board `{board_name}`", board.get("code", {})),
+            ("target", target.code),
+        ])
+        # Otherwise, all code is in RAM anyway.
+        ram_groups = sorted(name for name, place in places.items() if place == "ram") if code.xip else []
+
         choices = [name for name, item in soc["config"].items() if item.get("type") != "int"]
         return Resolved(arch_name, soc_name, board_name, self.load("arch", arch_name), has, memory,
-                        bootloader["flash"], bootloader["sram"], app_flash, code, data, config, choices)
+                        bootloader["flash"], bootloader["sram"], app_flash, code, data, config, choices,
+                        ram_code, ram_groups)
 
     def check_cfgs(self):
         """`--check-cfg` values covering every arch, soc and board, so code for

@@ -7,6 +7,7 @@
 
 use core::arch::asm;
 
+use devkit_core::code;
 use devkit_core::reg::{RW, Reg};
 
 /// How many interrupts the NVIC can have.
@@ -79,6 +80,7 @@ pub fn disable(irq: usize) {
 }
 
 /// Makes `irq` happen, as soon as it is enabled.
+#[code(kernel)]
 pub fn set_pending(irq: usize) {
     ISPR.write_value(bit(irq));
 }

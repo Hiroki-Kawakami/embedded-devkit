@@ -68,7 +68,19 @@ impl Drop for Memory {
     }
 }
 
-const SRAM: Caps = Caps::DEFAULT.union(Caps::INTERNAL).union(Caps::DMA);
+/// Lets one test at a time use the global heap, which has to free everything.
+pub fn use_global_heap() -> std::sync::MutexGuard<'static, bool> {
+    static HAS_MEMORY: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+    let mut guard = HAS_MEMORY.lock().unwrap();
+    if !std::mem::replace(&mut *guard, true) {
+        // Not freed, as it belongs to the heap for good.
+        let memory = Box::leak(Box::new(Memory::new(200_000, 0)));
+        unsafe { add_region(memory.region(SRAM, 1)).unwrap() };
+    }
+    guard
+}
+
+const SRAM: Caps =Caps::DEFAULT.union(Caps::INTERNAL).union(Caps::DMA);
 const PSRAM: Caps = Caps::DEFAULT.union(Caps::EXTERNAL);
 const OTHER: Caps = Caps::soc(3);
 
@@ -351,9 +363,7 @@ fn threads_share_the_heap() {
 
 #[test]
 fn caps_allocate_collections() {
-    // Not freed, as it belongs to the heap for good.
-    let memory = Box::leak(Box::new(Memory::new(200_000, 0)));
-    unsafe { add_region(memory.region(SRAM, 1)).unwrap() };
+    let _heap = use_global_heap();
     let full = super::free_size(Caps::DEFAULT);
     assert_eq!(full, total_size(Caps::DEFAULT));
 

@@ -10,14 +10,18 @@ extern crate alloc;
 
 mod bitflags;
 pub mod claim;
+pub mod executor;
 pub mod heap;
 pub mod platform;
 pub mod reg;
+mod ring_buffer;
 pub mod sync;
 pub mod thread;
 pub mod time;
 mod zeroable;
 
+pub use devkit_macros::code;
+pub use ring_buffer::RingBuffer;
 pub use zeroable::Zeroable;
 
 /// Makes `$main` (a `fn() -> !`) the program's entry point, with nothing
