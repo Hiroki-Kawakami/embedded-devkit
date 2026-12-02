@@ -14,6 +14,7 @@ mod atomic;
 pub mod clocks;
 mod cores;
 pub mod gpio;
+pub mod i2c;
 pub mod interrupt;
 mod platform;
 pub mod regs;

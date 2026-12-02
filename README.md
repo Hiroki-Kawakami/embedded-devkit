@@ -119,7 +119,7 @@ Building `examples/hello` updates its own.
 | crate | |
 |---|---|
 | [`devkit`](crates/devkit/README.md) | what applications depend on: the crates below for the target, and `entry!` |
-| [`devkit-core`](crates/core/README.md) | kernel, synchronization, executor, heap and time, for any SoC |
+| [`devkit-core`](crates/core/README.md) | kernel, synchronization, executor, heap, time and the HAL, for any SoC |
 | [`devkit-log`](crates/log/README.md) | logging |
 | [`devkit-macros`](crates/macros/README.md) | attribute macros |
 | [`devkit-boot`](crates/boot/README.md) | the part of bootloaders that is the same for all SoCs |

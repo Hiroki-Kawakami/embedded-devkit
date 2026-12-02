@@ -11,15 +11,17 @@ bootloader is in [`boot`](boot/README.md).
 | Both cores, threads | yes | `cores` selects 1 or 2 |
 | Time | yes | `Instant`; there is no API for the alarms that the kernel does not use |
 | Interrupts | yes | `interrupt::Interrupt` |
-| GPIO | partly | pins can be claimed and connected to peripherals; no input or output |
+| GPIO | yes | see [GPIO](#gpio); no synchronous access for speed yet |
+| I2C | partly | see [I2C](#i2c); controller only, without DMA |
 | UART | partly | see [UART](#uart); no DMA, flow control or other formats than 8N1 |
 | Flash | partly | running code and reading; no erasing or writing by applications |
-| DMA, SPI, I2C, PIO, USB, ADC, PWM, RTC | no | |
+| DMA, SPI, PIO, USB, ADC, PWM, RTC | no | |
 | Low-power modes | no | idle cores wait for interrupts (WFI) |
 
 `regs` defines the registers of all peripherals, including unsupported ones.
-Drivers share resets, pins and interrupts through this crate. There is no HAL
-across SoCs yet, so the APIs here are specific to this one and may change.
+Drivers share resets, pins and interrupts through this crate. GPIO and I2C
+implement the traits of [the HAL](../../core/README.md#hal); the rest of the
+APIs here are specific to this SoC and may change.
 
 ## Settings
 
@@ -123,14 +125,69 @@ call with `arg` on that core until the `Interrupt` is dropped.
 
 ## Registers and pins
 
-`gpio::Pin::new` claims a pin, and fails with `InUse` if something else has it. It
-is connected to nothing until `set_function`, and after it is dropped.
+`gpio::Pin::new` claims a pin. It fails with `InvalidArgument` if there is no
+such pin, and with `InUse` if something else has it. It is connected to nothing
+until `set_function`, and after it is dropped. `set_function` also ends the
+overrides of the IO bank for the pin.
 
 `regs` was generated from `RP2040.svd` of pico-sdk 2.3.1, which is under the
 BSD-3-Clause license. For the peripherals that the bus has atomic accesses for,
 `AtomicBits` changes single bits without a critical section. SIO, SSI and the
 Cortex-M0+ registers (PPB) have none. `write` starts from 0, not from the reset
 value.
+
+## GPIO
+
+```rust
+let mut led = Output::new(25, false)?;
+led.set(true).await?;
+let mut button = Input::new(14, Pull::Up)?;
+button.wait(Trigger::Falling).await?;
+```
+
+`Output` drives a pin until it is dropped. `Input` reads one, with a pull, and
+can wait for it. They implement `OutputPin`, and `InputPin` and `WaitPin`.
+
+The first `Input` takes the interrupt of all pins, `IoBank0`, on the calling core,
+and keeps it for good. Making one fails with `InUse` if something else has it. A
+wait turns the pin's interrupt on, and the handler turns it off when it comes.
+
+## I2C
+
+```rust
+let config = Config { sda: 6, scl: 7, pull_up: true, timeout: Duration::from_millis(20), core: None, priority: 1 };
+let bus = SharedBus::new(I2c::new(I2cId::I2c1, &config)?);
+let target = Device::new(bus, i2c::Config { address: Address::seven(0x38), frequency_hz: 400_000 });
+target.write_read(&[0x02], &mut data).await?;
+```
+
+| | SDA pins | SCL pins |
+|---|---|---|
+| `I2c0` | 0, 4, 8, 12, 16, 20, 24, 28 | 1, 5, 9, 13, 17, 21, 25, 29 |
+| `I2c1` | 2, 6, 10, 14, 18, 22, 26 | 3, 7, 11, 15, 19, 23, 27 |
+
+An `I2c` owns the controller, both pins and its interrupt. It fails with
+`InvalidArgument` if the pins do not suit it, or there is no such core or
+priority, and with `InUse` if something is taken. It is an `i2c::Bus` as a
+controller, without DMA; there is no target mode.
+
+- **Speeds** are from about 1.2 kHz, at 125 MHz, up to 1 MHz. Others, and
+  operations without bytes, which the controller cannot do, fail with
+  `Unsupported`. Addresses of 7 and 10 bits work.
+- **`timeout`** is how long the bus may make no progress. Then the transaction
+  fails with `Timeout`, the controller is reset, and the bus recovered.
+- **Recovery.** If SDA or SCL is low before a transaction, the pins become
+  GPIOs, SCL is clocked up to 9 times until SDA is let go, and a STOP follows.
+  The controller is reset afterwards. If a line stays low, it fails with `Bus`.
+- **Dropping** a transaction aborts it. The next one waits until the controller
+  is done, which is at the end of the byte on the bus.
+
+The task that awaits a transaction copies between its buffers and the FIFOs. The
+interrupt only wakes it, so nothing touches the buffers outside of its polls.
+Reads in progress are limited to the 16 bytes of the receive FIFO. If the task
+runs late, SCL is held low meanwhile, which slows the transfer but loses nothing.
+
+Transfers to a target that answers have not been tested on hardware yet.
 
 ## UART
 
@@ -145,9 +202,9 @@ let (mut tx, mut rx) = uart.buffered(&BufferConfig::default())?;
 | `Uart0` | 0, 12, 16, 28 | 1, 13, 17, 29 |
 | `Uart1` | 4, 8, 20, 24 | 5, 9, 21, 25 |
 
-A `Uart` owns the peripheral and both pins. It panics if they do not suit it or
-the baud rate is out of range, and fails with `InUse` if something is taken. It
-always uses 8N1. `loopback` receives what is transmitted instead of the RX pin.
+A `Uart` owns the peripheral and both pins. It fails with `InvalidArgument` if
+they do not suit it or the baud rate is out of range, and with `InUse` if
+something is taken. It always uses 8N1. `loopback` receives what is transmitted instead of the RX pin.
 
 `UartId` transmits by polling without owning the UART, for consoles. There must
 be a `Uart`. Receiving needs `buffered`.
@@ -267,5 +324,7 @@ With the kernel in RAM and the rest in flash:
 | | |
 |---|---|
 | switching between tasks of an executor | 9.7 µs |
+| from a pin's level to the end of its `wait`, including a task that ends | 55 to 60 µs, and 140 µs the first time |
+| stack that 10 I2C transactions with `block_on` added to a thread | 360 bytes, and 2.4 KB in a debug build |
 | `Instant` + `Duration` | 1.5 µs for 200 µs, 2.9 µs for about 5,000 s |
 | `Instant` - `Instant` | 0.5 µs for 200 µs, 4.2 µs for about 5,000 s |

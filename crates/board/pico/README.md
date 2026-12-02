@@ -24,5 +24,5 @@ The console keeps the UART. Applications get `InUse` for `Uart0`, GP0 and GP1.
 
 ## Support
 
-Only the console is set up. Other pins, the LED included, are used through the
-SoC's crate, which does not support GPIO outputs yet.
+Only the console is set up. Other pins, the LED on GP25 included, are used
+through the SoC's crate.

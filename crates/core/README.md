@@ -1,7 +1,8 @@
 # devkit-core
 
 What programs need whatever the hardware: threads, synchronization, an async
-executor, time and a heap. The facade exports all of it as `devkit::*`.
+executor, time, a heap, and the traits that drivers use the hardware through. The
+facade exports all of it as `devkit::*`.
 
 | module | |
 |---|---|
@@ -10,6 +11,7 @@ executor, time and a heap. The facade exports all of it as `devkit::*`.
 | `executor` | futures, tasks and timers ([design](docs/executor.md)) |
 | `time` | `Instant`, in microseconds since boot, and `Duration` |
 | `heap` | the global allocator, and memory with certain properties ([design](docs/heap.md)) |
+| `hal` | I2C buses and GPIO pins for drivers, whatever implements them ([HAL](#hal)) |
 | `RingBuffer` | a queue of bytes |
 | `claim` | which parts of the hardware are in use |
 | `reg` | access to registers |
@@ -190,6 +192,39 @@ let buffer = Vec::<u8, _>::with_capacity_in(512, Caps::DMA);
 `zeroed_box` does not need stack for the value. `free_size`, `minimum_free_size`,
 `largest_free_block` and `total_size` tell how much there is. Boards can add
 memory with `heap::add_region`.
+
+## HAL
+
+Drivers take the traits of `hal`, so that they do not depend on a SoC. SoCs
+implement them, and so can other drivers, such as one for an I/O expander. A
+board makes the concrete types and hands them to the drivers.
+
+- **A trait is a capability**, such as waiting for a pin to change. What one
+  cannot do within a capability, such as a speed, fails at run time with
+  `Error::Unsupported`. What only one implementation has is used through its
+  concrete type, which a generic driver can reach with `Any`.
+- **Errors.** `Error` is for what goes wrong with the hardware, also when a
+  SoC's types are made: `InUse`, and `InvalidArgument` for a value out of its
+  range or one that does not suit the others. Only mistakes that no value
+  shows, such as calling in the wrong order, panic.
+- **I2C.** An implementation has `i2c::Bus::transaction`. In a transaction,
+  operations of the same kind follow each other directly, a repeated START
+  comes where a write follows a read or a read a write, and a STOP ends it.
+  `i2c::SharedBus` lets targets share a bus, each as an `i2c::Device` with its
+  address and speed. `SharedBus::lock` keeps the others out, for transactions in
+  a row. An `i2c::Address` is always within its width: `seven` and `ten` are
+  for constants, and fail the build in a `const`; `try_seven` and `try_ten`
+  are for values from elsewhere.
+- **GPIO.** `OutputPin`, `InputPin` and `WaitPin` are async, as pins of an I/O
+  expander take a transaction. `WaitPin` is for pins that can wait without
+  polling. A wait for a level ends at once if the pin is at it; an edge counts
+  only after the call. Either ends even if the pin is back by the time the
+  future runs again.
+- **Dropping a future** stops what it does. Nothing touches its buffers after
+  that, and the next call starts on hardware that is ready, or fails. An I2C
+  transaction's buffers are not touched once its future is forgotten instead,
+  either, though the bus stays locked.
+- **Futures are `Send`**, so that they also run on a shared `Executor`.
 
 ## Platform
 

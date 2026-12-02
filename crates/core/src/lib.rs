@@ -11,6 +11,7 @@ extern crate alloc;
 mod bitflags;
 pub mod claim;
 pub mod executor;
+pub mod hal;
 pub mod heap;
 pub mod platform;
 pub mod reg;

@@ -8,7 +8,8 @@ mod buffered;
 use core::fmt;
 
 pub use buffered::{BufferConfig, BufferError, Errors, UartRx, UartTx};
-use devkit_core::claim::{Claim, Claims, InUse};
+use devkit_core::claim::{Claim, Claims};
+use devkit_core::hal::{self, Error};
 
 use crate::clocks::PERI_CLOCK_HZ;
 use crate::gpio::{Function, Pin};
@@ -39,16 +40,17 @@ pub struct Uart {
 }
 
 impl Uart {
-    /// The clocks must be set up. Panics if the pins or the baud rate do not
-    /// suit this UART.
-    pub fn new(id: UartId, config: &Config) -> Result<Self, InUse> {
+    /// The clocks must be set up. `InvalidArgument` if the pins or the baud
+    /// rate do not suit this UART.
+    pub fn new(id: UartId, config: &Config) -> hal::Result<Self> {
         let tx_pins = match id {
             UartId::Uart0 => [0, 12, 16, 28],
             UartId::Uart1 => [4, 8, 20, 24],
         };
-        assert!(tx_pins.contains(&config.tx), "not a TX pin of this UART");
-        assert!(tx_pins.iter().any(|tx| tx + 1 == config.rx), "not an RX pin of this UART");
-        let (integer, fraction) = divider(PERI_CLOCK_HZ, config.baud_rate);
+        if !tx_pins.contains(&config.tx) || !tx_pins.iter().any(|tx| tx + 1 == config.rx) {
+            return Err(Error::InvalidArgument);
+        }
+        let (integer, fraction) = divider(PERI_CLOCK_HZ, config.baud_rate).ok_or(Error::InvalidArgument)?;
 
         let claim = CLAIMS.claim(id as usize)?;
         let mut tx = Pin::new(config.tx)?;
@@ -133,9 +135,9 @@ impl fmt::Write for UartId {
     }
 }
 
-/// The integer part and the 64ths of `clock / (16 * baud_rate)`.
-fn divider(clock: u32, baud_rate: u32) -> (u32, u32) {
-    let divider = (clock * 4 + baud_rate / 2) / baud_rate;
-    assert!((1 << 6..=0xffff << 6).contains(&divider), "baud rate out of range");
-    (divider >> 6, divider & 0x3f)
+/// The integer part and the 64ths of `clock / (16 * baud_rate)`, if the
+/// divider can be that.
+fn divider(clock: u32, baud_rate: u32) -> Option<(u32, u32)> {
+    let divider = (clock * 4 + baud_rate / 2).checked_div(baud_rate)?;
+    (1 << 6..=0xffff << 6).contains(&divider).then_some((divider >> 6, divider & 0x3f))
 }

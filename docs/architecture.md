@@ -66,6 +66,11 @@ its output at run time.
   committed. The header of each file tells the source and its license. The
   generators are not kept.
 - **Clocks** are set up wherever it suits the SoC.
+- **Drivers** use the hardware through [the HAL](../crates/core/README.md#hal),
+  `devkit_core::hal`, rather than a SoC's crate. It has a trait for each
+  capability that drivers need. What hardware cannot do within one, such as a
+  speed, fails at run time. What only one SoC has is used through its concrete
+  type.
 
 ## Ownership of hardware
 
