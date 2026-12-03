@@ -16,9 +16,19 @@ Logs and panics are sent to UART0 at 115200 baud, 8N1:
 The grounds have to be connected as well. The UART of a debugprobe is a USB serial
 port on the host. Nothing is received on the console yet.
 
-Logging waits until the text has been transmitted, about 87 µs per character. This
-also works in interrupt handlers and on panics. If several threads or cores log
-at once, their output can be mixed.
+The text goes into a buffer of 1 KB, which the UART's interrupt empties on the
+core that set up the board. A line of about 70 characters took 94 µs to log, where
+transmitting it takes about 6 ms. Threads wait while the buffer is full, and one
+at a time, so that their lines are not mixed.
+
+Interrupt handlers and code with interrupts off log, too, but do not wait: while
+the buffer is full, they move it to the UART themselves. Their text can come in
+the middle of a thread's line.
+
+On a panic or a fault, what is in the buffer comes out first, then the report. If
+another core keeps the lock of the buffer, as one stuck in a critical section
+does, the buffer is taken without it, once it stops changing. Then a few bytes
+can be wrong.
 
 The console keeps the UART. Applications get `InUse` for `Uart0`, GP0 and GP1.
 

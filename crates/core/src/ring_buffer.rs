@@ -37,6 +37,17 @@ impl RingBuffer {
         self.len == self.capacity()
     }
 
+    /// Where the bytes start, and how many there are.
+    pub fn position(&self) -> (usize, usize) {
+        (self.first, self.len)
+    }
+
+    /// False if a write or read was cut off in the middle, as by a fault,
+    /// after which the others would go beyond the bytes.
+    pub fn is_consistent(&self) -> bool {
+        self.first < self.capacity() && self.len <= self.capacity()
+    }
+
     fn wrap(&self, index: usize) -> usize {
         if index < self.capacity() { index } else { index - self.capacity() }
     }

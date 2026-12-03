@@ -28,6 +28,8 @@ pub(crate) use host::*;
 pub(crate) use id::ThreadId;
 pub(crate) use inherit::{Donor, Inheritance};
 #[cfg(not(test))]
+pub use kernel::{can_wait, is_stopped, others_halted};
+#[cfg(not(test))]
 pub(crate) use kernel::{
     current_id, current_priority, executor, is_idle, notify, runs_elsewhere, set_executor, take_notified,
     update_priority, wait, with_inheritance,

@@ -78,8 +78,9 @@ Peripherals, pins and interrupts are claimed at run time with
 `devkit_core::claim`. Taking one that is in use returns `InUse`, and dropping it
 releases it. If taking several fails, those taken so far are released.
 
-Output on a panic is an exception: it writes to the registers of the console
-whoever owns them, as nothing else runs any more.
+Output on a panic is an exception: as nothing else is meant to run any more, the
+console polls its registers itself, and may take what it shares without the
+lock if another core keeps it.
 
 ## Execution
 

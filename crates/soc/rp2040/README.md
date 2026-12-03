@@ -219,6 +219,8 @@ be a `Uart`. Receiving needs `buffered`.
 | `write` | `read`, `read_timeout` | block the thread |
 | `write_async` | `read_async` | for futures |
 | `flush`, `flush_async` | | wait until everything is transmitted |
+| `write_polled` | | from any context: moves the buffer to the FIFO itself while it is full |
+| `write_after_stop` | | for reports after a panic or a fault |
 
 `BufferConfig` has the sizes of both buffers (256 bytes), the core that handles
 the interrupt (the calling one), and its priority (1).
@@ -226,6 +228,16 @@ the interrupt (the calling one), and its priority (1).
 - **Reading** returns what there is, and waits for at least one byte or an error.
 - **Writing** returns once all data is in the buffer, not once it is transmitted.
   If a `write_async` is dropped, some of it may have been written.
+- **Sharing.** The methods of `UartTx` take `&self`, so that threads and
+  interrupt handlers can share one, but only one may wait at a time: in
+  `write`, `write_async`, `flush` or `flush_async`. What is written at once can
+  be mixed.
+- **After a panic or a fault**, `write_after_stop` first transmits what is in
+  the buffer, by polling. If the lock of the buffer stays taken for 10 ms, by
+  another core stuck in a critical section, or the caller was using the buffer
+  itself, it takes the buffer without the lock. If the other cores have not
+  halted, it first waits until the buffer stops changing, for up to 100 ms. A
+  buffer that was left in the middle of a change is dropped.
 - **Errors** have a place in the data. What was received before one is read
   first, then the error, then what came after. If others occur before it is
   read, they are reported together in its place.

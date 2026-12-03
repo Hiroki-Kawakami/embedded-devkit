@@ -7,6 +7,7 @@
  */
 
 use alloc::sync::Arc;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use devkit_core::executor;
 use devkit_core::sync::{Signal, Spinlock};
@@ -18,6 +19,7 @@ use super::{Uart, UartId};
 use crate::AtomicBits;
 use crate::interrupt::{Interrupt, Irq};
 use crate::regs::uart::Dr;
+use crate::sync::critical_within;
 
 /// How many bytes one critical section moves between a FIFO and a buffer.
 const FIFO_BATCH: usize = 8;
@@ -26,6 +28,10 @@ const COPY_BATCH: usize = 32;
 /// Interrupt when a FIFO is half full or half empty.
 const HALF: u32 = 2;
 const BITS: u64 = 10;
+/// Longer than critical sections take, which are short.
+const STOP_LOCK_WAIT: Duration = Duration::from_millis(10);
+/// How long the buffer is watched for changes after a stop, at most.
+const STOP_SETTLE: Duration = Duration::from_millis(100);
 
 pub struct BufferConfig {
     /// The size of the transmit buffer, in bytes.
@@ -86,6 +92,8 @@ struct Shared {
     state: Spinlock<State>,
     readable: Signal<()>,
     writable: Signal<()>,
+    /// What was in the buffer at a stop is out.
+    emptied_after_stop: AtomicBool,
 }
 
 impl Shared {
@@ -255,7 +263,13 @@ impl Uart {
             overrun_known: false,
         };
         let id = self.id;
-        let shared = Shared { id, state: Spinlock::new(state), readable: Signal::new(), writable: Signal::new() };
+        let shared = Shared {
+            id,
+            state: Spinlock::new(state),
+            readable: Signal::new(),
+            writable: Signal::new(),
+            emptied_after_stop: AtomicBool::new(false),
+        };
         let shared = Arc::try_new(shared).map_err(|_| BufferError::NoMemory)?;
 
         // Not while it transmits.
@@ -290,13 +304,16 @@ impl Uart {
 }
 
 /// Goes on transmitting its buffer after it is dropped, until the `UartRx` is.
+/// It can be shared, but only one may wait at a time, in `write`,
+/// `write_async`, `flush` or `flush_async`. What several write at once can be
+/// mixed.
 pub struct UartTx {
     port: Arc<Port>,
 }
 
 impl UartTx {
     /// Returns how much of `data` there was space for in the buffer.
-    pub fn try_write(&mut self, data: &[u8]) -> usize {
+    pub fn try_write(&self, data: &[u8]) -> usize {
         let shared = &*self.port.shared;
         let mut written = 0;
         for chunk in data.chunks(COPY_BATCH) {
@@ -314,7 +331,7 @@ impl UartTx {
 
     /// Returns once all of `data` is in the buffer. Blocks the calling thread,
     /// and so every future of an executor it runs.
-    pub fn write(&mut self, data: &[u8]) {
+    pub fn write(&self, data: &[u8]) {
         let mut written = self.try_write(data);
         while written < data.len() {
             self.port.shared.writable.wait();
@@ -322,9 +339,67 @@ impl UartTx {
         }
     }
 
+    /// As `write`, from any context: while the buffer is full, it moves bytes
+    /// to the FIFO itself rather than waiting for the interrupt to.
+    pub fn write_polled(&self, data: &[u8]) {
+        let mut written = self.try_write(data);
+        while written < data.len() {
+            self.port.shared.fill_fifo();
+            written += self.try_write(&data[written..]);
+        }
+    }
+
+    /// For reports after `thread::is_stopped`: transmits what was in the
+    /// buffer, then `data`, by polling. If another core keeps the lock of the
+    /// buffer, or the caller was in it, the buffer is taken without the lock
+    /// once nothing seems to change it any more.
+    pub fn write_after_stop(&self, data: &[u8]) {
+        let shared = &*self.port.shared;
+        if !shared.emptied_after_stop.swap(true, Ordering::AcqRel) {
+            self.empty_after_stop();
+        }
+        shared.id.write(data);
+        shared.id.flush();
+    }
+
+    fn empty_after_stop(&self) {
+        let shared = &*self.port.shared;
+        let send = |state: &mut State| {
+            while let Some(byte) = state.tx.pop() {
+                shared.id.write(&[byte]);
+            }
+        };
+        if critical_within(STOP_LOCK_WAIT, || shared.state.try_with(send)).flatten().is_some() {
+            return;
+        }
+        if !thread::others_halted() {
+            // A core in a critical section is stuck in it once the buffer
+            // stops changing.
+            let position = || unsafe { shared.state.with_unlocked(|state| state.tx.position()) };
+            let start = Instant::now();
+            let mut last = position();
+            while start.elapsed() < STOP_SETTLE {
+                let since = Instant::now();
+                while since.elapsed() < self.port.flush_interval() {}
+                let now = position();
+                if now == last {
+                    break;
+                }
+                last = now;
+            }
+        }
+        unsafe {
+            shared.state.with_unlocked(|state| {
+                if state.tx.is_consistent() {
+                    send(state);
+                }
+            })
+        };
+    }
+
     /// As `write`. If the future is dropped, a part of `data` may have been
     /// written.
-    pub async fn write_async(&mut self, data: &[u8]) {
+    pub async fn write_async(&self, data: &[u8]) {
         let mut written = self.try_write(data);
         while written < data.len() {
             self.port.shared.writable.wait_async().await;
@@ -342,7 +417,7 @@ impl UartTx {
 
     /// Returns once everything is transmitted. Blocks the calling thread, and
     /// so every future of an executor it runs.
-    pub fn flush(&mut self) {
+    pub fn flush(&self) {
         while !self.is_buffer_empty() {
             self.port.shared.writable.wait();
         }
@@ -352,7 +427,7 @@ impl UartTx {
     }
 
     /// As `flush`. Must be polled on an executor, or it panics.
-    pub async fn flush_async(&mut self) {
+    pub async fn flush_async(&self) {
         while !self.is_buffer_empty() {
             self.port.shared.writable.wait_async().await;
         }

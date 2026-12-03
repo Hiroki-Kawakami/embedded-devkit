@@ -11,6 +11,7 @@ use core::cell::UnsafeCell;
 
 use arch_armv6m::interrupt;
 use devkit_core::code;
+use devkit_core::time::{Duration, Instant};
 
 use crate::regs::SIO;
 
@@ -73,6 +74,28 @@ pub(crate) fn critical_enter() -> bool {
             unsafe { interrupt::turn_on() };
         }
     }
+}
+
+/// Runs `f` in a critical section, unless another core keeps the lock for
+/// `timeout`, as one stuck in its own after a panic would.
+pub(crate) fn critical_within<R>(timeout: Duration, f: impl FnOnce() -> R) -> Option<R> {
+    let on = interrupt::is_on();
+    interrupt::turn_off();
+    let depth = unsafe { &mut *DEPTH.0[SIO.cpuid().read() as usize].get() };
+    let start = Instant::now();
+    while *depth == 0 && !try_lock(CRITICAL_LOCK) {
+        if start.elapsed() >= timeout {
+            if on {
+                unsafe { interrupt::turn_on() };
+            }
+            return None;
+        }
+    }
+    *depth += 1;
+    barrier();
+    let out = f();
+    unsafe { critical_exit(on) };
+    Some(out)
 }
 
 /// # Safety

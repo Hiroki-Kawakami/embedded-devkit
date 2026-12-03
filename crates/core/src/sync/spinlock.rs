@@ -55,6 +55,27 @@ impl<T> Spinlock<T> {
         })
     }
 
+    /// As `with`, but `None` instead of a panic from inside `f`.
+    pub fn try_with<R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        critical(|| {
+            if self.busy.replace(true) {
+                return None;
+            }
+            let out = f(unsafe { &mut *self.data.get() });
+            self.busy.set(false);
+            Some(out)
+        })
+    }
+
+    /// Without the lock, for what reports a panic or a fault: another core may
+    /// be stuck with it, or the caller was in `with` itself.
+    ///
+    /// # Safety
+    /// Nothing else may access the value meanwhile.
+    pub unsafe fn with_unlocked<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        f(unsafe { &mut *self.data.get() })
+    }
+
     pub fn get_mut(&mut self) -> &mut T {
         self.data.get_mut()
     }
@@ -94,6 +115,14 @@ mod tests {
         let lock = Spinlock::new(0);
         let nested = std::panic::AssertUnwindSafe(|| lock.with(|_| lock.with(|_| ())));
         assert!(std::panic::catch_unwind(nested).is_err());
+        assert_eq!(DEPTH.get(), 0);
+    }
+
+    #[test]
+    fn tries_inside_itself() {
+        let lock = Spinlock::new(1);
+        assert_eq!(lock.try_with(|outer| lock.try_with(|_| ()).is_none() && *outer == 1), Some(true));
+        assert_eq!(lock.try_with(|n| *n), Some(1));
         assert_eq!(DEPTH.get(), 0);
     }
 }

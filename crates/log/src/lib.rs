@@ -33,8 +33,8 @@ impl Level {
     }
 }
 
-/// Writes out the text, whose lines end with `\n`, before returning. It is also
-/// called on a panic.
+/// Takes all of the text, whose lines end with `\n`, before returning, and may
+/// send it later. It is also called on a panic.
 pub type Output = fn(Arguments);
 
 static OUTPUT: AtomicPtr<()> = AtomicPtr::new(null_mut());

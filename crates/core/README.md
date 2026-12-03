@@ -61,6 +61,11 @@ A panic stops the whole program, with a message on the console. So does a stack
 that overflows. Functions whose frames are so large that they skip the 32 guarded
 bytes can overwrite other memory first.
 
+`thread::is_stopped` tells whether that happened, and `thread::others_halted`
+whether the other cores have halted since. A core in a critical section halts
+only once it leaves it. `thread::can_wait` tells whether the caller may wait:
+whether it is a thread with interrupts on.
+
 `thread::stats()` tells how often each thread started, was preempted, ended its
 slice or changed its core, and how long it ran; and for each core, how often it
 switched threads, how often it interrupted another one for the kernel, and how
@@ -143,8 +148,9 @@ is a thread. Otherwise, one critical section could go on from one to the next.
 
 `critical` runs a function with interrupts off and no other core in a critical
 section. `Spinlock` holds data that is accessed in one. Both can be nested, but
-the same `Spinlock` cannot: it panics. See
+the same `Spinlock` cannot: `with` panics, and `try_with` returns `None`. See
 [the rules](../../docs/architecture.md#execution) for what may be done in them.
+After a panic, `with_unlocked` lets a report reach the data without the lock.
 
 ## Executor
 

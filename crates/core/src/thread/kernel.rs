@@ -574,9 +574,27 @@ pub(crate) fn stop() {
     let others = STARTED.load(Ordering::Relaxed) & !(1 << here);
     (0..CORES).filter(|core| others & 1 << core != 0).for_each(platform::interrupt_core);
     let start = platform::now();
-    while STOPPED.load(Ordering::Acquire) & others != others && platform::now() - start < 1000 {
+    while !others_halted() && platform::now() - start < 1000 {
         core::hint::spin_loop();
     }
+}
+
+/// Whether a panic or a fault has stopped the program.
+pub fn is_stopped() -> bool {
+    STOPPED_BY.load(Ordering::Relaxed) != NOT_STOPPED
+}
+
+/// Whether all other cores that started have halted after `is_stopped`, so
+/// that nothing but the caller changes memory any more. One that was in a
+/// critical section halts once it leaves it, or never.
+pub fn others_halted() -> bool {
+    let others = STARTED.load(Ordering::Relaxed) & !(1 << platform::core());
+    STOPPED.load(Ordering::Acquire) & others == others
+}
+
+/// Whether the caller may wait: it is a thread, with interrupts on.
+pub fn can_wait() -> bool {
+    platform::can_wait()
 }
 
 /// Reports a fault of the code that ran with `sp`, and stops. `what` ends in a

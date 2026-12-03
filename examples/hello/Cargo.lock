@@ -13,6 +13,7 @@ dependencies = [
 name = "board-pico"
 version = "0.1.0"
 dependencies = [
+ "devkit-core",
  "devkit-log",
  "soc-rp2040",
 ]
