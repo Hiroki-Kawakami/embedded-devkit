@@ -6,6 +6,7 @@
 |---|---|---|
 | common | `devkit-core`, `devkit-log`, `devkit-macros`, `devkit-boot` | what does not depend on the hardware |
 | arch | `crates/arch/*` | the CPU: startup, linker script, interrupts, thread switching |
+| driver | `crates/driver/*` | peripherals that several SoCs share: their registers and control |
 | SoC | `crates/soc/*` | the chip: registers, clocks, peripherals, memories, runners, bootloader |
 | board | `crates/board/*` | what is around the chip: its flash, crystal and console |
 | facade | `devkit` | the crates of the target under one name, and their initialization |
@@ -13,7 +14,7 @@
 A crate depends only on those to its left:
 
 ```
-devkit-log, devkit-macros <- devkit-core <- arch-* <- soc-* <- board-* <- devkit <- application
+devkit-log, devkit-macros <- devkit-core <- arch-*, driver-* <- soc-* <- board-* <- devkit <- application
 ```
 
 `board-*` also takes `devkit-log` directly, to register the console. `devkit-boot`
@@ -71,6 +72,16 @@ its output at run time.
   capability that drivers need. What hardware cannot do within one, such as a
   speed, fails at run time. What only one SoC has is used through its concrete
   type.
+
+## Shared IPs
+
+A peripheral that several SoCs have is in a `driver-*` crate, which has its
+registers and controls it: setting it up, its FIFOs, what its interrupt handler
+does, and its state. The SoC's crate has what is specific to the chip: the
+address, claiming it, its pins, resets, clocks and registering its interrupt. It
+gives the driver what it needs as values, and its own types keep their API while
+the driver does the work. A SoC's bus features, such as atomic set and clear
+aliases, are not used in drivers.
 
 ## Ownership of hardware
 

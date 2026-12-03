@@ -1,0 +1,497 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * A UART with buffers that its interrupt fills and empties. Its owner keeps
+ * what the SoC gives it, the interrupt among them, in the halves.
+ */
+
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use devkit_core::sync::{Signal, Spinlock};
+use devkit_core::time::{Duration, Instant};
+use devkit_core::{RingBuffer, code, executor, thread};
+
+use super::Uart;
+
+/// How many bytes one critical section moves between a FIFO and a buffer.
+const FIFO_BATCH: usize = 8;
+/// The same for a buffer and what the caller has.
+const COPY_BATCH: usize = 32;
+/// Interrupt when the receive FIFO has this much, or the transmit FIFO less.
+const HALF: u32 = super::FIFO_LEN / 2;
+/// Interrupt when nothing more is received for this many bytes' time.
+const RX_TIMEOUT_BYTES: u32 = 2;
+const BITS: u64 = 10;
+/// Longer than critical sections take, which are short.
+const STOP_LOCK_WAIT: Duration = Duration::from_millis(10);
+/// How long the buffer is watched for changes after a stop, at most.
+const STOP_SETTLE: Duration = Duration::from_millis(100);
+
+pub struct BufferConfig {
+    /// The size of the transmit buffer, in bytes.
+    pub tx: usize,
+    /// The size of the receive buffer, in bytes.
+    pub rx: usize,
+}
+
+impl Default for BufferConfig {
+    fn default() -> Self {
+        Self { tx: 256, rx: 256 }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BufferError {
+    NoMemory,
+    /// The interrupt is already in use.
+    InUse,
+}
+
+devkit_core::bitflags! {
+    /// What went wrong while receiving. The UART reports them for no byte in
+    /// particular, so they come after what was received by the time it did.
+    pub struct Errors: u8 {
+        /// A stop bit was missing.
+        const FRAMING = 1 << 0;
+        const PARITY = 1 << 1;
+        /// The line was held low, for longer than a byte takes.
+        const BREAK = 1 << 2;
+        /// Bytes were lost, as they were not read in time.
+        const OVERRUN = 1 << 3;
+    }
+}
+
+struct State {
+    tx: RingBuffer,
+    /// Whether the interrupt goes on with `tx`.
+    transmitting: bool,
+    rx: RingBuffer,
+    /// Whether `rx` was full, for which the interrupt is off.
+    full: bool,
+    errors: Errors,
+    /// How much of `rx` is from before `errors`.
+    before_errors: usize,
+}
+
+struct Shared {
+    uart: Uart,
+    state: Spinlock<State>,
+    readable: Signal<()>,
+    writable: Signal<()>,
+    /// What was in the buffer at a stop is out.
+    emptied_after_stop: AtomicBool,
+}
+
+impl Shared {
+    /// Returns true if there may be more to do.
+    #[code(uart_isr)]
+    fn fill_fifo(&self) -> bool {
+        let regs = self.uart.regs();
+        let (more, writable) = self.state.with(|state| {
+            for _ in 0..FIFO_BATCH {
+                if self.uart.tx_room() == 0 {
+                    if !state.tx.is_empty() && !state.transmitting {
+                        state.transmitting = true;
+                        regs.int_ena().modify(|w| w.set_txfifo_empty_int_ena(true));
+                    }
+                    return (false, true);
+                }
+                let Some(byte) = state.tx.pop() else {
+                    if state.transmitting {
+                        state.transmitting = false;
+                        regs.int_ena().modify(|w| w.set_txfifo_empty_int_ena(false));
+                    }
+                    return (false, true);
+                };
+                self.uart.push(byte);
+            }
+            (true, false)
+        });
+        // Not for every few bytes.
+        if writable && self.state.with(|state| state.tx.len() <= state.tx.capacity() / 2) {
+            self.writable.signal(());
+        }
+        more
+    }
+
+    /// Returns true if there may be more to do.
+    #[code(uart_isr)]
+    fn empty_fifo(&self) -> bool {
+        let regs = self.uart.regs();
+        self.state.with(|state| {
+            for _ in 0..FIFO_BATCH {
+                if self.uart.rx_len() == 0 {
+                    return false;
+                }
+                if state.rx.is_full() {
+                    // Leaves the rest in the FIFO, whose interrupts would not
+                    // end.
+                    state.full = true;
+                    regs.int_ena().modify(|w| {
+                        w.set_rxfifo_full_int_ena(false);
+                        w.set_rxfifo_tout_int_ena(false);
+                    });
+                    return false;
+                }
+                state.rx.push(self.uart.pop());
+            }
+            true
+        })
+    }
+}
+
+impl State {
+    /// After what is in `rx` now, unless there already are some.
+    fn add_errors(&mut self, errors: Errors) {
+        if self.errors.is_empty() {
+            self.before_errors = self.rx.len();
+        }
+        self.errors |= errors;
+    }
+
+    /// Reads up to the first error, or takes it.
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Errors> {
+        let mut len = buffer.len();
+        if !self.errors.is_empty() {
+            if self.before_errors == 0 {
+                return Err(core::mem::replace(&mut self.errors, Errors::empty()));
+            }
+            len = len.min(self.before_errors);
+        }
+        let read = self.rx.read(&mut buffer[..len]);
+        if !self.errors.is_empty() {
+            self.before_errors -= read;
+        }
+        Ok(read)
+    }
+}
+
+#[code(uart_isr)]
+unsafe fn handler(shared: *mut ()) {
+    let shared = unsafe { &*shared.cast::<Shared>() };
+    let regs = shared.uart.regs();
+    let pending = regs.int_st().read();
+    regs.int_clr().write(|w| w.0 = pending.0);
+
+    let mut errors = Errors::empty();
+    errors.set(Errors::FRAMING, pending.frm_err_int_st());
+    errors.set(Errors::PARITY, pending.parity_err_int_st());
+    errors.set(Errors::BREAK, pending.brk_det_int_st());
+    errors.set(Errors::OVERRUN, pending.rxfifo_ovf_int_st());
+    // What is in the FIFO came before the errors were found.
+    if pending.rxfifo_full_int_st() || pending.rxfifo_tout_int_st() || !errors.is_empty() {
+        while shared.empty_fifo() {}
+        if !errors.is_empty() {
+            shared.state.with(|state| state.add_errors(errors));
+        }
+        shared.readable.signal(());
+    }
+    if pending.txfifo_empty_int_st() {
+        while shared.fill_fifo() {}
+    }
+}
+
+/// What the halves share: `keep` is dropped first, which must stop the
+/// interrupt.
+pub struct Port<K> {
+    keep: K,
+    shared: Arc<Shared>,
+    baud_rate: u32,
+}
+
+impl<K> Port<K> {
+    /// For the next poll of whether everything is transmitted. There is no
+    /// interrupt for that.
+    fn flush_interval(&self) -> Duration {
+        Duration::from_micros((BITS * 8 * 1_000_000).div_ceil(self.baud_rate.into()))
+    }
+
+    pub fn keep(&self) -> &K {
+        &self.keep
+    }
+}
+
+/// Splits `uart`, which is set up for `baud_rate`, into halves with buffers,
+/// which may be used by different threads or futures. `register` makes the
+/// UART's interrupt call the handler it is given with its argument, and
+/// returns what has to be kept until both halves are dropped. What is in the
+/// transmit buffer by then is lost, so flush it before. The last one must be
+/// dropped in a thread, with interrupts on.
+pub fn buffered<K, E>(
+    uart: Uart,
+    baud_rate: u32,
+    config: &BufferConfig,
+    register: impl FnOnce(unsafe fn(*mut ()), *mut ()) -> Result<K, E>,
+) -> Result<(UartTx<K>, UartRx<K>), BufferError> {
+    let state = State {
+        tx: RingBuffer::new(config.tx).map_err(|_| BufferError::NoMemory)?,
+        transmitting: false,
+        rx: RingBuffer::new(config.rx).map_err(|_| BufferError::NoMemory)?,
+        full: false,
+        errors: Errors::empty(),
+        before_errors: 0,
+    };
+    let shared = Shared {
+        uart,
+        state: Spinlock::new(state),
+        readable: Signal::new(),
+        writable: Signal::new(),
+        emptied_after_stop: AtomicBool::new(false),
+    };
+    let shared = Arc::try_new(shared).map_err(|_| BufferError::NoMemory)?;
+
+    let regs = uart.regs();
+    regs.conf1().modify(|w| {
+        w.set_rxfifo_full_thrhd(HALF);
+        w.set_txfifo_empty_thrhd(HALF);
+    });
+    regs.tout_conf_sync().modify(|w| {
+        w.set_rx_tout_thrhd(RX_TIMEOUT_BYTES * BITS as u32);
+        w.set_rx_tout_en(true);
+    });
+    uart.update();
+    regs.int_clr().write(|w| w.0 = u32::MAX);
+    regs.int_ena().write(|w| {
+        w.set_rxfifo_full_int_ena(true);
+        w.set_rxfifo_tout_int_ena(true);
+        w.set_frm_err_int_ena(true);
+        w.set_parity_err_int_ena(true);
+        w.set_brk_det_int_ena(true);
+        w.set_rxfifo_ovf_int_ena(true);
+    });
+
+    let arg = Arc::as_ptr(&shared).cast_mut().cast();
+    let keep = match register(handler, arg) {
+        Ok(keep) => keep,
+        Err(_) => {
+            regs.int_ena().write(|_| {});
+            return Err(BufferError::InUse);
+        }
+    };
+    let port = Arc::try_new(Port { keep, shared, baud_rate }).map_err(|_| BufferError::NoMemory)?;
+    Ok((UartTx { port: port.clone() }, UartRx { port }))
+}
+
+/// Goes on transmitting its buffer after it is dropped, until the `UartRx` is.
+/// It can be shared, but only one may wait at a time, in `write`,
+/// `write_async`, `flush` or `flush_async`. What several write at once can be
+/// mixed.
+pub struct UartTx<K> {
+    port: Arc<Port<K>>,
+}
+
+impl<K> UartTx<K> {
+    pub fn port(&self) -> &Port<K> {
+        &self.port
+    }
+
+    /// Returns how much of `data` there was space for in the buffer.
+    pub fn try_write(&self, data: &[u8]) -> usize {
+        let shared = &*self.port.shared;
+        let mut written = 0;
+        for chunk in data.chunks(COPY_BATCH) {
+            let (len, transmitting) = shared.state.with(|state| (state.tx.write(chunk), state.transmitting));
+            if !transmitting {
+                while shared.fill_fifo() {}
+            }
+            written += len;
+            if len < chunk.len() {
+                break;
+            }
+        }
+        written
+    }
+
+    /// Returns once all of `data` is in the buffer. Blocks the calling thread,
+    /// and so every future of an executor it runs.
+    pub fn write(&self, data: &[u8]) {
+        let mut written = self.try_write(data);
+        while written < data.len() {
+            self.port.shared.writable.wait();
+            written += self.try_write(&data[written..]);
+        }
+    }
+
+    /// As `write`, from any context: while the buffer is full, it moves bytes
+    /// to the FIFO itself rather than waiting for the interrupt to.
+    pub fn write_polled(&self, data: &[u8]) {
+        let mut written = self.try_write(data);
+        while written < data.len() {
+            self.port.shared.fill_fifo();
+            written += self.try_write(&data[written..]);
+        }
+    }
+
+    /// For reports after `thread::is_stopped`: transmits what was in the
+    /// buffer, then `data`, by polling. If the buffer stays locked, as when the
+    /// caller was in it, it is taken without the lock once nothing seems to
+    /// change it any more.
+    pub fn write_after_stop(&self, data: &[u8]) {
+        let shared = &*self.port.shared;
+        if !shared.emptied_after_stop.swap(true, Ordering::AcqRel) {
+            self.empty_after_stop();
+        }
+        shared.uart.write_polled(data);
+        shared.uart.flush();
+    }
+
+    fn empty_after_stop(&self) {
+        let shared = &*self.port.shared;
+        let send = |state: &mut State| {
+            while let Some(byte) = state.tx.pop() {
+                shared.uart.write_polled(&[byte]);
+            }
+        };
+        let start = Instant::now();
+        while start.elapsed() < STOP_LOCK_WAIT {
+            if shared.state.try_with(send).is_some() {
+                return;
+            }
+        }
+        if !thread::others_halted() {
+            let position = || unsafe { shared.state.with_unlocked(|state| state.tx.position()) };
+            let start = Instant::now();
+            let mut last = position();
+            while start.elapsed() < STOP_SETTLE {
+                let since = Instant::now();
+                while since.elapsed() < self.port.flush_interval() {}
+                let now = position();
+                if now == last {
+                    break;
+                }
+                last = now;
+            }
+        }
+        unsafe {
+            shared.state.with_unlocked(|state| {
+                if state.tx.is_consistent() {
+                    send(state);
+                }
+            })
+        };
+    }
+
+    /// As `write`. If the future is dropped, a part of `data` may have been
+    /// written.
+    pub async fn write_async(&self, data: &[u8]) {
+        let mut written = self.try_write(data);
+        while written < data.len() {
+            self.port.shared.writable.wait_async().await;
+            written += self.try_write(&data[written..]);
+        }
+    }
+
+    fn is_buffer_empty(&self) -> bool {
+        self.port.shared.state.with(|state| state.tx.is_empty())
+    }
+
+    fn is_flushed(&self) -> bool {
+        self.is_buffer_empty() && !self.port.shared.uart.is_transmitting()
+    }
+
+    /// Returns once everything is transmitted. Blocks the calling thread, and
+    /// so every future of an executor it runs.
+    pub fn flush(&self) {
+        while !self.is_buffer_empty() {
+            self.port.shared.writable.wait();
+        }
+        while !self.is_flushed() {
+            thread::sleep(self.port.flush_interval());
+        }
+    }
+
+    /// As `flush`. Must be polled on an executor, or it panics.
+    pub async fn flush_async(&self) {
+        while !self.is_buffer_empty() {
+            self.port.shared.writable.wait_async().await;
+        }
+        while !self.is_flushed() {
+            executor::sleep(self.port.flush_interval()).await;
+        }
+    }
+}
+
+/// Stops at errors: what was received before one is read first, then the
+/// error, and then what came after it.
+pub struct UartRx<K> {
+    port: Arc<Port<K>>,
+}
+
+impl<K> UartRx<K> {
+    /// Reads what there is. Returns 0 if that is nothing.
+    pub fn try_read(&mut self, buffer: &mut [u8]) -> Result<usize, Errors> {
+        let shared = &*self.port.shared;
+        let mut read = 0;
+        for chunk in buffer.chunks_mut(COPY_BATCH) {
+            let (result, full) = shared.state.with(|state| {
+                // An error after something was read is for the next time.
+                let at_error = read > 0 && !state.errors.is_empty() && state.before_errors == 0;
+                (if at_error { Ok(0) } else { state.read(chunk) }, state.full)
+            });
+            if full {
+                self.resume();
+            }
+            let len = result?;
+            read += len;
+            if len < chunk.len() {
+                break;
+            }
+        }
+        Ok(read)
+    }
+
+    /// Goes on with receiving after the buffer was full.
+    fn resume(&self) {
+        let shared = &*self.port.shared;
+        let regs = shared.uart.regs();
+        while shared.empty_fifo() {}
+        shared.state.with(|state| {
+            if state.full && !state.rx.is_full() {
+                state.full = false;
+                regs.int_ena().modify(|w| {
+                    w.set_rxfifo_full_int_ena(true);
+                    w.set_rxfifo_tout_int_ena(true);
+                });
+            }
+        });
+    }
+
+    /// Waits until there is at least one byte or an error, unless `buffer` is
+    /// empty. Blocks the calling thread, and so every future of an executor it
+    /// runs.
+    pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Errors> {
+        loop {
+            let read = self.try_read(buffer)?;
+            if read > 0 || buffer.is_empty() {
+                return Ok(read);
+            }
+            self.port.shared.readable.wait();
+        }
+    }
+
+    /// As `read`. Returns 0 after `timeout`.
+    pub fn read_timeout(&mut self, buffer: &mut [u8], timeout: Duration) -> Result<usize, Errors> {
+        let start = Instant::now();
+        loop {
+            let read = self.try_read(buffer)?;
+            let left = timeout.saturating_sub(start.elapsed());
+            if read > 0 || buffer.is_empty() || left.is_zero() {
+                return Ok(read);
+            }
+            self.port.shared.readable.wait_timeout(left);
+        }
+    }
+
+    /// As `read`. Nothing is lost if the future is dropped.
+    pub async fn read_async(&mut self, buffer: &mut [u8]) -> Result<usize, Errors> {
+        loop {
+            let read = self.try_read(buffer)?;
+            if read > 0 || buffer.is_empty() {
+                return Ok(read);
+            }
+            self.port.shared.readable.wait_async().await;
+        }
+    }
+}

@@ -58,8 +58,8 @@ Threads of the same priority take turns, every 10 ms. There can be up to 255.
 thread starts with, `spawn` overwrites other memory.
 
 A panic stops the whole program, with a message on the console. So does a stack
-that overflows. Functions whose frames are so large that they skip the 32 guarded
-bytes can overwrite other memory first.
+that overflows. Where the guard is inaccessible memory, functions whose frames
+are so large that they skip the 32 guarded bytes can overwrite other memory first.
 
 `thread::is_stopped` tells whether that happened, and `thread::others_halted`
 whether the other cores have halted since. A core in a critical section halts

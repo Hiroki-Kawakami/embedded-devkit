@@ -15,11 +15,20 @@ pub use devkit_log::{debug, error, info, trace, warn};
 #[cfg(devkit_arch = "armv6m")]
 pub use arch_armv6m as arch;
 
+#[cfg(devkit_arch = "rv32imac")]
+pub use arch_rv32imac as arch;
+
 #[cfg(devkit_soc = "rp2040")]
 pub use soc_rp2040 as soc;
 
+#[cfg(devkit_soc = "esp32c6")]
+pub use soc_esp32c6 as soc;
+
 #[cfg(devkit_board = "pico")]
 pub use board_pico as board;
+
+#[cfg(devkit_board = "xiao_esp32c6")]
+pub use board_xiao_esp32c6 as board;
 
 /// Makes `$main` (a `fn() -> !`) the application's entry point. The soc is
 /// initialized, the kernel started and the board initialized before it. It

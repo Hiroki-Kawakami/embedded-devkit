@@ -1,0 +1,187 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ */
+
+use core::cell::UnsafeCell;
+use core::ops::Range;
+use core::ptr;
+
+use arch_rv32imac::{interrupt, thread};
+use devkit_core::code;
+use devkit_core::heap::{self, Caps, HeapRegion};
+use devkit_core::platform::Platform;
+
+use crate::interrupt::{Interrupt, Source};
+use crate::regs::{ASSIST_DEBUG, INTPRI, PCR};
+use crate::time;
+
+struct Esp32c6;
+
+devkit_core::platform!(Esp32c6);
+
+/// Only accessed with interrupts off.
+struct Current(UnsafeCell<*mut ()>);
+
+unsafe impl Sync for Current {}
+
+static CURRENT: Current = Current(UnsafeCell::new(ptr::null_mut()));
+
+unsafe impl Platform for Esp32c6 {
+    fn critical_enter() -> bool {
+        let on = interrupt::is_on();
+        interrupt::turn_off();
+        on
+    }
+
+    unsafe fn critical_exit(restore: bool) {
+        if restore {
+            unsafe { interrupt::turn_on() };
+        }
+    }
+
+    fn can_wait() -> bool {
+        interrupt::is_on() && !thread::is_handling()
+    }
+
+    fn now() -> u64 {
+        time::now()
+    }
+
+    fn turn_off_interrupts() {
+        interrupt::turn_off();
+    }
+
+    fn core() -> usize {
+        0
+    }
+
+    fn current() -> *mut () {
+        let on = Self::critical_enter();
+        let current = unsafe { *CURRENT.0.get() };
+        unsafe { Self::critical_exit(on) };
+        current
+    }
+
+    unsafe fn set_current(new: *mut ()) {
+        let on = Self::critical_enter();
+        unsafe { *CURRENT.0.get() = new };
+        unsafe { Self::critical_exit(on) };
+    }
+
+    fn request_switch() {
+        thread::request_switch();
+        INTPRI.cpu_intr_from_cpu(0).write(|w| w.set_cpu_intr_from_cpu(true));
+    }
+
+    fn set_alarm(time: u64) {
+        time::set_alarm(time);
+    }
+
+    fn interrupt_core(_core: usize) {}
+
+    fn idle() {
+        thread::idle();
+    }
+
+    fn main_stack() -> Range<usize> {
+        (&raw const _heap_end).addr()..(&raw const _stack_start).addr()
+    }
+
+    unsafe fn start() -> Range<usize> {
+        let stack = (&raw const _stack_start).addr()..(&raw const _interrupt_stack_start).addr();
+        start_stack_monitor();
+        time::init_alarm();
+        unsafe {
+            thread::init(stack.clone());
+            for (source, handler) in [
+                (Source::FromCpuIntr0, end_switch_request as unsafe fn(*mut ())),
+                (Source::SystimerTarget0, alarm),
+                (Source::AssistDebug, stack_overflow),
+            ] {
+                let interrupt = Interrupt::new(source, None, handler, ptr::null_mut()).unwrap();
+                interrupt.enable();
+                core::mem::forget(interrupt);
+            }
+        }
+        stack
+    }
+
+    unsafe fn start_core(_core: usize, _interrupt_stack: Range<usize>, _entry: extern "C" fn() -> !) {
+        unreachable!("there is one core");
+    }
+
+    unsafe fn leave_interrupt_stack(_stack_end: usize, _entry: extern "C" fn(*mut ()) -> !) -> ! {
+        unreachable!("there is one core");
+    }
+
+    fn switch_frame() -> usize {
+        thread::SWITCH_FRAME
+    }
+
+    unsafe fn init_context(stack_end: usize, entry: extern "C" fn(*mut ()) -> !, arg: *mut ()) -> usize {
+        unsafe { thread::init_context(stack_end, entry, arg) }
+    }
+
+    unsafe fn guard_stack(start: usize) {
+        unsafe { thread::guard_stack(start) };
+    }
+}
+
+/// The arch switches threads as the trap of the request ends.
+#[code(kernel)]
+unsafe fn end_switch_request(_: *mut ()) {
+    INTPRI.cpu_intr_from_cpu(0).write(|w| w.set_cpu_intr_from_cpu(false));
+}
+
+#[code(kernel)]
+unsafe fn alarm(_: *mut ()) {
+    time::clear_alarm();
+    devkit_core::platform::alarm();
+}
+
+unsafe fn stack_overflow(_: *mut ()) {
+    let pc = ASSIST_DEBUG.core_0_sp_pc().read().core_0_sp_pc();
+    let sp = thread::interrupted_sp();
+    devkit_core::platform::fault(sp, false, format_args!("stack overflow at PC {pc:08x}, SP {sp:08x}\n"));
+}
+
+/// Interrupts when the stack pointer goes below what `__devkit_stack_limit`
+/// last set.
+fn start_stack_monitor() {
+    PCR.assist_conf().modify(|w| {
+        w.set_assist_clk_en(true);
+        w.set_assist_rst_en(false);
+    });
+    ASSIST_DEBUG.clock_gate().write(|w| w.set_clk_en(true));
+    ASSIST_DEBUG.core_0_sp_min().write(|w| w.set_core_0_sp_min(0));
+    ASSIST_DEBUG.core_0_sp_max().write(|w| w.set_core_0_sp_max(u32::MAX));
+    ASSIST_DEBUG.core_0_intr_ena().modify(|w| w.set_core_0_sp_spill_min_ena(true));
+    // ENA only makes it watch; RLS also makes it interrupt.
+    ASSIST_DEBUG.core_0_intr_rls().modify(|w| w.set_core_0_sp_spill_min_rls(true));
+}
+
+#[code(kernel)]
+#[unsafe(no_mangle)]
+fn __devkit_stack_limit(limit: usize) {
+    ASSIST_DEBUG.core_0_sp_min().write(|w| w.set_core_0_sp_min(limit as u32));
+}
+
+// Those of stacks are where they start to grow down from.
+unsafe extern "C" {
+    static mut _heap_start: u8;
+    static mut _heap_end: u8;
+    static _stack_start: u8;
+    static _interrupt_stack_start: u8;
+}
+
+pub(crate) fn init_heap() {
+    let (start, end) = (&raw mut _heap_start, &raw mut _heap_end);
+    let region = HeapRegion {
+        start,
+        len: end.addr() - start.addr(),
+        caps: Caps::DEFAULT | Caps::INTERNAL | Caps::DMA,
+        cache_line: 1,
+    };
+    unsafe { heap::add_region(region) }.unwrap();
+}

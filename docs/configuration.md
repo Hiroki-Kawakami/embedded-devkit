@@ -38,7 +38,8 @@ The CLI rejects keys that it does not know, in these files and in `devkit.toml`.
 | `soc` | its SoC |
 | `has` | added to that of the SoC (optional) |
 | `[memory]`, `[boot-mode]` | added to those of the SoC, or overriding single keys of them (optional) |
-| `[config]`, `[code]` | its values for the settings of the SoC (optional) |
+| `[config]` | its values for the settings of the SoC, and settings of its own (optional) |
+| `[code]` | its values for where groups of code go (optional) |
 
 ## Memories and boot modes
 
@@ -88,8 +89,18 @@ main-stack-size = { type = "int", range = [1024, 131072], default = 8192 }
 | `type = "int"` | an integer in `range`, whose limits are included |
 | `boot-mode` | the name of a boot mode, also one of the board; every SoC has this one |
 
-Boards and targets only choose values, which override the `default`. The target
-overrides the board:
+A board defines settings of its own in the same way, as tables in its `[config]`,
+next to its values for those of the SoC, which are not tables. They must not have
+the name of one of the SoC's:
+
+```toml
+[config]
+flash-type = "w25q"
+console = { values = ["usb", "uart0"], default = "usb" }
+```
+
+Otherwise, boards and targets only choose values, which override the `default`.
+The target overrides the board:
 
 ```
 soc.toml (default)  <-  board.toml  <-  devkit.toml
@@ -98,7 +109,7 @@ soc.toml (default)  <-  board.toml  <-  devkit.toml
 A setting without a `default` has to be set by the board or target. Only boards
 know some values, such as the frequency of the crystal.
 
-The README of each SoC lists its settings. The CLI itself uses `boot-mode`,
+The README of each SoC and board lists its settings. The CLI itself uses `boot-mode`,
 `cores`, `main-stack-size` and `interrupt-stack-size`, so every SoC has to define
 these, the last three as integers.
 

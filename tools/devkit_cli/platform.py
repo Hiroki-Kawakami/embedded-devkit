@@ -75,15 +75,15 @@ def resolve_memory(tables):
 
 
 def resolve_config(soc, boot_modes, layers):
-    """Values of the items in the soc's [config], from its defaults and then
-    each (where, table) of `layers`."""
+    """Values of the config items `soc`, from their defaults and then each
+    (where, table) of `layers`."""
     values = {name: item["default"] for name, item in soc.items() if "default" in item}
     for where, table in layers:
         check_keys(f"{where} config", table, soc)
         values.update(table)
 
     for name, item in soc.items():
-        where = f"soc config `{name}`"
+        where = f"config `{name}`"
         if name not in values:
             raise Error(f"config `{name}` is not set")
         value = values[name]
@@ -104,6 +104,20 @@ def resolve_config(soc, boot_modes, layers):
         if not any(type(value) is type(a) and value == a for a in allowed):
             raise Error(f"config `{name}` is `{value}`; expected one of {', '.join(map(str, allowed))}")
     return values
+
+
+def config_items(soc_name, soc, board_name, board):
+    """The items of the soc's [config] and those the board's defines, which are
+    its tables there, and the board's values, which are the rest."""
+    items, values = dict(soc["config"]), {}
+    for name, entry in board.get("config", {}).items():
+        if not isinstance(entry, dict):
+            values[name] = entry
+        elif name in items:
+            raise Error(f"board `{board_name}` config `{name}`: soc `{soc_name}` already has it")
+        else:
+            items[name] = entry
+    return items, values
 
 
 def resolve_code(layers):
@@ -163,8 +177,9 @@ class Platform:
 
         memory = resolve_memory(merge(soc["memory"], board.get("memory", {})))
         boot_modes = merge(soc["boot-mode"], board.get("boot-mode", {}))
-        config = resolve_config(soc["config"], boot_modes, [
-            (f"board `{board_name}`", board.get("config", {})),
+        items, board_values = config_items(soc_name, soc, board_name, board)
+        config = resolve_config(items, boot_modes, [
+            (f"board `{board_name}`", board_values),
             ("target", target.config),
         ])
 
@@ -205,7 +220,7 @@ class Platform:
         # Otherwise, all code is in RAM anyway.
         ram_groups = sorted(name for name, place in places.items() if place == "ram") if code.xip else []
 
-        choices = [name for name, item in soc["config"].items() if item.get("type") != "int"]
+        choices = [name for name, item in items.items() if item.get("type") != "int"]
         return Resolved(arch_name, soc_name, board_name, self.load("arch", arch_name), has, memory,
                         bootloader["flash"], bootloader["sram"], app_flash, code, data, config, choices,
                         ram_code, ram_groups)
@@ -219,8 +234,8 @@ class Platform:
                 data = self.load(layer, name)
                 cfgs.setdefault("has", set()).update(data.get("has", []))
                 cfgs.setdefault("boot-mode", set()).update(data.get("boot-mode", {}))
-                if layer == "soc":
-                    for item, table in data["config"].items():
+                for item, table in data.get("config", {}).items():
+                    if isinstance(table, dict):
                         cfgs.setdefault(item, set()).update(map(str, table.get("values", [])))
 
         def quoted(values):

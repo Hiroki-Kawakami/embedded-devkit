@@ -1,0 +1,11 @@
+[package]
+name = "soc-esp32c6"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+arch-rv32imac = { path = "../../arch/rv32imac" }
+devkit-core = { path = "../../core" }
+driver-esp = { path = "../../driver/esp" }

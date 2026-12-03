@@ -10,6 +10,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "arch-rv32imac"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+]
+
+[[package]]
 name = "board-pico"
 version = "0.1.0"
 dependencies = [
@@ -19,13 +26,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "board-xiao-esp32c6"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+ "devkit-log",
+ "soc-esp32c6",
+]
+
+[[package]]
 name = "devkit"
 version = "0.1.0"
 dependencies = [
  "arch-armv6m",
+ "arch-rv32imac",
  "board-pico",
+ "board-xiao-esp32c6",
  "devkit-core",
  "devkit-log",
+ "soc-esp32c6",
  "soc-rp2040",
 ]
 
@@ -48,6 +67,22 @@ version = "0.1.0"
 [[package]]
 name = "devkit-macros"
 version = "0.1.0"
+
+[[package]]
+name = "driver-esp"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+]
+
+[[package]]
+name = "soc-esp32c6"
+version = "0.1.0"
+dependencies = [
+ "arch-rv32imac",
+ "devkit-core",
+ "driver-esp",
+]
 
 [[package]]
 name = "soc-rp2040"

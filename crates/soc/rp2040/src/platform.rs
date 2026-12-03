@@ -109,6 +109,10 @@ unsafe impl Platform for Rp2040 {
         unsafe { cores::leave_interrupt_stack(stack_end, entry) }
     }
 
+    fn switch_frame() -> usize {
+        thread::SWITCH_FRAME
+    }
+
     unsafe fn init_context(stack_end: usize, entry: extern "C" fn(*mut ()) -> !, arg: *mut ()) -> usize {
         unsafe { thread::init_context(stack_end, entry, arg) }
     }

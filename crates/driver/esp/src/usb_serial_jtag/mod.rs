@@ -1,0 +1,224 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * The serial port of the USB Serial/JTAG controller, for transmitting. Output
+ * is dropped while the host does not read.
+ */
+
+#[rustfmt::skip]
+pub mod regs;
+
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use devkit_core::sync::{Signal, Spinlock};
+use devkit_core::time::{Duration, Instant};
+use devkit_core::{RingBuffer, code, thread};
+
+/// The size of the FIFO, which the host reads in packets of up to this.
+const PACKET: usize = 64;
+/// How long a full FIFO is waited for before output is dropped.
+const TIMEOUT: Duration = Duration::from_millis(50);
+/// Longer than critical sections take, which are short.
+const STOP_LOCK_WAIT: Duration = Duration::from_millis(10);
+
+#[derive(Clone, Copy)]
+pub struct SerialPort {
+    regs: regs::UsbSerialJtag,
+}
+
+/// Set while the host does not read: output is dropped until the FIFO has
+/// room again.
+static DROPPING: AtomicBool = AtomicBool::new(false);
+
+impl SerialPort {
+    /// # Safety
+    /// `address` must be that of the controller.
+    pub const unsafe fn new(address: usize) -> Self {
+        Self { regs: unsafe { regs::UsbSerialJtag::new(address) } }
+    }
+
+    fn has_room(self) -> bool {
+        self.regs.ep1_conf().read().serial_in_ep_data_free()
+    }
+
+    /// Sends what is in the FIFO, which is only sent when it is full otherwise.
+    pub fn flush(self) {
+        self.regs.ep1_conf().write(|w| w.set_wr_done(true));
+    }
+
+    fn push(self, byte: u8) {
+        self.regs.ep1().write(|w| w.set_rdwr_byte(byte.into()));
+    }
+
+    /// Writes `bytes`, waiting while the FIFO is full, then sends them.
+    pub fn write_polled(self, bytes: &[u8]) {
+        for &byte in bytes {
+            if !self.wait_room() {
+                return;
+            }
+            self.push(byte);
+        }
+        self.flush();
+    }
+
+    /// Whether there is room, after waiting for it unless output is dropped.
+    fn wait_room(self) -> bool {
+        if self.has_room() {
+            DROPPING.store(false, Ordering::Relaxed);
+            return true;
+        }
+        self.flush();
+        if DROPPING.load(Ordering::Relaxed) {
+            return false;
+        }
+        let start = Instant::now();
+        while !self.has_room() {
+            if start.elapsed() > TIMEOUT {
+                DROPPING.store(true, Ordering::Relaxed);
+                return false;
+            }
+        }
+        true
+    }
+}
+
+struct Shared {
+    port: SerialPort,
+    tx: Spinlock<RingBuffer>,
+    writable: Signal<()>,
+    emptied_after_stop: AtomicBool,
+}
+
+impl Shared {
+    /// Moves what fits from the buffer to the FIFO, and makes the interrupt go
+    /// on with the rest.
+    #[code(kernel)]
+    fn fill_fifo(&self) {
+        let regs = self.port.regs;
+        let moved = self.tx.with(|tx| {
+            let mut moved = 0;
+            while moved < PACKET && self.port.has_room() {
+                let Some(byte) = tx.pop() else { break };
+                self.port.push(byte);
+                moved += 1;
+            }
+            regs.int_ena().modify(|w| w.set_serial_in_empty_int_ena(!tx.is_empty()));
+            moved
+        });
+        if moved > 0 {
+            self.port.flush();
+            DROPPING.store(false, Ordering::Relaxed);
+            self.writable.signal(());
+        }
+    }
+}
+
+#[code(kernel)]
+unsafe fn handler(shared: *mut ()) {
+    let shared = unsafe { &*shared.cast::<Shared>() };
+    shared.port.regs.int_clr().write(|w| w.set_serial_in_empty_int_clr(true));
+    shared.fill_fifo();
+}
+
+/// The port with a buffer that its interrupt empties as the host reads. Its
+/// owner keeps what the SoC gives it, the interrupt among them, in `keep`,
+/// which is dropped first.
+pub struct BufferedTx<K> {
+    keep: K,
+    shared: Arc<Shared>,
+}
+
+impl<K> BufferedTx<K> {
+    /// `register` makes the controller's interrupt call the handler it is given
+    /// with its argument, and returns what has to be kept. `None` if there is
+    /// no memory for a buffer of `size` bytes, or `register` fails.
+    pub fn new<E>(
+        port: SerialPort,
+        size: usize,
+        register: impl FnOnce(unsafe fn(*mut ()), *mut ()) -> Result<K, E>,
+    ) -> Option<Self> {
+        let shared = Shared {
+            port,
+            tx: Spinlock::new(RingBuffer::new(size).ok()?),
+            writable: Signal::new(),
+            emptied_after_stop: AtomicBool::new(false),
+        };
+        let shared = Arc::try_new(shared).ok()?;
+        port.regs.int_clr().write(|w| w.0 = u32::MAX);
+        let keep = register(handler, Arc::as_ptr(&shared).cast_mut().cast()).ok()?;
+        Some(Self { keep, shared })
+    }
+
+    pub fn keep(&self) -> &K {
+        &self.keep
+    }
+
+    /// Returns how much of `data` there was space for in the buffer.
+    pub fn try_write(&self, data: &[u8]) -> usize {
+        let written = self.shared.tx.with(|tx| tx.write(data));
+        self.shared.fill_fifo();
+        written
+    }
+
+    /// Returns once all of `data` is in the buffer, or is dropped as the host
+    /// does not read.
+    pub fn write(&self, data: &[u8]) {
+        let mut written = self.try_write(data);
+        while written < data.len() {
+            if DROPPING.load(Ordering::Relaxed) || self.shared.writable.wait_timeout(TIMEOUT).is_none() {
+                DROPPING.store(true, Ordering::Relaxed);
+                return;
+            }
+            written += self.try_write(&data[written..]);
+        }
+    }
+
+    /// As `write`, from any context: while the buffer is full, it moves bytes
+    /// to the FIFO itself rather than waiting for the interrupt to.
+    pub fn write_polled(&self, data: &[u8]) {
+        let mut written = self.try_write(data);
+        while written < data.len() {
+            if !self.shared.port.wait_room() {
+                return;
+            }
+            self.shared.fill_fifo();
+            written += self.try_write(&data[written..]);
+        }
+    }
+
+    /// For reports after `thread::is_stopped`: sends what was in the buffer,
+    /// then `data`, by polling. If the buffer stays locked, as when the caller
+    /// was in it, it is taken without the lock.
+    pub fn write_after_stop(&self, data: &[u8]) {
+        let shared = &*self.shared;
+        if !shared.emptied_after_stop.swap(true, Ordering::AcqRel) {
+            let send = |tx: &mut RingBuffer| {
+                let mut chunk = [0; PACKET];
+                loop {
+                    let len = tx.read(&mut chunk);
+                    if len == 0 {
+                        break;
+                    }
+                    shared.port.write_polled(&chunk[..len]);
+                }
+            };
+            let start = Instant::now();
+            let mut sent = false;
+            while !sent && start.elapsed() < STOP_LOCK_WAIT {
+                sent = shared.tx.try_with(send).is_some();
+            }
+            if !sent && thread::others_halted() {
+                unsafe {
+                    shared.tx.with_unlocked(|tx| {
+                        if tx.is_consistent() {
+                            send(tx);
+                        }
+                    })
+                };
+            }
+        }
+        shared.port.write_polled(data);
+    }
+}

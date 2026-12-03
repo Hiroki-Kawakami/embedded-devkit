@@ -1,0 +1,228 @@
+# soc-esp32c6
+
+ESP32-C6: one RISC-V core (RV32IMAC) at up to 160 MHz, 512 KB of SRAM and flash
+that the cache maps. The low-power core and the radios are not used. The
+bootloader is in [`boot`](boot/README.md). Peripherals that other Espressif SoCs
+share are in [`driver-esp`](../../driver/esp/README.md); this crate gives them
+addresses, clocks, pins and interrupts.
+
+## Support
+
+| | | |
+|---|---|---|
+| Clocks | partly | see [Clocks and time](#clocks-and-time) |
+| Threads | yes | one core |
+| Time | yes | `Instant`; there is no API for the comparators that the kernel does not use |
+| Interrupts | yes | `interrupt::Interrupt` |
+| Stack guards | yes | by the stack pointer monitor of the Assist Debug module |
+| GPIO | yes | see [GPIO](#gpio); pins 0 to 30 |
+| I2C | partly | see [I2C](#i2c); the HP controller as a master, without DMA |
+| UART | partly | see [UART](#uart); UART0 and UART1, no DMA, flow control or other formats than 8N1 |
+| USB Serial/JTAG | partly | transmitting on its serial port, for consoles |
+| Flash | partly | running code and reading; no erasing or writing by applications |
+| LP core, LP memory, Wi-Fi, Bluetooth, 802.15.4 | no | |
+| DMA, SPI, LEDC, RMT, ADC, TWAI and others | no | |
+| Low-power modes | no | an idle core waits for interrupts (WFI) |
+
+`regs` defines the registers of the peripherals that this crate controls itself
+or does not support yet; those of `driver-esp` are there. GPIO and I2C implement
+the traits of [the HAL](../../core/README.md#hal); the rest of the APIs here are
+specific to this SoC and may change.
+
+## Settings
+
+| `config` | values | default | |
+|---|---|---|---|
+| `boot-mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
+| `cores` | 1 | 1 | |
+| `main-stack-size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
+| `interrupt-stack-size` | 512 to 65536 | 2048 | the stack for interrupts, in bytes |
+| `flash-type` | `generic` | `generic` | the flash is read in DIO mode at 40 MHz |
+| `cpu-clock-hz` | 80000000, 160000000 | 160000000 | the clock of the core |
+
+| `code` | default | |
+|---|---|---|
+| `kernel` | `ram` | see [code placement](../../../docs/code-placement.md) |
+| `uart-isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
+
+## Memory
+
+| | address | size |
+|---|---|---|
+| SRAM | `0x40800000` | 505.5 KB, up to `0x4087e610` |
+| Flash | `0x42000000` | set by the board |
+| Bootloader in flash | `0x42000000` | 64 KB |
+| Bootloader in SRAM, while it runs | `0x4086ad08` | 78.3 KB |
+
+Above `0x4087e610`, the boot ROM keeps its `.bss` and `.data`, which its
+functions need, so nothing else uses it. The bootloader's part of SRAM is also
+where the boot ROM's download mode keeps its buffers and stack, so `lrun`
+programs have to end before it, whichever way they are loaded.
+
+The MMU maps the flash in pages of 64 KB, each at its own offset from
+`0x42000000`. Code and data read the same addresses. The application therefore
+starts at the next page, `0x42010000`, after its header. After `.bss`, the rest of
+SRAM except for the two stacks is the heap, with `DEFAULT`, `INTERNAL` and `DMA`.
+
+## Runners
+
+| | `devkit flash` | `devkit run` |
+|---|---|---|
+| `usb` (default) | writes the flash with esptool | also resets the chip; with `lrun`, loads SRAM instead |
+
+Both work through the USB Serial/JTAG controller, which the boot ROM can always
+be reached through: esptool resets the chip into the boot ROM's download mode
+with DTR and RTS. An application that turns the controller off, or uses its pins
+for something else, needs the BOOT button held at reset instead.
+
+With `lrun`, the boot ROM loads the program and starts it, without the
+bootloader. esptool leaves the port without resetting the chip then. Closing it
+with both DTR and RTS low would still reset it, so the runner gives esptool a
+reset sequence that ends with both high.
+
+For the same reason, a terminal that opens the port with DTR and RTS low resets
+the chip. Most open it with both high, which does not.
+
+## Boot
+
+The boot ROM loads the bootloader from the start of the flash into SRAM, as an
+image of the boot ROM's format: a header for chip 13 and DIO at 40 MHz, the
+segments, a checksum and a SHA-256 hash. The CLI makes it from the bootloader's
+ELF file. The bootloader
+
+1. stops the watchdogs that the boot ROM started, and makes the super watchdog,
+   which cannot be stopped, feed itself,
+2. maps all of the flash with the boot ROM's cache functions,
+3. loads the application with [`devkit-boot`](../../boot/README.md).
+
+`soc::init()` stops the watchdogs again, as `lrun` programs do not pass through
+the bootloader.
+
+## Clocks and time
+
+The boot ROM already runs the core at 160 MHz from the 480 MHz PLL, both when it
+boots from flash and in its download mode. `soc::init()` only divides that down
+to `cpu-clock-hz`. If the core is not on the PLL, as is never the case after the
+boot ROM, the clock is left alone. UARTs and I2C are clocked from the 40 MHz
+crystal, so their speeds do not depend on the core's clock.
+
+`Instant` is unit 0 of the SYSTIMER, which counts at 16 MHz, from the crystal,
+since the chip started. Comparator 0 is the kernel's alarm.
+
+## Interrupts
+
+The interrupt matrix routes every source that is enabled to CPU interrupt 1,
+whose handler calls those of all sources that are pending. The CPU interrupt
+is set up with the boot ROM's functions, as the interrupt controller's registers
+alone do not reach the core.
+
+`Interrupt::new(source, core, handler, arg)` is unsafe: the handler must be safe
+to call with `arg` until the `Interrupt` is dropped. `core` may only be `None`
+or 0. It starts disabled. All interrupts have the same priority, and do not
+interrupt each other. Handlers must not drop any.
+
+The kernel takes `FromCpuIntr0` for switching threads, `SystimerTarget0` for its
+alarm, and `AssistDebug` for stack overflows.
+
+## Stack guards
+
+Instead of making the first 32 bytes of a stack inaccessible, the Assist Debug
+module interrupts when the stack pointer goes below them. That also finds frames
+that skip the guard. Traps switch to the stack for interrupts before they save
+anything, so a thread's registers only go on its own stack when it is switched
+away from. The arch checks that there is room for them then.
+
+## GPIO
+
+```rust
+let mut led = Output::new(15, true)?;
+led.set(false).await?;
+let mut button = Input::new(9, Pull::Up)?;
+button.wait(Trigger::Falling).await?;
+```
+
+`Pin::new` claims a pin, fails with `InvalidArgument` if there is no such pin and
+with `InUse` if something else has it. It connects the pin to the GPIO matrix,
+with nothing driving it, also after it is dropped. `Output` drives a pin until it
+is dropped. `Input` reads one, with a pull, and can wait for it. They implement
+`OutputPin`, and `InputPin` and `WaitPin`.
+
+The first `Input` takes the interrupt of all pins, and keeps it for good. A wait
+turns the pin's interrupt on, and the handler turns it off when it comes.
+
+Peripherals use any pins through the GPIO matrix. GPIO12 and GPIO13 are the USB
+Serial/JTAG controller's, which the runners need.
+
+## I2C
+
+```rust
+let config = Config { sda: 22, scl: 23, pull_up: true, timeout: Duration::from_millis(20) };
+let bus = SharedBus::new(I2c::new(&config)?);
+let target = Device::new(bus, i2c::Config { address: Address::seven(0x38), frequency_hz: 400_000 });
+target.write_read(&[0x02], &mut data).await?;
+```
+
+An `I2c` owns the controller, both pins and its interrupt, and fails with `InUse`
+if something is taken. The pins are open-drain. It is an `i2c::Bus` as a
+controller; there is no target mode.
+
+- **Speeds** are up to 1 MHz, with ESP-IDF's timing. Frequencies that the
+  registers cannot hold, and operations without bytes, fail with `Unsupported`.
+  Addresses of 7 and 10 bits work.
+- **`timeout`** is how long a transaction may take. Then it fails with
+  `Timeout`, SCL is clocked 9 times for a target that holds SDA low, and the
+  controller is reset. The controller also fails with `Timeout` by itself if
+  SCL is held low for long.
+- **Dropping** a transaction stops the controller.
+
+How [`driver-esp`](../../driver/esp/README.md#i2c) cuts a transaction into the
+controller's commands is described there. Transfers to a target that answers,
+and data that is not acknowledged, have not been tested on hardware yet.
+
+## UART
+
+```rust
+let config = Config { tx: 16, rx: 17, baud_rate: 115_200, loopback: false };
+let uart = Uart::new(UartId::Uart0, &config)?;
+let (mut tx, mut rx) = uart.buffered(&BufferConfig::default())?;
+```
+
+A `Uart` owns the peripheral and both pins, which can be any. It fails with
+`InvalidArgument` if a pin does not exist or the baud rate cannot be made from
+the crystal, and with `InUse` if something is taken. If the UART is already
+clocked, as UART0 is by the boot ROM, it first waits until what is in its FIFO is
+transmitted. `loopback` receives what is transmitted instead of the RX pin.
+
+`UartId` transmits by polling without owning the UART, for consoles. There must
+be a `Uart`. Receiving needs `buffered`, whose halves are those of
+[`driver-esp`](../../driver/esp/README.md#uart), keeping the `Uart` and its
+interrupt.
+
+## USB Serial/JTAG
+
+`usb_serial_jtag::PORT` transmits by polling, and `buffered(size)` with a buffer
+that its interrupt empties. Both drop output while the host does not read, for
+50 ms and then until it reads again, so that nothing waits for good without a
+terminal. See [`driver-esp`](../../driver/esp/README.md#usb-serialjtag).
+
+## Registers
+
+`regs` was generated from the register headers in
+`components/soc/esp32c6/register/soc` of ESP-IDF v6.1, which are under the
+Apache-2.0 OR MIT license, and `regs::interrupt` from `interrupts.h`. `write`
+starts from 0, not from the reset value. Registers whose name ends in `_sync`
+take effect after an update of the peripheral's configuration.
+
+## Measurements
+
+At 160 MHz, with release builds from flash with the kernel in RAM, and nightly
+2026-11-26. They were taken with test applications that are not in this
+repository.
+
+| | |
+|---|---|
+| `Instant::now` | 0.8 µs |
+| `thread::sleep` of 100 ms | 100.02 ms |
+| 2,000 bytes through UART1 with `loopback`, by threads or futures | 174 ms at 115,200 baud, 20 ms at 1 Mbaud |
+| 20 lines of 70 characters to the console | 1.1 ms over USB, 45 ms over UART0 at 115,200 baud (more than its buffer) |
+| a failed I2C transaction to an address that nothing acknowledges | about 190 µs at 100 kHz, 50 µs at 1 MHz |

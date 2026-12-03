@@ -7,7 +7,8 @@ boot ROM -> first stage (if the SoC needs one) -> bootloader -> application
 The bootloader is a program of its own, one for each SoC. `devkit-boot` has the
 common part: loading the application image. What the boot ROM needs before it,
 and how the bootloader gets into RAM, is up to the SoC, as on
-[the RP2040](../crates/soc/rp2040/boot/README.md).
+[the RP2040](../crates/soc/rp2040/boot/README.md) and
+[the ESP32-C6](../crates/soc/esp32c6/boot/README.md).
 
 ## Boot modes
 
@@ -16,7 +17,7 @@ and how the bootloader gets into RAM, is up to the SoC, as on
 | `xip` | code runs in place from flash, and data is in SRAM |
 | `lrun` | the bootloader loads code and data into SRAM and runs them there |
 
-These are the modes of the RP2040. SoCs and boards define their own by naming
+These are the modes of the SoCs so far. SoCs and boards define their own by naming
 the [memories](configuration.md#memories-and-boot-modes) for code and data, so
 that another mode could load into external RAM.
 
@@ -96,8 +97,8 @@ if the whole program would fit into the RAM.
 The boot ROM or bootloader starts the application at the arch's `Reset`, which is
 in assembly, as Rust code may already use memory that is not initialized. It
 
-1. sets the stack pointer, and the vector table, as a debugger or bootloader may
-   have left another one,
+1. sets the stack pointer, and what the arch needs for interrupts, as a debugger
+   or bootloader may have left something else,
 2. clears `.bss`, and copies `.data` and `.ram_code`,
 3. calls `__devkit_start`, where
    [the application starts](architecture.md#start-of-an-application).

@@ -11,8 +11,8 @@ use core::ops::Range;
 #[cfg(not(test))]
 pub use crate::thread::kernel::{alarm, call_on, fault, interrupted, start, switch};
 
-/// How much of the start of each stack must not be accessible. Stacks start at
-/// multiples of it.
+/// How much of the start of each stack is guarded. Stacks start at multiples of
+/// it.
 pub const STACK_GUARD: usize = 32;
 /// Stacks end at multiples of this.
 pub const STACK_ALIGN: usize = 8;
@@ -92,6 +92,10 @@ pub unsafe trait Platform {
     /// Only for the kernel. `stack_end` is the end of a stack not in use.
     unsafe fn leave_interrupt_stack(stack_end: usize, entry: extern "C" fn(*mut ()) -> !) -> !;
 
+    /// The most a thread's stack takes for its registers while it is switched
+    /// away from, besides what it used.
+    fn switch_frame() -> usize;
+
     /// Returns the stack pointer for `switch` to continue at `entry`, with
     /// interrupts on. `stack_end` is the end of its stack.
     ///
@@ -99,8 +103,8 @@ pub unsafe trait Platform {
     /// The stack must be valid and not in use.
     unsafe fn init_context(stack_end: usize, entry: extern "C" fn(*mut ()) -> !, arg: *mut ()) -> usize;
 
-    /// Makes `STACK_GUARD` bytes at `start` inaccessible on the calling core,
-    /// instead of those of the last call.
+    /// Makes the calling core detect the stack growing into the `STACK_GUARD`
+    /// bytes at `start`, instead of into those of the last call.
     ///
     /// # Safety
     /// Nothing may access them.
@@ -212,6 +216,11 @@ macro_rules! platform {
             }
 
             #[unsafe(no_mangle)]
+            fn __devkit_switch_frame() -> usize {
+                <$platform as Platform>::switch_frame()
+            }
+
+            #[unsafe(no_mangle)]
             unsafe fn __devkit_init_context(
                 stack_end: usize,
                 entry: extern "C" fn(*mut ()) -> !,
@@ -258,6 +267,7 @@ mod kernel {
         pub(crate) fn __devkit_start_kernel() -> Range<usize>;
         pub(crate) fn __devkit_start_core(core: usize, interrupt_stack: Range<usize>, entry: extern "C" fn() -> !);
         pub(crate) fn __devkit_leave_interrupt_stack(stack_end: usize, entry: extern "C" fn(*mut ()) -> !) -> !;
+        pub(crate) safe fn __devkit_switch_frame() -> usize;
         pub(crate) fn __devkit_init_context(
             stack_end: usize,
             entry: extern "C" fn(*mut ()) -> !,
@@ -274,7 +284,7 @@ pub(crate) use kernel::{
     __devkit_leave_interrupt_stack as leave_interrupt_stack, __devkit_main_stack as main_stack,
     __devkit_request_switch as request_switch, __devkit_set_alarm as set_alarm, __devkit_set_current as set_current,
     __devkit_start_core as start_core, __devkit_start_kernel as start_kernel,
-    __devkit_turn_off_interrupts as turn_off_interrupts,
+    __devkit_switch_frame as switch_frame, __devkit_turn_off_interrupts as turn_off_interrupts,
 };
 
 /// A platform for the unit tests: threads for cores, without interrupts.

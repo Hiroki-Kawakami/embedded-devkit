@@ -3,3 +3,6 @@ default = "pico"
 [targets.pico]
 board = "pico"
 runner = "swd"
+
+[targets.xiao]
+board = "xiao_esp32c6"

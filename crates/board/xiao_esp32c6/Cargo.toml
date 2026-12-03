@@ -1,0 +1,11 @@
+[package]
+name = "board-xiao-esp32c6"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+devkit-core = { path = "../../core" }
+devkit-log = { path = "../../log" }
+soc-esp32c6 = { path = "../../soc/esp32c6" }

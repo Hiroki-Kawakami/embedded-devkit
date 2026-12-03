@@ -31,6 +31,8 @@ const MPU_SUBREGION: usize = 256 / 8;
 
 const THUMB: u32 = 1 << 24;
 const FRAME: usize = 32;
+/// What the hardware and PendSV save on a thread's stack.
+pub const SWITCH_FRAME: usize = FRAME + 32;
 
 const _: () = assert!(STACK_GUARD == MPU_SUBREGION);
 

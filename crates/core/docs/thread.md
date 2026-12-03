@@ -135,23 +135,25 @@ another core, threads spin for a while before they wait.
 ## Stacks
 
 Stacks come from the heap, with `INTERNAL` memory unless `stack_caps` is set. The
-first 32 bytes of each cannot be accessed, which the arch does with the MPU. They
-start at a multiple of 32. The heap is not asked for that alignment, because it
+first 32 bytes of each are guarded, as the hardware allows: an MPU makes them
+inaccessible, or a monitor of the stack pointer interrupts when it goes below
+them. They start at a multiple of 32. The heap is not asked for that alignment, because it
 could then not use [the memory of ended threads](heap.md#sizes) again. The guard is
 placed inside the allocation instead, which costs up to 24 bytes. What the heap
 rounds up is used for the stack.
 
 Overflows are found in two ways:
 
-- **The guard:** an access causes a fault. This is reported on the stack for
+- **The guard:** an access, or the stack pointer going into it, causes a fault,
+  depending on the hardware. This is reported on the stack for
   interrupts, with the thread and, if its stack pointer is close to the limit, that
   the stack probably overflowed. If it is the stack for interrupts that
   overflows, nothing may be shown.
 - **A pattern** that fills the stack. Each switch checks that it is still there
   right after the guard, and that the stack pointer is above it.
 
-A function with a frame that skips the guard is only found at the next switch, if
-at all. By then, other memory may already have been overwritten, including what
+Where the guard is inaccessible memory, a function with a frame that skips it is
+only found at the next switch, if at all. By then, other memory may already have been overwritten, including what
 the report needs.
 
 `stack_high_water_mark` uses the same pattern.

@@ -1,0 +1,16 @@
+[package]
+name = "soc-esp32c6-boot"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+devkit = { path = "../../../devkit" }
+devkit-boot = { path = "../../../boot" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+debug = true
