@@ -6,12 +6,14 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import partitions
 from .error import Error, check_keys
 
 KEYS = {
     "arch": ({"triple", "target-spec", "toolchain", "link-args"}, {"triple", "toolchain"}),
-    "soc": ({"archs", "has", "host-tools", "memory", "boot-mode", "bootloader", "config", "code-memory", "code"},
-            {"archs", "memory", "boot-mode", "bootloader", "config", "code-memory", "code"}),
+    "soc": ({"archs", "has", "host-tools", "memory", "boot-mode", "bootloader", "partition-align", "config",
+             "code-memory", "code"},
+            {"archs", "memory", "boot-mode", "bootloader", "partition-align", "config", "code-memory", "code"}),
     "board": ({"soc", "has", "memory", "boot-mode", "config", "code"}, {"soc"}),
 }
 
@@ -45,7 +47,9 @@ class Resolved:
     # Where the bootloader is stored, and what it uses while it runs.
     bootloader_flash: Memory
     bootloader_sram: Memory
-    # The rest of the flash: where the application image is stored.
+    partition_table: Memory
+    partitions: list
+    # The partition of the application image.
     app_flash: Memory
     # The memories of the boot mode.
     code: Memory
@@ -188,16 +192,28 @@ class Platform:
                 raise Error(f"{where}: no memory `{name}`")
             return memory[name]
 
-        check_keys("bootloader", soc["bootloader"], {"flash", "sram"}, required={"flash", "sram"})
+        check_keys("bootloader", soc["bootloader"], {"flash", "sram", "partition-table"},
+                   required={"flash", "sram", "partition-table"})
         bootloader = {}
-        for name, table in soc["bootloader"].items():
+        for name in ("flash", "sram"):
+            table = soc["bootloader"][name]
             check_keys(f"bootloader `{name}`", table, {"offset", "length"}, required={"offset", "length"})
             whole = find("bootloader", name)
             if table["offset"] + table["length"] > whole.length:
                 raise Error(f"bootloader `{name}` does not fit in memory `{name}`")
             bootloader[name] = Memory(name, whole.origin + table["offset"], table["length"], whole.xip)
-        flash, app_start = memory["flash"], bootloader["flash"].end
-        app_flash = Memory("flash", app_start, flash.end - app_start, flash.xip)
+        flash = memory["flash"]
+        partition_table = Memory("flash", flash.origin + soc["bootloader"]["partition-table"], partitions.TABLE_SIZE,
+                                 flash.xip)
+        if not (bootloader["flash"].origin <= partition_table.origin
+                and partition_table.end <= bootloader["flash"].end):
+            raise Error("bootloader `partition-table` is not within bootloader `flash`")
+
+        align = soc["partition-align"]
+        check_keys("partition-align", align, set(partitions.KINDS), required=set(partitions.KINDS))
+        parts = partitions.resolve(target.partitions, bootloader["flash"].end - flash.origin, flash.length, align)
+        app = next(p for p in parts if p.kind == "app")
+        app_flash = Memory("flash", flash.origin + app.offset, app.size, flash.xip)
 
         mode = boot_modes[config["boot-mode"]]
         where = f"boot-mode `{config['boot-mode']}`"
@@ -222,7 +238,8 @@ class Platform:
 
         choices = [name for name, item in items.items() if item.get("type") != "int"]
         return Resolved(arch_name, soc_name, board_name, self.load("arch", arch_name), has, memory,
-                        bootloader["flash"], bootloader["sram"], app_flash, code, data, config, choices,
+                        bootloader["flash"], bootloader["sram"], partition_table, parts, app_flash, code, data,
+                        config, choices,
                         ram_code, ram_groups)
 
     def check_cfgs(self):

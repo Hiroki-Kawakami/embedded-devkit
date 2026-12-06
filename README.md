@@ -152,6 +152,8 @@ Building `examples/hello` updates its own.
   boards, and how settings reach the code and the linker.
 - [Boot](docs/boot.md) — boot modes, the bootloader, the application image and
   the memory layout.
+- [Partitions](docs/partitions.md) — the partitions of the flash, in
+  `devkit.toml` and in code.
 - [Code placement](docs/code-placement.md) — running functions from RAM with
   `#[code]`.
 - [Toolchain](docs/toolchain.md) — the pinned Rust nightly, custom targets and

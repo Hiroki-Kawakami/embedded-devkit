@@ -10,6 +10,8 @@ from devkit_cli.soc import Soc, flasher, runner
 # The boot ROM loads the first 256 bytes of the flash here: boot2 and its CRC.
 BOOT2_ADDRESS = 0x20041f00
 BOOT2_SIZE = 256
+# What OpenOCD's driver erases at once.
+ERASE_BLOCK = 0x10000
 
 
 PSM_WDSEL = 0x40010008
@@ -79,33 +81,64 @@ class Rp2040(Soc):
             image = image.ljust(BOOT2_SIZE + segment.address - origin, b"\0") + segment.data
         return image
 
-    def swd_write(self, elf):
-        files = self.write_files(elf)
-        # Not `write_image erase`: OpenOCD erases 64 KB blocks, and a file would
-        # erase those written before it in the same block.
-        return [
-            "reset halt",
-            *(f"flash erase_address pad {address:#x} {path.stat().st_size:#x}" for address, path in files),
-            *(f"flash write_image {{{path}}} {address:#x} bin" for address, path in files),
-            *(f"verify_image {{{path}}} {address:#x} bin" for address, path in files),
-        ]
+    def swd_write(self, contents):
+        """OpenOCD commands that write `contents`, with the chip halted.
+        OpenOCD erases whole blocks, so this first reads back what else is in
+        those that `contents` cover only partly."""
+        self.write_files(contents)
+        blocks = {}
+        for content in contents:
+            end = content.offset + len(content.data)
+            for block in range(content.offset // ERASE_BLOCK, -(-end // ERASE_BLOCK)):
+                start = block * ERASE_BLOCK
+                data, covered = blocks.setdefault(block, (bytearray(b"\xff" * ERASE_BLOCK), bytearray(ERASE_BLOCK)))
+                lo, hi = max(content.offset, start), min(end, start + ERASE_BLOCK)
+                data[lo - start:hi - start] = content.data[lo - content.offset:hi - content.offset]
+                covered[lo - start:hi - start] = b"\1" * (hi - lo)
+
+        dir = self.settings.image_dir / "swd"
+        dir.mkdir(parents=True, exist_ok=True)
+        partial = sorted(block for block, (_, covered) in blocks.items() if 0 in covered)
+        if partial:
+            self.openocd.run("reset halt", *(f"flash read_bank 0 {{{dir / f'read-{b}.bin'}}} "
+                                             f"{b * ERASE_BLOCK:#x} {ERASE_BLOCK:#x}" for b in partial))
+            for block in partial:
+                old = (dir / f"read-{block}.bin").read_bytes()
+                data, covered = blocks[block]
+                for i, written in enumerate(covered):
+                    if not written:
+                        data[i] = old[i]
+
+        origin = self.resolved.memory["flash"].origin
+        commands = []
+        for block, (data, _) in sorted(blocks.items()):
+            path = dir / f"block-{block}.bin"
+            path.write_bytes(data)
+            address = origin + block * ERASE_BLOCK
+            commands += [f"flash erase_address {address:#x} {ERASE_BLOCK:#x}",
+                         f"flash write_image {{{path}}} {address:#x} bin",
+                         f"verify_image {{{path}}} {address:#x} bin"]
+        return commands
 
     @flasher("swd")
     def flash_swd(self, elf):
-        self.openocd.run(*self.swd_write(elf))
+        self.openocd.run("reset halt", *self.swd_write(self.contents(elf)))
 
     @runner("swd")
     def run_swd(self, elf):
         if self.boot_mode == "lrun":
+            write = self.swd_write(self.data_contents())
             # Reset needs only the PC. Bit 0 of the entry is the Thumb bit.
-            self.openocd.run("reset halt", *reset_to_wait_loop(),
+            self.openocd.run("reset halt", *reset_to_wait_loop(), *write,
                              f"load_image {{{elf}}}", f"resume {Elf(elf).entry & ~1:#x}")
         else:
-            self.openocd.run(*self.swd_write(elf), *watchdog_reset(0))
+            self.openocd.run("reset halt", *self.swd_write(self.contents(elf)), *watchdog_reset(0))
 
     @flasher("usb")
     def flash_usb(self, elf):
-        for address, path in self.write_files(elf):
+        origin = self.resolved.memory["flash"].origin
+        for offset, path in self.write_files(self.contents(elf)):
+            address = origin + offset
             try:
                 process.run(["picotool", "load", "-u", "-v", path, "-t", "bin", "-o", f"{address:#x}"])
             except Error as e:

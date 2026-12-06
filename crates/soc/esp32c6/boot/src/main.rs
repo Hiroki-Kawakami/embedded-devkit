@@ -10,6 +10,7 @@
 
 use core::ptr::with_exposed_provenance;
 
+use devkit::partition::{Kind, Table};
 use devkit::soc::{config, flash, wdt};
 use devkit_boot::{Error, Layout, Segment, Soc};
 
@@ -19,27 +20,33 @@ devkit::raw_entry!(main);
 #[unsafe(no_mangle)]
 static mut BOOT_ERROR: u32 = 0;
 
-struct Esp32c6;
+struct Esp32c6 {
+    /// Where the application's partition is mapped.
+    app: usize,
+}
 
 impl Soc for Esp32c6 {
     unsafe fn read(&mut self, offset: usize, dst: *mut u8, len: usize) {
-        let src = with_exposed_provenance::<u8>(config::APP_FLASH.start + offset);
+        let src = with_exposed_provenance::<u8>(self.app + offset);
         unsafe { dst.copy_from_nonoverlapping(src, len) };
     }
 
     // `main` maps all of the flash, each page at its own offset.
     fn map(&mut self, segment: &Segment) -> bool {
-        segment.address as usize == config::APP_FLASH.start + segment.offset as usize
+        segment.address as usize == self.app + segment.offset as usize
     }
 }
 
 fn main() -> ! {
     wdt::disable_all();
-    if !unsafe { flash::map(config::APP_FLASH.end - flash::XIP_BASE) } {
+    if !unsafe { flash::map(config::FLASH.len()) } {
         fail(Error::Map);
     }
+    let app = Table::stored().and_then(|table| table.iter().find(|p| p.kind() == Kind::App));
+    let Some(app) = app else { fail(Error::PartitionTable) };
+    let mut soc = Esp32c6 { app: config::FLASH.start + app.offset() };
     let layout = Layout { xip: config::XIP, ram: config::RAM, bootloader: config::BOOTLOADER_SRAM };
-    match unsafe { devkit_boot::load(&mut Esp32c6, &layout) } {
+    match unsafe { devkit_boot::load(&mut soc, &layout) } {
         Ok(entry) => {
             // fence.i, which the assembler only takes with Zifencei: what was
             // copied may be code.

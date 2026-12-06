@@ -26,7 +26,8 @@ The CLI rejects keys that it does not know, in these files and in `devkit.toml`.
 | `host-tools` | the tools its runners need, as `nix/lib.nix` names them (optional) |
 | `[memory]` | its memories |
 | `[boot-mode]` | its [boot modes](boot.md#boot-modes) |
-| `[bootloader]` | which parts of `flash` and `sram` the bootloader takes: where it is stored, and what it uses while it runs |
+| `[bootloader]` | which parts of `flash` and `sram` the bootloader takes: where it is stored, and what it uses while it runs; and `partition-table`, the offset of the [partition table](partitions.md) in the flash, within the bootloader's part |
+| `[partition-align]` | the alignment of partitions of the types `app` and `data` |
 | `[config]` | its settings |
 | `[code-memory]` | which memory `ram` is in `[code]` |
 | `[code]` | [where groups of code go](code-placement.md) by default |
@@ -131,7 +132,7 @@ other targets causes no warnings, but misspelled names and values do.
 
 Integers are constants of the SoC's crate: `devkit::soc::config::SYS_CLOCK_HZ`.
 Choices of integers are both: `#[cfg(devkit_cores = "2")]` and
-`devkit::soc::config::CORES`. The module also has `APP_FLASH`,
+`devkit::soc::config::CORES`. The module also has `FLASH`, `PARTITION_TABLE`,
 `BOOTLOADER_FLASH`, `BOOTLOADER_SRAM`, `XIP` and `RAM`, which are address ranges.
 
 Unit tests on the host run without the CLI, so without these cfgs.
@@ -143,7 +144,8 @@ arch.toml, soc.toml, board.toml, devkit.toml
   | the CLI
   +-> rustflags: cfgs, link-args
   +-> target/generated/<target>/{app,bootloader}/
-        memory.x    the memories, their roles, and the sizes of the stacks and the smallest heap
+        memory.x    the memories, their roles, the sizes of the stacks and the smallest heap,
+                    and the address of the partition table
         code.x      the sections of the groups in RAM
         config.rs   the constants
           | build.rs of the SoC's crate, which finds them by $DEVKIT_GENERATED

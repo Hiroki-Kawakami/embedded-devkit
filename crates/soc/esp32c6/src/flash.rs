@@ -14,6 +14,15 @@ pub const MMU_PAGE_SIZE: usize = 0x1_0000;
 const MMU_PAGES: usize = 256;
 const MMU_ACCESS_FLASH: u32 = 0;
 
+/// Sets up the SPI flash for slow reads. The boot ROM does it when it boots
+/// from the flash, but not when its loader starts a program in SRAM.
+///
+/// # Safety
+/// Nothing may run from or read the flash meanwhile.
+pub unsafe fn attach() {
+    unsafe { rom::esp_rom_spiflash_attach(0, false) };
+}
+
 /// Maps the first `len` bytes of the flash at `XIP_BASE`, the same offset in
 /// both, and unmaps the rest.
 ///

@@ -1,0 +1,91 @@
+# Partitions
+
+The flash holds the bootloader, a table of partitions and the partitions. One of
+them is the application's, the others are data, such as storage or resources.
+
+```
+start of the flash   the bootloader          [bootloader] flash of soc.toml
+                     the partition table     its last 4 KB, at [bootloader] partition-table
+                     the partitions          in the order of devkit.toml
+end
+```
+
+The table in the flash is what counts: the bootloader finds the application
+there, and applications their partitions.
+
+## In `devkit.toml`
+
+```toml
+partitions = [
+  { name = "kvs", type = "data", size = 0x6000 },
+  { name = "app", type = "app", size = 0x100000 },
+  { name = "assets", type = "data", image = "assets.bin" },
+]
+
+[targets.small]
+board = "pico"
+partitions = [
+  { name = "app", type = "app" },
+]
+```
+
+`partitions` at the top is for every target; that of a target replaces it for
+that target. Without either, there is only `app`, of type `app`, in all of the
+flash after the bootloader.
+
+| key | |
+|---|---|
+| `name` | 1 to 16 bytes, unique (required) |
+| `type` | `app` or `data` (required) |
+| `offset` | from the start of the flash; by default right after the one before |
+| `size` | only the last one may leave it out, to take the rest of the flash |
+| `image` | for data partitions: a file to write there, from the directory of `devkit.toml` |
+
+There is exactly one `app`. Partitions are in the order of their offsets, and
+`[partition-align]` of the SoC aligns them by their type. The offsets that are
+left out are rounded up to it. Sizes are multiples of the alignment of `data`,
+which is what the flash erases at once.
+
+## Writing them
+
+`devkit flash`, and `devkit run` when it writes the flash, write the bootloader,
+the table, the application and the images of data partitions. With `lrun`,
+`devkit run` writes only the table and the images, then loads the application
+into SRAM. What data partitions without an `image` hold is neither written nor
+erased.
+
+## In code
+
+```rust
+use devkit::partition::{Kind, Partition};
+
+let kvs = Partition::find("kvs").unwrap();
+let (offset, size) = (kvs.offset(), kvs.size());
+for p in Partition::all() { /* p.name(), p.kind() */ }
+```
+
+`Partition::all()` reads the table when it is first called and keeps a copy on
+the heap. A damaged table is logged and gives no partitions. On the host there
+are none. Offsets are from the start of the flash, whose address is
+`devkit::soc::config::FLASH`.
+
+## The table
+
+`devkit_core::partition` reads it, and `tools/devkit_cli/partitions.py` makes it.
+All numbers are little-endian:
+
+| offset | |
+|---|---|
+| 0 | the magic, `DKPT` |
+| 4 | how many partitions there are, up to 127 |
+| 8 | reserved, 0 |
+| 12 | the CRC-32 of zlib, of the bytes before it and of the entries |
+| 16 | the entries, 32 bytes each |
+
+| offset in an entry | |
+|---|---|
+| 0 | the name in UTF-8, padded with zeros to 16 bytes |
+| 16 | the offset from the start of the flash |
+| 20 | the size |
+| 24 | the type: 0 for `app`, 1 for `data` |
+| 25 | reserved, 0 |

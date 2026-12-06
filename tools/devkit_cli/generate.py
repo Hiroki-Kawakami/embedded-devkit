@@ -31,7 +31,7 @@ def bootloader_memory(resolved):
     return sram, sram, sram, 0, 0, 0
 
 
-def memory_x(code, data, ram_code, main_stack, interrupt_stack, heap):
+def memory_x(code, data, ram_code, main_stack, interrupt_stack, heap, partition_table):
     lines = ["MEMORY", "{"]
     for memory in dict.fromkeys((code, data, ram_code)):
         lines.append(f"  {memory.name} : ORIGIN = {memory.origin:#x}, LENGTH = {memory.length:#x}")
@@ -45,6 +45,8 @@ def memory_x(code, data, ram_code, main_stack, interrupt_stack, heap):
         f"_main_stack_size = {main_stack:#x};",
         f"_interrupt_stack_size = {interrupt_stack:#x};",
         f"_min_heap_size = {heap:#x};",
+        "",
+        f"__devkit_partition_table = {partition_table:#x};",
         "",
     ]
     return "\n".join(lines)
@@ -65,8 +67,10 @@ def config_rs(resolved):
     return "\n".join([
         "use core::ops::Range;",
         "",
-        "/// Where the application image is stored.",
-        f"pub const APP_FLASH: Range<usize> = {span(resolved.app_flash)};",
+        "/// All of the flash, mapped.",
+        f"pub const FLASH: Range<usize> = {span(resolved.memory['flash'])};",
+        "/// Where the partition table is stored.",
+        f"pub const PARTITION_TABLE: Range<usize> = {span(resolved.partition_table)};",
         "/// Where the bootloader is stored.",
         f"pub const BOOTLOADER_FLASH: Range<usize> = {span(resolved.bootloader_flash)};",
         "/// What the bootloader uses while it runs.",
@@ -84,7 +88,7 @@ def config_rs(resolved):
 def write(dir, resolved, memory, ram_groups):
     """Leaves unchanged files alone, so that cargo does not rebuild for them."""
     dir.mkdir(parents=True, exist_ok=True)
-    files = [("memory.x", memory_x(*memory)), ("code.x", code_x(ram_groups)), ("config.rs", config_rs(resolved))]
+    files = [("memory.x", memory_x(*memory, resolved.partition_table.origin)), ("code.x", code_x(ram_groups)), ("config.rs", config_rs(resolved))]
     for name, text in files:
         path = dir / name
         if not path.is_file() or path.read_text() != text:

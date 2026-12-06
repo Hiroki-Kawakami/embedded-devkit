@@ -34,6 +34,15 @@ pub fn init() {
     clocks::init();
     time::init();
     platform::init_heap();
+    // The boot ROM's loader starts it without the bootloader, which sets up the
+    // flash.
+    #[cfg(devkit_boot_mode = "lrun")]
+    unsafe {
+        flash::attach();
+        if !flash::map(config::FLASH.len()) {
+            panic!("cannot map the flash");
+        }
+    }
     // No source is routed yet. The kernel expects them on, as they are after
     // a reset on other archs.
     unsafe { arch_rv32imac::interrupt::turn_on() };

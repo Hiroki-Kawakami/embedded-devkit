@@ -29,8 +29,9 @@ linked to SRAM, a debugger can also load it there directly.
 ## Application image
 
 `tools/devkit_cli/image.py` makes the image from the segments of the ELF, and
-`devkit-boot` reads it. It is stored after the bootloader's part of the flash. It
-starts with a header of 256 bytes. All numbers are 32-bit and little-endian:
+`devkit-boot` reads it. It is stored at the start of the `app`
+[partition](partitions.md), which the bootloader finds in the partition table.
+It starts with a header of 256 bytes. All numbers are 32-bit and little-endian:
 
 | offset | |
 |---|---|
@@ -41,7 +42,7 @@ starts with a header of 256 bytes. All numbers are 32-bit and little-endian:
 | 16 | the segments, 12 bytes each: address, offset in the image, size |
 
 Segments that run in place are stored at their address, so the application is
-linked to the flash after the header. The others follow them, aligned to 4
+linked to its partition after the header. The others follow them, aligned to 4
 bytes. `.bss` has no contents and is not in the image.
 
 With `xip`, the initial values of `.data` and the code for RAM are stored in the
@@ -60,10 +61,11 @@ signature.
 
 | error | |
 |---|---|
-| 1 | there is no image |
-| 2 | the header is damaged, or a segment is in no memory |
-| 3 | a segment would overwrite the bootloader |
-| 4 | a segment cannot be mapped |
+| 1 | the partition table is damaged, or has no application |
+| 2 | there is no image |
+| 3 | the header is damaged, or a segment is in no memory |
+| 4 | a segment would overwrite the bootloader |
+| 5 | the flash, or a segment, cannot be mapped |
 
 `image.py` makes the same checks for memories and the overlap, so a program that
 cannot be loaded is already an error when its image is made. `.bss`, the heap and

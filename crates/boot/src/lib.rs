@@ -58,14 +58,16 @@ pub struct Layout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Error {
+    /// The partition table is damaged, or has no application.
+    PartitionTable = 1,
     /// There is no application image.
-    NoImage = 1,
+    NoImage = 2,
     /// The header is damaged, or a segment is in no memory.
-    BadImage = 2,
+    BadImage = 3,
     /// A segment would overwrite the bootloader.
-    Overlap = 3,
-    /// `Soc::map` failed.
-    Map = 4,
+    Overlap = 4,
+    /// The flash, or a segment through `Soc::map`, cannot be mapped.
+    Map = 5,
 }
 
 /// Loads the application and returns its entry point. Nothing is written

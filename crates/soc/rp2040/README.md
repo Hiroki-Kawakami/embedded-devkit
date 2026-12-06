@@ -49,10 +49,11 @@ a whole number of MHz, and at least 5 MHz for the PLL.
 |---|---|---|
 | SRAM | `0x20000000` | 264 KB |
 | Flash | `0x10000000` | set by the board |
-| Bootloader in flash | `0x10000000` | 16 KB |
+| Bootloader in flash | `0x10000000` | 12 KB |
+| [Partition table](../../../docs/partitions.md) | `0x10003000` | 4 KB |
 | Bootloader in SRAM, while it runs | `0x2003c000` | 24 KB |
 
-The rest of the flash is for the application. After `.bss`, the rest of SRAM
+The rest of the flash is for the partitions, which are aligned to 4 KB. After `.bss`, the rest of SRAM
 except for the two stacks is the heap, with `DEFAULT`, `INTERNAL` and `DMA`.
 
 ## Runners
@@ -66,13 +67,14 @@ except for the two stacks is the heap, with `DEFAULT`, `INTERNAL` and `DMA`.
   connecting it to USB.
 - **`swd`** works with any CMSIS-DAP adapter, such as a Pico with Raspberry Pi's
   debugprobe firmware. It uses 5 MHz. This is the only one that can run `lrun`
-  without writing the flash.
+  without writing the application to the flash.
 
 ### How `swd` works
 
-OpenOCD erases blocks of 64 KB. The runner therefore erases everything that it
-will write, then writes all of it, then verifies it. Otherwise, erasing for one
-file could erase what was already written of another.
+OpenOCD erases blocks of 64 KB. The runner therefore first reads the blocks that
+it writes only partly, and writes back what it does not change. Otherwise,
+erasing for one file could erase what was already written of another, or a data
+partition without an image.
 
 OpenOCD's `reset` leaves clocks and peripherals as the last program set them, so
 `devkit run` resets everything but the oscillators through the watchdog. This

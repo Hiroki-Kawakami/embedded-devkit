@@ -28,6 +28,7 @@ config = { boot-mode = "lrun" }
 | `targets.<name>.runner` | the runner to use instead of the SoC's default |
 | `targets.<name>.config` | [settings](configuration.md#config) |
 | `targets.<name>.code` | [where code goes](code-placement.md) |
+| `partitions`, `targets.<name>.partitions` | [the partitions of the flash](partitions.md), for all targets or one |
 
 A project may have several targets for the same board.
 
@@ -62,8 +63,10 @@ both.
 
 `run` starts the application in the way that its [boot mode](boot.md#boot-modes)
 calls for. What a runner writes on the way depends on that: it need not write to
-the flash if it can do without. `flash` always writes to the flash, whatever the
-boot mode, and does not start anything. A runner may not be able to.
+the flash if it can do without, though the partition table and the images of
+data partitions are always written for the application to read. `flash` always
+writes to the flash, whatever the boot mode, and does not start anything. A
+runner may not be able to.
 
 cargo calls the runner as `devkit runner [--flash] [--runner R] <target> <elf>`.
 To write to the flash, it builds the SoC's bootloader and makes the images that
@@ -83,7 +86,7 @@ class Example(Soc):
 
     @flasher("usb")
     def flash_usb(self, elf):
-        for address, path in self.write_files(elf):
+        for offset, path in self.write_files(self.contents(elf)):
             ...
 ```
 
@@ -94,7 +97,9 @@ its own. A runner without a `@flasher` of the same name cannot be used with
 
 | helper | |
 |---|---|
-| `Soc.write_files(elf)` | builds the bootloader and the images, and returns the address and file of each |
+| `Soc.contents(elf)` | builds the bootloader, and returns everything to store in the flash, as `Content`s: a name, the offset in the flash and the data |
+| `Soc.data_contents()` | of those, the partition table and the images of data partitions |
+| `Soc.write_files(contents)` | writes them to `target/image/<target>/`, and returns the offset and file of each |
 | `Soc.bootloader_image(elf)` | to be implemented: makes the bootloader's image from its ELF |
 | `image.Elf` | the entry point and segments of an ELF file |
 | `openocd.OpenOcd` | runs OpenOCD commands |
@@ -113,7 +118,7 @@ All are in the project, and none belong in git.
 | `target/devkit/<target>/` | cargo's build directory |
 | `target/generated/<target>/` | [files for the build scripts](configuration.md#from-settings-to-code), of the application and the bootloader |
 | `target/bootloader/<target>/` | cargo's build directory of the bootloader |
-| `target/image/<target>/` | `bootloader.bin` and `app.bin`, as they are stored in flash |
+| `target/image/<target>/` | what is stored in flash: `bootloader.bin`, `partitions.bin`, `app.bin` and `data/<name>.bin` |
 
 Plain `cargo clean` removes the build directory of the switched target, but not
 the generated files, which plain cargo could not make again.

@@ -14,6 +14,17 @@ class Target:
     runner: str | None
     config: dict
     code: dict
+    # The entries of devkit.toml, with paths of images from its directory;
+    # None for the default.
+    partitions: list | None
+
+
+def partition_entries(where, root, entries):
+    if entries is None:
+        return None
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise Error(f"{where}: `partitions` has to be an array of tables")
+    return [{**e, "image": root / e["image"]} if "image" in e else e for e in entries]
 
 
 class Project:
@@ -33,11 +44,15 @@ class Project:
             data = tomllib.loads(path.read_text())
         except tomllib.TOMLDecodeError as e:
             raise Error(f"{path}: {e}")
-        check_keys(path, data, {"default", "targets"})
+        check_keys(path, data, {"default", "partitions", "targets"})
+        partitions = partition_entries(path, root, data.get("partitions"))
         targets = {}
         for name, t in data.get("targets", {}).items():
-            check_keys(f"{path}: target `{name}`", t, {"board", "runner", "config", "code"}, required={"board"})
-            targets[name] = Target(t["board"], t.get("runner"), t.get("config", {}), t.get("code", {}))
+            where = f"{path}: target `{name}`"
+            check_keys(where, t, {"board", "runner", "config", "code", "partitions"}, required={"board"})
+            own = partition_entries(where, root, t.get("partitions"))
+            targets[name] = Target(t["board"], t.get("runner"), t.get("config", {}), t.get("code", {}),
+                                   partitions if own is None else own)
         default = data.get("default")
         if default is not None and default not in targets:
             raise Error(f"{path}: default target `{default}` is not defined")

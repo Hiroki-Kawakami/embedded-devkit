@@ -18,6 +18,7 @@ pub mod device;
 pub mod executor;
 pub mod hal;
 pub mod heap;
+pub mod partition;
 pub mod platform;
 pub mod reg;
 mod ring_buffer;

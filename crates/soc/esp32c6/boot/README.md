@@ -1,13 +1,15 @@
 # soc-esp32c6-boot
 
-The bootloader of the ESP32-C6, in the first 64 KB of the flash. The CLI builds it
+The bootloader of the ESP32-C6, in the first 60 KB of the flash, before the
+[partition table](../../../../docs/partitions.md). The CLI builds it
 for each target, in release mode and with `--locked`, and writes it with the
 application. [Booting](../../../../docs/boot.md) describes the image it loads.
 
 1. The boot ROM loads it into SRAM at `0x4086ad08`, from an image of the boot
    ROM's format that the CLI makes from its ELF file (see
    [the SoC](../README.md#boot)), and starts it.
-2. It stops the watchdogs, maps the flash, loads the application with
+2. It stops the watchdogs, maps the flash, finds the application's partition in
+   the partition table, loads the application with
    [`devkit-boot`](../../../boot/README.md) and starts it.
 
 It uses `raw_entry!`, so it has neither the kernel nor a heap. Its stack is at the

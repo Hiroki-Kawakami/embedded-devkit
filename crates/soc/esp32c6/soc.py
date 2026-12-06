@@ -55,24 +55,23 @@ class Esp32c6(Soc):
     def bootloader_image(self, elf):
         return esp_image(elf, self.flash_size)
 
-    def flash_args(self, elf):
-        """`write-flash` arguments for what has to be in flash, as offsets in it."""
-        origin = self.resolved.memory["flash"].origin
+    def write_flash(self, contents, *options):
         args = []
-        for address, path in self.write_files(elf):
-            args += [f"{address - origin:#x}", str(path)]
-        return args
+        for offset, path in self.write_files(contents):
+            args += [f"{offset:#x}", str(path)]
+        esptool(*options, "write-flash", "--flash-mode", "keep", "--flash-freq", "keep", "--flash-size", "keep",
+                *args)
 
     @flasher("usb")
     def flash_usb(self, elf):
-        esptool("--after", "no-reset", "write-flash", "--flash-mode", "keep", "--flash-freq", "keep",
-                "--flash-size", "keep", *self.flash_args(elf))
+        self.write_flash(self.contents(elf), "--after", "no-reset")
 
     @runner("usb", default=True)
     def run_usb(self, elf):
         if self.boot_mode == "lrun":
             # Checked as an image for the bootloader, which has the same limits.
             app_image(Elf(elf), self.resolved)
+            self.write_flash(self.data_contents(), "--after", "no-reset")
             dir = self.settings.image_dir
             dir.mkdir(parents=True, exist_ok=True)
             path = dir / "app-ram.bin"
@@ -81,8 +80,7 @@ class Esp32c6(Soc):
             config.write_text(KEEP_RUNNING_CONFIG)
             esptool("--no-stub", "load-ram", str(path), env={"ESPTOOL_CFGFILE": str(config)})
         else:
-            esptool("write-flash", "--flash-mode", "keep", "--flash-freq", "keep", "--flash-size", "keep",
-                    *self.flash_args(elf))
+            self.write_flash(self.contents(elf))
 
 
 SOC = Esp32c6

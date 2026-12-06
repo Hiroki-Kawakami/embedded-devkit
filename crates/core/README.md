@@ -13,6 +13,7 @@ the devices that applications use. The facade exports all of it as `devkit::*`.
 | `heap` | the global allocator, and memory with certain properties ([design](docs/heap.md)) |
 | `hal` | I2C buses and GPIO pins for drivers, whatever implements them ([HAL](#hal)) |
 | `device` | the devices of a board, such as LEDs and buttons, whatever drives them ([design](docs/device.md)) |
+| `partition` | the [partitions](../../docs/partitions.md) of the flash |
 | `RingBuffer` | a queue of bytes |
 | `claim` | which parts of the hardware are in use |
 | `reg` | access to registers |

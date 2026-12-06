@@ -1,6 +1,7 @@
 # soc-rp2040-boot
 
-The bootloader of the RP2040, in the first 16 KB of the flash. The CLI builds it
+The bootloader of the RP2040, in the first 12 KB of the flash, before the
+[partition table](../../../../docs/partitions.md). The CLI builds it
 for each target, in release mode and with `--locked`, and writes it with the
 application. [Booting](../../../../docs/boot.md) describes the image it loads.
 
@@ -8,7 +9,8 @@ application. [Booting](../../../../docs/boot.md) describes the image it loads.
    checksum. These are boot2.
 2. boot2 enables reading the flash, copies the rest of the bootloader to SRAM and
    starts it.
-3. The bootloader sets up faster reads, loads the application with
+3. The bootloader sets up faster reads, finds the application's partition in
+   the partition table, loads the application with
    [`devkit-boot`](../../../boot/README.md) and starts it.
 
 ## boot2

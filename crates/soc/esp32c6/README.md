@@ -51,7 +51,8 @@ specific to this SoC and may change.
 |---|---|---|
 | SRAM | `0x40800000` | 505.5 KB, up to `0x4087e610` |
 | Flash | `0x42000000` | set by the board |
-| Bootloader in flash | `0x42000000` | 64 KB |
+| Bootloader in flash | `0x42000000` | 60 KB |
+| [Partition table](../../../docs/partitions.md) | `0x4200f000` | 4 KB |
 | Bootloader in SRAM, while it runs | `0x4086ad08` | 78.3 KB |
 
 Above `0x4087e610`, the boot ROM keeps its `.bss` and `.data`, which its
@@ -60,8 +61,8 @@ where the boot ROM's download mode keeps its buffers and stack, so `lrun`
 programs have to end before it, whichever way they are loaded.
 
 The MMU maps the flash in pages of 64 KB, each at its own offset from
-`0x42000000`. Code and data read the same addresses. The application therefore
-starts at the next page, `0x42010000`, after its header. After `.bss`, the rest of
+`0x42000000`. Code and data read the same addresses. Partitions start at
+`0x42010000`. Those of the application are aligned to pages, and others to 4 KB. After `.bss`, the rest of
 SRAM except for the two stacks is the heap, with `DEFAULT`, `INTERNAL` and `DMA`.
 
 ## Runners
@@ -96,7 +97,9 @@ ELF file. The bootloader
 3. loads the application with [`devkit-boot`](../../boot/README.md).
 
 `soc::init()` stops the watchdogs again, as `lrun` programs do not pass through
-the bootloader.
+the bootloader. For `lrun`, it also sets up the flash with the boot ROM's
+`esp_rom_spiflash_attach`, for slow reads, and maps it, which the download mode
+does not.
 
 ## Clocks and time
 

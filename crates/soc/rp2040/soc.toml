@@ -12,6 +12,11 @@ lrun = { code = "sram", data = "sram" }
 [bootloader]
 flash = { offset = 0x0, length = 0x4000 }
 sram = { offset = 0x3c000, length = 0x6000 }
+partition-table = 0x3000
+
+[partition-align]
+app = 0x1000
+data = 0x1000
 
 [code-memory]
 ram = "sram"
