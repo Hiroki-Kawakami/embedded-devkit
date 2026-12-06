@@ -35,5 +35,14 @@ The console keeps the port. Applications get `InUse` for its interrupt, and with
 | GPIO3, GPIO14 | the antenna switch: GPIO3 low powers it, GPIO14 high selects the U.FL connector |
 | GPIO12, GPIO13 | USB |
 
-Only the console is set up. The LED, the button and the other pins are used
-through the SoC's crate.
+## Devices
+
+`init` starts the [device](../../core/docs/device.md) thread and registers:
+
+| device | |
+|---|---|
+| `led` | the LED |
+| `input` | the BOOT button, as `Usage::button(1)` |
+
+Applications get `InUse` for GPIO15 and GPIO9. The other pins are used through
+the SoC's crate.

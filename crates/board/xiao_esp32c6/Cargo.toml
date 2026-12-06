@@ -8,4 +8,6 @@ publish = false
 [dependencies]
 devkit-core = { path = "../../core" }
 devkit-log = { path = "../../log" }
+driver-gpio-button = { path = "../../driver/generic/gpio_button" }
+driver-gpio-led = { path = "../../driver/generic/gpio_led" }
 soc-esp32c6 = { path = "../../soc/esp32c6" }

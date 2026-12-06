@@ -8,46 +8,48 @@
 
 #[cfg(feature = "sched-stats")]
 mod counters;
-#[cfg(test)]
+#[cfg(not(target_os = "none"))]
 mod host;
 mod id;
 mod inherit;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel;
-#[cfg_attr(test, allow(dead_code))]
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
 mod sched;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 mod spawn;
-#[cfg(all(feature = "sched-stats", not(test)))]
+#[cfg(all(feature = "sched-stats", target_os = "none"))]
 mod stats;
 
 use core::fmt;
 
-#[cfg(test)]
+#[cfg(not(target_os = "none"))]
 pub(crate) use host::*;
+#[cfg(not(target_os = "none"))]
+pub use host::{Builder, JoinHandle, sleep, spawn, yield_now};
 pub(crate) use id::ThreadId;
 pub(crate) use inherit::{Donor, Inheritance};
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub use kernel::{can_wait, is_stopped, others_halted};
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) use kernel::{
     current_id, current_priority, executor, is_idle, notify, runs_elsewhere, set_executor, take_notified,
     update_priority, wait, with_inheritance,
 };
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub use spawn::*;
-#[cfg(all(feature = "sched-stats", not(test)))]
+#[cfg(all(feature = "sched-stats", target_os = "none"))]
 pub use stats::{CoreStats, Stats, ThreadStats, stats};
 
-#[cfg(not(test))]
 const DEFAULT_PRIORITY: u8 = 5;
+#[cfg_attr(all(not(target_os = "none"), not(test)), allow(dead_code))]
 const NAME_LEN: usize = 16;
 
 // The bits of `notify`. Each is for one kind of waiting, which clears it.
 const LOCK: u8 = 1 << 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 const PARK: u8 = 1 << 1;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 const JOIN: u8 = 1 << 2;
 /// An executor has something to do.
 pub(crate) const EXECUTOR: u8 = 1 << 3;
@@ -65,6 +67,7 @@ pub(crate) fn wake_locker(id: ThreadId) {
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(all(not(target_os = "none"), not(test)), allow(dead_code))]
 struct Name {
     bytes: [u8; NAME_LEN],
     len: u8,
@@ -76,6 +79,7 @@ impl fmt::Debug for Name {
     }
 }
 
+#[cfg_attr(all(not(target_os = "none"), not(test)), allow(dead_code))]
 impl Name {
     /// Cut off at 16 bytes.
     fn new(name: &str) -> Self {

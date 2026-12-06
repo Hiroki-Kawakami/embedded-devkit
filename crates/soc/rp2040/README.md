@@ -11,7 +11,7 @@ bootloader is in [`boot`](boot/README.md).
 | Both cores, threads | yes | `cores` selects 1 or 2 |
 | Time | yes | `Instant`; there is no API for the alarms that the kernel does not use |
 | Interrupts | yes | `interrupt::Interrupt` |
-| GPIO | yes | see [GPIO](#gpio); no synchronous access for speed yet |
+| GPIO | yes | see [GPIO](#gpio); no synchronous input or groups of pins yet |
 | I2C | partly | see [I2C](#i2c); controller only, without DMA |
 | UART | partly | see [UART](#uart); no DMA, flow control or other formats than 8N1 |
 | Flash | partly | running code and reading; no erasing or writing by applications |
@@ -146,7 +146,11 @@ button.wait(Trigger::Falling).await?;
 ```
 
 `Output` drives a pin until it is dropped. `Input` reads one, with a pull, and
-can wait for it. They implement `OutputPin`, and `InputPin` and `WaitPin`.
+can wait for it. They implement `OutputPin` and `SyncOutputPin`, through the
+SIO's set and clear registers, and `InputPin` and `WaitPin`.
+
+When testing with the pad's overrides, `INOVER` changes only what peripherals
+read: interrupts come through `IRQOVER`, so a wait needs that one, too.
 
 The first `Input` takes the interrupt of all pins, `IoBank0`, on the calling core,
 and keeps it for good. Making one fails with `InUse` if something else has it. A

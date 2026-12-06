@@ -81,12 +81,14 @@ cargo test --manifest-path crates/core/Cargo.toml
 cargo test --manifest-path crates/core/Cargo.toml --features sched-stats
 cargo test --manifest-path crates/boot/Cargo.toml
 cargo test --manifest-path crates/log/Cargo.toml
+cargo test --manifest-path crates/driver/generic/gpio_led/Cargo.toml
+cargo test --manifest-path crates/driver/generic/gpio_button/Cargo.toml
 ```
 
-`devkit-core` has a host implementation of its platform and threads for this.
-Its tests cover what the scheduler decides and the waiting of locks, channels
-and executors, but not register switching or interrupt timing, which take a
-test on the hardware.
+`devkit-core` has a platform and threads of its own on an OS, which the tests
+of all crates run on. Its tests cover what the scheduler decides and the waiting
+of locks, channels and executors, but not register switching or interrupt
+timing, which take a test on the hardware.
 
 These commands create a `Cargo.lock` next to each crate. Only the lock files of
 `examples/` and of the bootloaders belong in git.
@@ -98,12 +100,14 @@ target:
 
 ```sh
 cargo clippy --manifest-path crates/core/Cargo.toml --tests
+cargo clippy --manifest-path crates/driver/generic/gpio_led/Cargo.toml --tests
+cargo clippy --manifest-path crates/driver/generic/gpio_button/Cargo.toml --tests
 
 cd examples/hello
 devkit switch pico
-cargo clippy --release -p devkit-core -p arch-armv6m -p soc-rp2040 -p board-pico
+cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv6m -p soc-rp2040 -p board-pico
 devkit switch xiao
-cargo clippy --release -p devkit-core -p arch-rv32imac -p driver-esp -p soc-esp32c6 -p board-xiao-esp32c6
+cargo clippy --release -p devkit-core -p driver-gpio-led -p driver-gpio-button -p arch-rv32imac -p driver-esp -p soc-esp32c6 -p board-xiao-esp32c6
 ```
 
 ### Lock files
@@ -130,6 +134,8 @@ Building `examples/hello` updates its own.
 | [`arch-armv6m`](crates/arch/armv6m/README.md) | ARMv6-M: startup, interrupts, thread switching, atomics |
 | [`arch-rv32imac`](crates/arch/rv32imac/README.md) | RV32IMAC: startup, traps, thread switching |
 | [`driver-esp`](crates/driver/esp/README.md) | peripherals that Espressif's SoCs share |
+| [`driver-gpio-led`](crates/driver/generic/gpio_led/README.md) | an LED on a pin |
+| [`driver-gpio-button`](crates/driver/generic/gpio_button/README.md) | buttons on pins |
 | [`soc-rp2040`](crates/soc/rp2040/README.md) | RP2040: registers, clocks, peripherals, runners |
 | [`soc-rp2040-boot`](crates/soc/rp2040/boot/README.md) | boot2 and bootloader of the RP2040 |
 | [`soc-esp32c6`](crates/soc/esp32c6/README.md) | ESP32-C6: registers, clocks, peripherals, runners |

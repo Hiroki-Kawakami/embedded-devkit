@@ -22,6 +22,7 @@ version = "0.1.0"
 dependencies = [
  "devkit-core",
  "devkit-log",
+ "driver-gpio-led",
  "soc-rp2040",
 ]
 
@@ -31,6 +32,8 @@ version = "0.1.0"
 dependencies = [
  "devkit-core",
  "devkit-log",
+ "driver-gpio-button",
+ "driver-gpio-led",
  "soc-esp32c6",
 ]
 
@@ -66,6 +69,21 @@ version = "0.1.0"
 
 [[package]]
 name = "driver-esp"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+]
+
+[[package]]
+name = "driver-gpio-button"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+ "devkit-log",
+]
+
+[[package]]
+name = "driver-gpio-led"
 version = "0.1.0"
 dependencies = [
  "devkit-core",

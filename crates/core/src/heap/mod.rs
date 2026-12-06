@@ -69,7 +69,7 @@ pub unsafe fn add_region(region: HeapRegion) -> Result<(), AllocError> {
 ///
 /// # Safety
 /// `p` must be allocated from the heap.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) unsafe fn usable_size(p: NonNull<u8>) -> usize {
     unsafe { HEAP.state.lock().usable_size(p) }
 }

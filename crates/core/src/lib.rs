@@ -3,13 +3,18 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-#![cfg_attr(not(test), no_std)]
+#![cfg_attr(target_os = "none", no_std)]
 #![feature(allocator_ext)]
 
 extern crate alloc;
 
+// Only the kernel uses it, which hosts leave out.
+#[cfg(not(target_os = "none"))]
+use devkit_log as _;
+
 mod bitflags;
 pub mod claim;
+pub mod device;
 pub mod executor;
 pub mod hal;
 pub mod heap;
@@ -38,7 +43,7 @@ macro_rules! raw_entry {
     };
 }
 
-#[cfg(all(target_os = "none", not(test)))]
+#[cfg(target_os = "none")]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     thread::kernel::stop();

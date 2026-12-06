@@ -16,7 +16,7 @@ impl ThreadId {
     pub const NONE: Self = Self((1 << Self::BITS) - 1);
 
     /// The first thread, also before the kernel is running.
-    #[cfg(not(test))]
+    #[cfg(target_os = "none")]
     pub const MAIN: Self = Self::new(0, 0);
 
     /// Drops the bits of `generation` that do not fit.

@@ -36,8 +36,9 @@ static INTERRUPT_STACKS: [AtomicUsize; CORES] = [const { AtomicUsize::new(0) }; 
 /// What stacks are filled with, to tell how much was used. If it is gone right
 /// after the guard, the stack has overflowed.
 const FILL: u32 = 0xa5a5_a5a5;
-/// Without what the platform saves on it when switching away.
-const IDLE_STACK: usize = 112;
+/// What the idle loop's own calls use: without the guard, and without what the
+/// platform saves on it when switching away.
+const IDLE_STACK: usize = 96;
 /// How close to its limit a stack pointer makes an overflow likely.
 const NEAR_LIMIT: usize = 128;
 
@@ -369,7 +370,9 @@ extern "C" fn idle(_: *mut ()) -> ! {
 }
 
 fn make_idle(core: usize) -> Result<(), SpawnError> {
-    let stack = Stack::new(IDLE_STACK + platform::switch_frame(), Caps::INTERNAL).ok_or(SpawnError::NoMemory)?;
+    // Aligning the start to the guard can take up to all but one of its bytes.
+    let size = IDLE_STACK + platform::switch_frame() + STACK_GUARD + (STACK_GUARD - 1);
+    let stack = Stack::new(size, Caps::INTERNAL).ok_or(SpawnError::NoMemory)?;
     let tcb = Tcb::new(Name::new("idle"), Node::new(0, core as u8), stack)?;
     tcb.sp.set(unsafe { platform::init_context(stack.end, idle, ptr::null_mut()) });
     IDLE[core].store(Tcb::into_raw(tcb), Ordering::Relaxed);

@@ -684,3 +684,15 @@ fn channels_between_threads_and_tasks() {
     worker.join().unwrap();
     threads.into_iter().for_each(|h| h.join().unwrap());
 }
+
+#[test]
+fn a_spawned_thread_runs_a_local_executor() {
+    let spawner = crate::thread::Builder::new().name("executor").priority(7).spawn_local_executor(|_| {}).unwrap();
+    let (tx, rx) = channel(1);
+    spawner.spawn(async move {
+        sleep(MS(5)).await;
+        tx.send(crate::thread::current_priority()).unwrap();
+    });
+    assert_eq!(rx.recv_timeout(MS(1000)), Some(7));
+    assert_eq!(crate::thread::spawn(|| 3).join(), 3);
+}

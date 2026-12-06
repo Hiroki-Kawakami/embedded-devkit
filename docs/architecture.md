@@ -4,11 +4,11 @@
 
 | layer | crates | has |
 |---|---|---|
-| common | `devkit-core`, `devkit-log`, `devkit-macros`, `devkit-boot` | what does not depend on the hardware |
+| common | `devkit-core`, `devkit-log`, `devkit-macros`, `devkit-boot` | what does not depend on the hardware, and the devices of a board |
 | arch | `crates/arch/*` | the CPU: startup, linker script, interrupts, thread switching |
-| driver | `crates/driver/*` | peripherals that several SoCs share: their registers and control |
+| driver | `crates/driver/*` | peripherals that several SoCs share, and the devices around the chip |
 | SoC | `crates/soc/*` | the chip: registers, clocks, peripherals, memories, runners, bootloader |
-| board | `crates/board/*` | what is around the chip: its flash, crystal and console |
+| board | `crates/board/*` | what is around the chip: its flash, crystal, console and devices |
 | facade | `devkit` | the crates of the target under one name, and their initialization |
 
 A crate depends only on those to its left:
@@ -49,7 +49,9 @@ its output at run time.
 - **No concrete names in common crates.** They describe what hardware can do,
   and never name a chip, board or driver, not even as an example. What is
   specific to an implementation stays there, and its callers decide how to
-  handle it.
+  handle it. The host is the exception: `devkit-core` runs on it with a
+  platform of its own, on which every crate is unit tested, rather than through
+  an arch and a SoC.
 - **Only archs, SoCs and boards have settings** ([configuration](configuration.md)).
   Other crates use cargo features. Every crate and application can branch on the
   resulting cfgs.
@@ -82,6 +84,16 @@ address, claiming it, its pins, resets, clocks and registering its interrupt. It
 gives the driver what it needs as values, and its own types keep their API while
 the driver does the work. A SoC's bus features, such as atomic set and clear
 aliases, are not used in drivers.
+
+## Devices
+
+What is around the chip, such as LEDs, buttons, displays and codecs, is reached
+through [`devkit_core::device`](../crates/core/docs/device.md), whatever drives it. A
+device's driver is a `driver-*` crate of its own, one for each chip or family of
+chips. Drivers that need no chip of their own, as they only turn what the HAL
+gives into a device, are in `crates/driver/generic/`, named after what they
+drive, as in `driver-gpio-led`. The board makes the drivers, with the pins and
+buses that the HAL gives, and registers them.
 
 ## Ownership of hardware
 
@@ -117,7 +129,8 @@ calls what `entry!` defines:
 1. `soc::init()`: locks, clocks, time and the heap.
 2. The kernel starts. The caller becomes its first thread, and the other cores
    start. Interrupts get their own stacks.
-3. `board::init()`: the console. From here on, all of the API can be used.
+3. `board::init()`: the console, then the thread of the device drivers and the
+   devices. From here on, all of the API can be used.
 4. The application's `main`, in the first thread, with priority 5.
 
 The output of the log is set in step 3, so a panic or fault before that shows
@@ -131,7 +144,8 @@ prepared. Bootloaders use it, and contain no scheduler or executor.
 ### A board
 
 1. Add `crates/board/<name>` with a `board.toml` and a crate `board-<name>`,
-   whose `init()` sets up the console and calls `devkit_log::set_output`.
+   whose `init()` sets up the console and calls `devkit_log::set_output`, then
+   calls `device::start` and registers the board's devices.
 2. Add the dependency to `crates/devkit/Cargo.toml` and the re-export to its
    `lib.rs`, both conditional on `devkit_board`.
 3. Update the [lock files](../README.md#lock-files).

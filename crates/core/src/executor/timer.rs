@@ -13,7 +13,7 @@ use core::task::{Context, Poll, Waker};
 
 use super::{Inner, current};
 use crate::platform;
-use crate::time::{Duration, Instant, deadline};
+use crate::time::{Duration, Instant, deadline, micros};
 
 /// In the future that waits. While it is linked, it belongs to the critical
 /// section.
@@ -175,6 +175,7 @@ impl Timers {
 
 enum Deadline {
     After(Duration),
+    Aligned(Duration),
     At(u64),
 }
 
@@ -200,6 +201,25 @@ pub fn sleep_until(time: Instant) -> Timer {
     Timer::new(Deadline::At(time.micros()))
 }
 
+/// Waits for at least `d`, and up to about a sixteenth longer, so that timers
+/// of any length wake together. For work that does not need its intervals to
+/// be even.
+pub fn sleep_aligned(d: Duration) -> Timer {
+    Timer::new(Deadline::Aligned(d))
+}
+
+/// Rounds `time` up to a multiple of the largest power of two that is at most
+/// a sixteenth of `d`.
+// Not to a multiple of `d`: the remainder of 64 bits is slow without a divide
+// instruction.
+fn align(time: u64, d: u64) -> u64 {
+    let Some(grid) = (d >> 4).checked_ilog2() else {
+        return time;
+    };
+    let mask = (1u64 << grid) - 1;
+    time.checked_add(mask).map_or(u64::MAX, |time| time & !mask)
+}
+
 impl Timer {
     const fn new(deadline: Deadline) -> Self {
         let node = UnsafeCell::new(Node::new());
@@ -221,6 +241,7 @@ impl Future for Timer {
         let time = match this.deadline {
             Deadline::At(time) => time,
             Deadline::After(d) => deadline(d),
+            Deadline::Aligned(d) => align(deadline(d), micros(d).unwrap_or(u64::MAX)),
         };
         this.deadline = Deadline::At(time);
         // Otherwise, a future that keeps waiting for too short a time would
@@ -322,6 +343,27 @@ mod tests {
             }
         }
         assert_eq!(unsafe { visit(timers.root, ptr::null_mut(), 1, timers.len) }, timers.len);
+    }
+
+    #[test]
+    fn aligns_to_a_power_of_two_of_a_sixteenth() {
+        assert_eq!(align(1_000_001, 15), 1_000_001);
+        assert_eq!(align(1_000_001, 32), 1_000_002);
+        assert_eq!(align(1_000_000, 100_000), 1_003_520);
+        assert_eq!(align(1_003_520, 100_000), 1_003_520);
+        assert_eq!(align(1_000_000, 1_000_000), 1_015_808);
+        assert_eq!(align(u64::MAX - 1, 1_000_000), u64::MAX);
+        for d in [16, 1_000, 100_000, 1_000_000, 60_000_000] {
+            for time in [0, 1, 12_345, 999_999_999] {
+                let aligned = align(time, d);
+                assert!(aligned >= time && aligned - time <= d / 16, "{time} {d}");
+            }
+        }
+    }
+
+    #[test]
+    fn timers_of_different_lengths_wake_together() {
+        assert_eq!(align(1_000_000, 100_000), align(1_002_000, 120_000));
     }
 
     #[test]

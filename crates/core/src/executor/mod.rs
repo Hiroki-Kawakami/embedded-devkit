@@ -30,7 +30,7 @@ use crate::time::Instant;
 pub use task::JoinHandle;
 use task::{ABORTED, COMPLETE, HANDLE, Header, RUNNING, SCHEDULED, TaskRef};
 use timer::Timers;
-pub use timer::{Elapsed, Timeout, Timer, sleep, sleep_until, timeout};
+pub use timer::{Elapsed, Timeout, Timer, sleep, sleep_aligned, sleep_until, timeout};
 
 /// A thread that runs an executor, on its stack. Belongs to the critical
 /// section.
@@ -606,7 +606,6 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
     LocalExecutor::new().run_until(future)
 }
 
-#[cfg(not(test))]
 impl thread::Builder {
     /// Spawns a thread that runs a `LocalExecutor` for good. Before that, it
     /// calls `setup`, which may spawn futures that are not `Send`.

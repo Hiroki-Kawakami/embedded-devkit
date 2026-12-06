@@ -8,7 +8,7 @@
 
 use core::ops::Range;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub use crate::thread::kernel::{alarm, call_on, fault, interrupted, start, switch};
 
 /// How much of the start of each stack is guarded. Stacks start at multiples of
@@ -250,7 +250,7 @@ pub(crate) use {
     __devkit_now as now,
 };
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 mod kernel {
     use super::Range;
 
@@ -277,7 +277,7 @@ mod kernel {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) use kernel::{
     __devkit_core as core, __devkit_current as current, __devkit_guard_stack as guard_stack, __devkit_idle as idle,
     __devkit_init_context as init_context, __devkit_interrupt_core as interrupt_core,
@@ -287,8 +287,9 @@ pub(crate) use kernel::{
     __devkit_switch_frame as switch_frame, __devkit_turn_off_interrupts as turn_off_interrupts,
 };
 
-/// A platform for the unit tests: threads for cores, without interrupts.
-#[cfg(test)]
+/// The platform on an OS, for unit tests and the simulator: threads for cores,
+/// without interrupts.
+#[cfg(not(target_os = "none"))]
 pub(crate) mod host {
     use std::cell::Cell;
     use std::sync::OnceLock;

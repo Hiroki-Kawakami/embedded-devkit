@@ -145,7 +145,8 @@ button.wait(Trigger::Falling).await?;
 with `InUse` if something else has it. It connects the pin to the GPIO matrix,
 with nothing driving it, also after it is dropped. `Output` drives a pin until it
 is dropped. `Input` reads one, with a pull, and can wait for it. They implement
-`OutputPin`, and `InputPin` and `WaitPin`.
+`OutputPin` and `SyncOutputPin`, through the set and clear registers, and
+`InputPin` and `WaitPin`.
 
 The first `Input` takes the interrupt of all pins, and keeps it for good. A wait
 turns the pin's interrupt on, and the handler turns it off when it comes.

@@ -91,7 +91,7 @@ impl Sub for Instant {
 
 /// Rounded up, so that no wait is too short.
 // Not with `as_nanos`: dividing 128 bits is slow, and inlined everywhere.
-fn micros(d: Duration) -> Option<u64> {
+pub(crate) fn micros(d: Duration) -> Option<u64> {
     let part = d.subsec_nanos().div_ceil(1000);
     match d.as_secs() {
         // Fits into 32 bits.

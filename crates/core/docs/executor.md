@@ -97,6 +97,14 @@ late.
 
 `sleep` and `timeout` start when they are polled first, not when they are created.
 
+`sleep_aligned(d)` ends at a multiple of the largest power of two of
+microseconds that is at most a sixteenth of `d`, at or after `d`. Timers of any
+lengths that fall into the same step wake together, for every executor and
+thread, so that the CPU wakes less often. Rounding to a power of two takes no
+division, which armv6m does not have. It is for waits whose intervals need not
+be even, such as polling while nothing happens: work that needs even intervals
+uses `sleep_until`.
+
 `Timeout` is a type of its own rather than an `async fn`. The state of that would
 hold the future twice, as the argument and as the pinned local, and this would
 double with each level.

@@ -32,7 +32,8 @@ can be wrong.
 
 The console keeps the UART. Applications get `InUse` for `Uart0`, GP0 and GP1.
 
-## Support
+## Devices
 
-Only the console is set up. Other pins, the LED on GP25 included, are used
-through the SoC's crate.
+`init` starts the [device](../../core/docs/device.md) thread and registers the LED
+on GP25 as a `led` device. Applications get `InUse` for GP25. Other pins are
+used through the SoC's crate.

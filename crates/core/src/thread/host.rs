@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * The threads of the unit tests: those of the host.
+ * The threads on an OS, for unit tests and the simulator: those of the OS.
  */
 
 use std::cell::Cell;
@@ -133,4 +133,97 @@ pub(crate) fn executor() -> *const () {
 
 pub(crate) fn set_executor(executor: *const ()) {
     EXECUTOR.set(executor);
+}
+
+/// Waits for at least `d`.
+pub fn sleep(d: crate::time::Duration) {
+    wait(0, crate::time::deadline(d));
+}
+
+pub fn yield_now() {
+    thread::yield_now();
+}
+
+pub fn spawn<F, T>(f: F) -> JoinHandle<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    match Builder::new().spawn(f) {
+        Ok(handle) => handle,
+        Err(e) => panic!("failed to spawn thread: {e:?}"),
+    }
+}
+
+/// Threads of the OS: the stack and the core are the OS's to choose, and a
+/// priority only orders the waiters of locks.
+#[derive(Clone)]
+pub struct Builder {
+    name: String,
+    priority: u8,
+}
+
+impl Default for Builder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Builder {
+    pub fn new() -> Self {
+        Self { name: "thread".into(), priority: super::DEFAULT_PRIORITY }
+    }
+
+    pub fn name(mut self, name: &str) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    pub fn stack_size(self, _bytes: usize) -> Self {
+        self
+    }
+
+    /// Panics unless `priority` is below 32.
+    pub fn priority(mut self, priority: u32) -> Self {
+        assert!(priority < super::sched::PRIORITIES, "no priority {priority}");
+        self.priority = priority as u8;
+        self
+    }
+
+    pub fn core(self, _core: Option<u32>) -> Self {
+        self
+    }
+
+    pub fn stack_caps(self, _caps: crate::heap::Caps) -> Self {
+        self
+    }
+
+    pub fn spawn<F, T>(self, f: F) -> Result<JoinHandle<T>, super::SpawnError>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        let priority = self.priority;
+        let inner = thread::Builder::new()
+            .name(self.name)
+            .spawn(move || {
+                set_priority(current_id(), priority);
+                f()
+            })
+            .map_err(|_| super::SpawnError::NoMemory)?;
+        Ok(JoinHandle(inner))
+    }
+}
+
+pub struct JoinHandle<T>(thread::JoinHandle<T>);
+
+impl<T> JoinHandle<T> {
+    /// Panics where the thread panicked.
+    pub fn join(self) -> T {
+        self.0.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.0.is_finished()
+    }
 }

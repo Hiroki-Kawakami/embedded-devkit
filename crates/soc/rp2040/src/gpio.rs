@@ -6,7 +6,7 @@
 use core::ptr::null_mut;
 
 use devkit_core::claim::{Claim, Claims, InUse};
-use devkit_core::hal::gpio::{InputPin, OutputPin, Trigger, WaitPin};
+use devkit_core::hal::gpio::{InputPin, OutputPin, SyncOutputPin, Trigger, WaitPin};
 use devkit_core::hal::{self, Error};
 use devkit_core::reg::{R, RW, Reg};
 use devkit_core::sync::{OnceLock, Signal};
@@ -142,13 +142,19 @@ impl Drop for Output {
 
 impl OutputPin for Output {
     async fn set(&mut self, high: bool) -> hal::Result<()> {
+        SyncOutputPin::set(self, high);
+        Ok(())
+    }
+}
+
+impl SyncOutputPin for Output {
+    fn set(&self, high: bool) {
         let mask = self.pin.mask();
         if high {
             SIO.gpio_out_set().write(|w| w.0 = mask);
         } else {
             SIO.gpio_out_clr().write(|w| w.0 = mask);
         }
-        Ok(())
     }
 }
 

@@ -145,7 +145,7 @@ impl State {
         p.addr().get().is_multiple_of(align) && unsafe { space.tlsf.resize(p, size) }
     }
 
-    #[cfg_attr(test, allow(dead_code))]
+    #[cfg_attr(not(target_os = "none"), allow(dead_code))]
     pub unsafe fn usable_size(&mut self, p: NonNull<u8>) -> usize {
         unsafe { self.space_of(p).tlsf.usable_size(p) }
     }

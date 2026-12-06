@@ -12,6 +12,12 @@ pub trait OutputPin: Send + 'static {
     fn set(&mut self, high: bool) -> impl Future<Output = Result<()>> + Send;
 }
 
+/// An output that is driven at once, from any thread and without a lock, as
+/// with registers that set and clear the pins one by one.
+pub trait SyncOutputPin: Send + Sync + 'static {
+    fn set(&self, high: bool);
+}
+
 pub trait InputPin: Send + 'static {
     fn get(&mut self) -> impl Future<Output = Result<bool>> + Send;
 }

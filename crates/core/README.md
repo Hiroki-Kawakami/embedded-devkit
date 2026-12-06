@@ -1,8 +1,8 @@
 # devkit-core
 
 What programs need whatever the hardware: threads, synchronization, an async
-executor, time, a heap, and the traits that drivers use the hardware through. The
-facade exports all of it as `devkit::*`.
+executor, time, a heap, the traits that drivers use the hardware through, and
+the devices that applications use. The facade exports all of it as `devkit::*`.
 
 | module | |
 |---|---|
@@ -12,6 +12,7 @@ facade exports all of it as `devkit::*`.
 | `time` | `Instant`, in microseconds since boot, and `Duration` |
 | `heap` | the global allocator, and memory with certain properties ([design](docs/heap.md)) |
 | `hal` | I2C buses and GPIO pins for drivers, whatever implements them ([HAL](#hal)) |
+| `device` | the devices of a board, such as LEDs and buttons, whatever drives them ([design](docs/device.md)) |
 | `RingBuffer` | a queue of bytes |
 | `claim` | which parts of the hardware are in use |
 | `reg` | access to registers |
@@ -21,6 +22,11 @@ facade exports all of it as `devkit::*`.
 | `#[code]` | [code placement](../../docs/code-placement.md), from [`devkit-macros`](../macros/README.md) |
 
 The feature `sched-stats` adds `thread::stats()`. Without it, nothing is counted.
+On a target with an OS, such as the host of unit tests, `devkit-core` has a
+platform of its own instead of the kernel: its threads are those of the OS,
+without interrupts or priorities that preempt. `thread::Builder` spawns them
+with the name and priority it is given, and leaves the stack and the core to
+the OS. Every crate is tested on it with plain `cargo test`.
 
 ## Where it may be used
 
@@ -225,7 +231,9 @@ board makes the concrete types and hands them to the drivers.
   expander take a transaction. `WaitPin` is for pins that can wait without
   polling. A wait for a level ends at once if the pin is at it; an edge counts
   only after the call. Either ends even if the pin is back by the time the
-  future runs again.
+  future runs again. `SyncOutputPin` is for outputs that are set at once from
+  any thread without a lock, as a SoC's are with registers that set and clear
+  pins one by one; drivers that can use it need no lock.
 - **Dropping a future** stops what it does. Nothing touches its buffers after
   that, and the next call starts on hardware that is ready, or fails. An I2C
   transaction's buffers are not touched once its future is forgotten instead,
