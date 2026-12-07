@@ -35,6 +35,7 @@ the OS. Every crate is tested on it with plain `cargo test`.
 |---|---|---|
 | what may wait: `sleep`, `lock`, `take`, `recv`, `block_on` and others | yes | no; it panics once it has to wait |
 | allocating or resizing memory | yes | no; debug builds panic |
+| reading, writing and erasing the flash, and mapping it | yes | no |
 | freeing memory | yes | yes |
 | `unpark`, `give`, `signal`, `oneshot` `send`, waking a `Waker` of an executor | yes | yes |
 | `try_*` of semaphores, channels and signals | yes | yes |
@@ -235,6 +236,17 @@ board makes the concrete types and hands them to the drivers.
   future runs again. `SyncOutputPin` is for outputs that are set at once from
   any thread without a lock, as a SoC's are with registers that set and clear
   pins one by one; drivers that can use it need no lock.
+- **Flash.** An implementation of `flash::Flash` reads, programs whole pages and
+  erases single sectors, by offsets from the start of the flash. One that can
+  be read through the address space also implements `flash::MappedFlash`.
+  `flash::SharedFlash` is what users take: `write` at any offset and length,
+  which only clears bits, and `erase` of whole sectors. It splits them into
+  pages and sectors, and the future returns `Pending` between them, so other
+  tasks of its executor run in between. `map` returns a `Mapping`, a slice of
+  the flash; while it lives, writing or erasing what it covers fails with
+  `InUse`, and so does mapping what is being written. `SharedFlash::keep`
+  protects a range for good. The SoC sets the flash it boots from with
+  `flash::set_boot`, and [partitions](../../docs/partitions.md) use it.
 - **Dropping a future** stops what it does. Nothing touches its buffers after
   that, and the next call starts on hardware that is ready, or fails. An I2C
   transaction's buffers are not touched once its future is forgotten instead,
@@ -255,6 +267,15 @@ also calls these:
 | `platform::interrupted` | another core has interrupted this one |
 | `platform::fault` | reports a fault, with the thread and whether its stack overflowed |
 | `platform::call_on` | runs a short function on another core, which then runs no interrupt handler |
+| `platform::without_flash` | runs a function, during which the flash may be unreadable |
+
+`without_flash` is for threads. Other cores wait in RAM, the calling thread keeps
+its core, and switching to another thread waits until the function returns.
+Only interrupts that `Platform::hold_interrupts` leaves on are handled: those
+of the top priority whose handlers are in RAM, or all if no code runs from the
+flash. What runs while the flash is unreadable has to be in RAM, with all that
+it calls: debug builds call helpers even for volatile accesses and atomics, so
+SoCs write it in assembly, and hold all interrupts in debug builds.
 
 Switching, alarms and interrupts from other cores must have the lowest interrupt
 priority, so that they do not interrupt other handlers.

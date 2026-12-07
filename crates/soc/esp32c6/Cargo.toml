@@ -8,4 +8,5 @@ publish = false
 [dependencies]
 arch-rv32imac = { path = "../../arch/rv32imac" }
 devkit-core = { path = "../../core" }
+devkit-log = { path = "../../log" }
 driver-esp = { path = "../../driver/esp" }

@@ -52,6 +52,14 @@ unsafe impl Platform for Esp32c6 {
         interrupt::turn_off();
     }
 
+    fn hold_interrupts() -> usize {
+        crate::interrupt::hold()
+    }
+
+    unsafe fn release_interrupts(held: usize) {
+        unsafe { crate::interrupt::release(held) }
+    }
+
     fn core() -> usize {
         0
     }

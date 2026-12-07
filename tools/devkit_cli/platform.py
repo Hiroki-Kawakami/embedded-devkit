@@ -234,7 +234,7 @@ class Platform:
             ("target", target.code),
         ])
         # Otherwise, all code is in RAM anyway.
-        ram_groups = sorted(name for name, place in places.items() if place == "ram") if code.xip else []
+        ram_groups = ["ram", *sorted(n for n, place in places.items() if place == "ram")] if code.xip else []
 
         choices = [name for name, item in items.items() if item.get("type") != "int"]
         return Resolved(arch_name, soc_name, board_name, self.load("arch", arch_name), has, memory,

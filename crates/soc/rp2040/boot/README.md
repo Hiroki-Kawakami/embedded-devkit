@@ -33,7 +33,9 @@ runs.
 | `w25q` | quad reads with continuous read mode (EBh), at half of clk_sys |
 
 For `w25q`, the quad enable bit (QE) of the flash has to be set. It is
-non-volatile, and the bootloader only writes it if it is not set yet.
+non-volatile, and the bootloader only writes it if it is not set yet. Both are
+done by `soc::flash::init_fast_reads`, whose routine for the fast reads
+applications run again after writing the flash.
 
 ## Errors
 

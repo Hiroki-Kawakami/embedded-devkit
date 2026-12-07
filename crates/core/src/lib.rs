@@ -5,6 +5,8 @@
 
 #![cfg_attr(target_os = "none", no_std)]
 #![feature(allocator_ext)]
+#![cfg_attr(target_os = "none", feature(core_intrinsics))]
+#![cfg_attr(target_os = "none", allow(internal_features))]
 
 extern crate alloc;
 

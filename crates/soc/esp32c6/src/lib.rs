@@ -46,4 +46,5 @@ pub fn init() {
     // No source is routed yet. The kernel expects them on, as they are after
     // a reset on other archs.
     unsafe { arch_rv32imac::interrupt::turn_on() };
+    flash::init();
 }

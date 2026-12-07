@@ -8,3 +8,4 @@ publish = false
 [dependencies]
 arch-armv6m = { path = "../../arch/armv6m" }
 devkit-core = { path = "../../core" }
+devkit-log = { path = "../../log" }

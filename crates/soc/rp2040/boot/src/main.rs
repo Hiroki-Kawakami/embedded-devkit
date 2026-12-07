@@ -9,7 +9,6 @@
 #![no_main]
 
 mod boot2;
-mod flash;
 
 use core::ptr::with_exposed_provenance;
 
@@ -41,7 +40,7 @@ impl Soc for Rp2040 {
 }
 
 fn main() -> ! {
-    flash::init();
+    devkit::soc::flash::init_fast_reads();
     let app = Table::stored().and_then(|table| table.iter().find(|p| p.kind() == Kind::App));
     let Some(app) = app else { fail(Error::PartitionTable) };
     let mut soc = Rp2040 { app: config::FLASH.start + app.offset() };

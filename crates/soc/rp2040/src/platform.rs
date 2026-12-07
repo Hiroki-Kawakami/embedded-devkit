@@ -59,6 +59,14 @@ unsafe impl Platform for Rp2040 {
         interrupt::turn_off();
     }
 
+    fn hold_interrupts() -> usize {
+        crate::interrupt::hold()
+    }
+
+    unsafe fn release_interrupts(held: usize) {
+        unsafe { crate::interrupt::release(held) }
+    }
+
     fn core() -> usize {
         core()
     }

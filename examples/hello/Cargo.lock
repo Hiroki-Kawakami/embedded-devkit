@@ -102,6 +102,7 @@ version = "0.1.0"
 dependencies = [
  "arch-rv32imac",
  "devkit-core",
+ "devkit-log",
  "driver-esp",
 ]
 
@@ -111,4 +112,5 @@ version = "0.1.0"
 dependencies = [
  "arch-armv6m",
  "devkit-core",
+ "devkit-log",
 ]

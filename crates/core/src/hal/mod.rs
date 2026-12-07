@@ -5,6 +5,7 @@
  * What drivers use of the hardware, whatever implements it.
  */
 
+pub mod flash;
 pub mod gpio;
 pub mod i2c;
 

@@ -13,6 +13,7 @@ extern crate alloc;
 mod atomic;
 pub mod clocks;
 mod cores;
+pub mod flash;
 pub mod gpio;
 pub mod i2c;
 pub mod interrupt;
@@ -32,8 +33,12 @@ pub mod config {
 
 /// Called by `devkit::entry!` before the application's `main`.
 pub fn init() {
+    if interrupt::runs_from_flash() {
+        arch_armv6m::interrupt::move_vectors_to_ram();
+    }
     sync::init();
     clocks::init();
     time::init();
     platform::init_heap();
+    flash::init();
 }

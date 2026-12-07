@@ -8,9 +8,9 @@
 use proc_macro::{Delimiter, Span, TokenStream, TokenTree};
 
 /// Puts a function into a group of code, whose memory the target's `code`
-/// settings choose: `#[code(my_isr)]` is for `my-isr` there. What it calls
-/// stays where it is, unless it is inlined or has this, too. Is for speed, and
-/// does not make the function safe to call without the flash.
+/// settings choose: `#[code(my_isr)]` is for `my-isr` there. `#[code(ram)]` is
+/// always in RAM. What it calls stays where it is, unless it is inlined or has
+/// this, too, so it is not safe to call without the flash by itself.
 #[proc_macro_attribute]
 pub fn code(group: TokenStream, item: TokenStream) -> TokenStream {
     match attributes(&group.to_string(), item.clone()) {
@@ -30,9 +30,6 @@ fn attributes(group: &str, item: TokenStream) -> Result<TokenStream, &'static st
     let is_word = |word: &str| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
     if !group.split('_').all(is_word) {
         return Err("expected the name of a group: lowercase words and digits, with `_` in between");
-    }
-    if group == "ram" {
-        return Err("`ram` is reserved");
     }
     let function = function(item)?;
     // The linker drops unused functions by section, so each has its own.

@@ -9,7 +9,7 @@
 use core::ops::Range;
 
 #[cfg(target_os = "none")]
-pub use crate::thread::kernel::{alarm, call_on, fault, interrupted, start, switch};
+pub use crate::thread::kernel::{alarm, call_on, fault, interrupted, start, switch, without_flash};
 
 /// How much of the start of each stack is guarded. Stacks start at multiples of
 /// it.
@@ -35,6 +35,17 @@ pub unsafe trait Platform {
     fn now() -> u64;
 
     fn turn_off_interrupts();
+
+    /// Turns off the interrupts of the calling core that cannot be handled
+    /// while the flash is unreadable: all but those of the top priority whose
+    /// handlers are in RAM, or none if no code runs from the flash. Returns
+    /// what `release_interrupts` takes.
+    fn hold_interrupts() -> usize;
+
+    /// # Safety
+    /// Ends the last `hold_interrupts` of the calling core, which returned
+    /// `held`.
+    unsafe fn release_interrupts(held: usize);
 
     /// The number of the calling core. The first is 0.
     fn core() -> usize;
@@ -147,6 +158,16 @@ macro_rules! platform {
                 <$platform as Platform>::turn_off_interrupts()
             }
 
+            #[unsafe(no_mangle)]
+            fn __devkit_hold_interrupts() -> usize {
+                <$platform as Platform>::hold_interrupts()
+            }
+
+            #[unsafe(no_mangle)]
+            unsafe fn __devkit_release_interrupts(held: usize) {
+                unsafe { <$platform as Platform>::release_interrupts(held) }
+            }
+
             #[$crate::code(kernel)]
             #[unsafe(no_mangle)]
             fn __devkit_core() -> usize {
@@ -256,6 +277,8 @@ mod kernel {
 
     unsafe extern "Rust" {
         pub(crate) safe fn __devkit_turn_off_interrupts();
+        pub(crate) safe fn __devkit_hold_interrupts() -> usize;
+        pub(crate) fn __devkit_release_interrupts(held: usize);
         pub(crate) safe fn __devkit_core() -> usize;
         pub(crate) safe fn __devkit_current() -> *mut ();
         pub(crate) fn __devkit_set_current(current: *mut ());
@@ -279,9 +302,10 @@ mod kernel {
 
 #[cfg(target_os = "none")]
 pub(crate) use kernel::{
-    __devkit_core as core, __devkit_current as current, __devkit_guard_stack as guard_stack, __devkit_idle as idle,
-    __devkit_init_context as init_context, __devkit_interrupt_core as interrupt_core,
-    __devkit_leave_interrupt_stack as leave_interrupt_stack, __devkit_main_stack as main_stack,
+    __devkit_core as core, __devkit_current as current, __devkit_guard_stack as guard_stack,
+    __devkit_hold_interrupts as hold_interrupts, __devkit_idle as idle, __devkit_init_context as init_context,
+    __devkit_interrupt_core as interrupt_core, __devkit_leave_interrupt_stack as leave_interrupt_stack,
+    __devkit_main_stack as main_stack, __devkit_release_interrupts as release_interrupts,
     __devkit_request_switch as request_switch, __devkit_set_alarm as set_alarm, __devkit_set_current as set_current,
     __devkit_start_core as start_core, __devkit_start_kernel as start_kernel,
     __devkit_switch_frame as switch_frame, __devkit_turn_off_interrupts as turn_off_interrupts,

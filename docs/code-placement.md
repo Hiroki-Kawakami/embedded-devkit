@@ -54,9 +54,12 @@ unsafe fn handler(_: *mut ()) { ... }
 ```
 
 The group is `my-isr` in the settings. Names consist of lowercase words and
-digits with `-` in between, or `_` in Rust. `ram` is reserved. As applications
-have their own groups, a misspelled name in the settings is not an error, and has
-no effect.
+digits with `-` in between, or `_` in Rust. As applications have their own
+groups, a misspelled name in the settings is not an error, and has no effect.
+
+`#[code(ram)]` is always in RAM, and has no setting. It is for what has to run
+while the flash cannot be read, as while it is written: handlers of interrupts
+at the top priority, and the code that writes it.
 
 ## What is moved
 
@@ -86,9 +89,12 @@ little is gained in debug builds.
 A call between flash and RAM is too far for a direct one. The linker adds code
 to bridge the distance, which makes these calls slower.
 
-This is for speed only. It does not make functions safe to run while the flash
-cannot be read, as while it is erased or written. That would also take everything
-they use to be in RAM, including the vector table, whatever the settings are.
+Code in RAM is not safe to run while the flash cannot be read by itself. All
+that it calls and reads has to be in RAM, too: constants, the tables of
+`match`, panic messages and the functions it calls. The SoCs keep the vector
+table and the entry of interrupts in RAM for this. Debug builds call helpers even
+for volatile accesses and atomics, so no handler runs then while the flash is
+written.
 
 ## How it works
 
@@ -99,8 +105,8 @@ they use to be in RAM, including the vector table, whatever the settings are.
    name is only set for targets without an operating system, as hosts may have
    other rules for it.
 2. The CLI writes `code.x`, with a pattern such as `*(.code.kernel.*)` for each
-   group in RAM. It is empty for `lrun` and for bootloaders, which are in RAM
-   anyway.
+   group in RAM, `ram` among them. It is empty for `lrun` and for bootloaders,
+   which are in RAM anyway.
 3. The arch's `link.x` puts these into `.ram_code`, stored in flash. The rule for
    `.text` comes after it and takes the other `.code.*` sections.
 4. `Reset` copies `.ram_code` from flash.

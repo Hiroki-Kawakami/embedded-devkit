@@ -440,6 +440,9 @@ pub fn start() {
 /// Only for the platform.
 #[code(kernel)]
 pub unsafe extern "C" fn switch(sp: usize) -> usize {
+    if WITHOUT_FLASH.load(Ordering::Relaxed) == platform::core() as u32 {
+        return sp;
+    }
     let previous = current().unwrap();
     previous.sp.set(sp);
     if previous.stack.has_overflowed(sp) {
@@ -479,6 +482,10 @@ pub fn alarm() {
 pub fn interrupted() {
     if STOPPED_BY.load(Ordering::Relaxed) != NOT_STOPPED {
         halt();
+    }
+    let without_flash = WITHOUT_FLASH.load(Ordering::Relaxed);
+    if without_flash != NO_CORE && without_flash != platform::core() as u32 {
+        park();
     }
     with(|sched, here, _| {
         if sched.is_pending(here) {
@@ -550,6 +557,83 @@ pub fn call_on<R: Send, F: FnOnce() -> R + Send>(core: usize, f: F) -> R {
         core::hint::spin_loop();
     }
     task.out.take().unwrap()
+}
+
+const NO_CORE: u32 = u32::MAX;
+/// The core in `without_flash`.
+static WITHOUT_FLASH: AtomicU32 = AtomicU32::new(NO_CORE);
+/// Whether each core waits for it.
+static PARKED: [AtomicU32; CORES] = [const { AtomicU32::new(0) }; CORES];
+
+/// Runs `f`, during which the flash may be unreadable, while other cores wait,
+/// only interrupts that `Platform::hold_interrupts` leaves on are handled, and
+/// the calling thread keeps its core. What runs while the flash is unreadable
+/// has to be in RAM, with all that it uses. Only for threads, and one at a
+/// time.
+#[inline(always)]
+pub fn without_flash<R>(f: impl FnOnce() -> R) -> R {
+    let held = enter_without_flash();
+    let result = f();
+    exit_without_flash(held);
+    result
+}
+
+fn enter_without_flash() -> usize {
+    assert!(platform::can_wait(), "without_flash in an interrupt handler or with interrupts off");
+    let on = platform::critical_enter();
+    let here = platform::core();
+    let taken = WITHOUT_FLASH.compare_exchange(NO_CORE, here as u32, Ordering::Acquire, Ordering::Relaxed).is_err();
+    let held = if taken { 0 } else { platform::hold_interrupts() };
+    unsafe { platform::critical_exit(on) };
+    assert!(!taken, "without_flash while another core is in it");
+    let others = STARTED.load(Ordering::Relaxed) & !(1 << here);
+    let others = || (0..CORES).filter(move |core| others & 1 << core != 0);
+    others().for_each(platform::interrupt_core);
+    for core in others() {
+        while PARKED[core].load(Ordering::Acquire) == 0 {
+            core::hint::spin_loop();
+        }
+    }
+    held
+}
+
+fn exit_without_flash(held: usize) {
+    WITHOUT_FLASH.store(NO_CORE, Ordering::Release);
+    // Or the next call could take a core that is leaving for one that waits.
+    while PARKED.iter().any(|parked| parked.load(Ordering::Acquire) != 0) {
+        core::hint::spin_loop();
+    }
+    critical(|| {
+        unsafe { platform::release_interrupts(held) };
+        with(|sched, here, _| {
+            if sched.is_pending(here) {
+                platform::request_switch();
+            }
+        });
+    });
+}
+
+fn park() {
+    let held = platform::hold_interrupts();
+    let parked = &PARKED[platform::core()] as *const AtomicU32 as *mut u32;
+    unsafe { wait_for_flash(parked) };
+    unsafe { platform::release_interrupts(held) };
+}
+
+/// Sets `parked` while it waits, so that the flash is only made unreadable
+/// once nothing here can read it. Without calls, which could lead to the flash
+/// even from RAM: debug builds do not inline atomics.
+///
+/// # Safety
+/// `parked` is that of the calling core.
+#[code(ram)]
+unsafe fn wait_for_flash(parked: *mut u32) {
+    let state = &raw const WITHOUT_FLASH as *const u32;
+    unsafe {
+        core::intrinsics::volatile_store(parked, 1);
+        while core::intrinsics::volatile_load(state) != NO_CORE {}
+        core::intrinsics::volatile_store(parked, 0);
+    }
 }
 
 const NOT_STOPPED: u32 = u32::MAX;

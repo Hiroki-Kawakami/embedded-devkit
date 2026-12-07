@@ -62,12 +62,25 @@ use devkit::partition::{Kind, Partition};
 let kvs = Partition::find("kvs").unwrap();
 let (offset, size) = (kvs.offset(), kvs.size());
 for p in Partition::all() { /* p.name(), p.kind() */ }
+
+kvs.erase(0, kvs.erase_size()).await?;
+kvs.write(10, b"value").await?;
+let mut buf = [0; 5];
+kvs.read(10, &mut buf).await?;
+let data = kvs.map(0, 64)?;
 ```
 
 `Partition::all()` reads the table when it is first called and keeps a copy on
 the heap. A damaged table is logged and gives no partitions. On the host there
-are none. Offsets are from the start of the flash, whose address is
+are none. `offset()` is from the start of the flash, whose address is
 `devkit::soc::config::FLASH`.
+
+`read`, `write`, `erase` and `map` take offsets in the partition, and fail with
+`InvalidArgument` beyond it. They are those of the flash the SoC boots from, a
+[`SharedFlash`](../crates/core/README.md#hal), so writing only clears bits,
+erasing takes whole sectors of `erase_size()`, and what is mapped is not written
+or erased. Code running from the flash keeps its partition from being written,
+with `InUse`; with `lrun`, it can be written.
 
 ## The table
 

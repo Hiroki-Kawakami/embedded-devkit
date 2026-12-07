@@ -19,7 +19,7 @@ addresses, clocks, pins and interrupts.
 | I2C | partly | see [I2C](#i2c); the HP controller as a master, without DMA |
 | UART | partly | see [UART](#uart); UART0 and UART1, no DMA, flow control or other formats than 8N1 |
 | USB Serial/JTAG | partly | transmitting on its serial port, for consoles |
-| Flash | partly | running code and reading; no erasing or writing by applications |
+| Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
 | LP core, LP memory, Wi-Fi, Bluetooth, 802.15.4 | no | |
 | DMA, SPI, LEDC, RMT, ADC, TWAI and others | no | |
 | Low-power modes | no | an idle core waits for interrupts (WFI) |
@@ -114,15 +114,16 @@ since the chip started. Comparator 0 is the kernel's alarm.
 
 ## Interrupts
 
-The interrupt matrix routes every source that is enabled to CPU interrupt 1,
-whose handler calls those of all sources that are pending. The CPU interrupt
-is set up with the boot ROM's functions, as the interrupt controller's registers
-alone do not reach the core.
+The interrupt matrix routes every source that is enabled to CPU interrupt 1, or
+to CPU interrupt 2 for those of priority 2. Their handler calls those of all
+sources that are pending there. The CPU interrupts are set up with the boot ROM's
+functions, as the interrupt controller's registers alone do not reach the core.
 
 `Interrupt::new(source, core, handler, arg)` is unsafe: the handler must be safe
 to call with `arg` until the `Interrupt` is dropped. `core` may only be `None`
-or 0. It starts disabled. All interrupts have the same priority, and do not
-interrupt each other. Handlers must not drop any.
+or 0. It starts disabled, with priority 1. Those of priority 2 are handled first
+when both are pending, and also while the flash is written, if their handlers
+are in RAM. Interrupts do not interrupt each other. Handlers must not drop any.
 
 The kernel takes `FromCpuIntr0` for switching threads, `SystimerTarget0` for its
 alarm, and `AssistDebug` for stack overflows.
@@ -217,6 +218,21 @@ Apache-2.0 OR MIT license, and `regs::interrupt` from `interrupts.h`. `write`
 starts from 0, not from the reset value. Registers whose name ends in `_sync`
 take effect after an update of the peripheral's configuration.
 
+## Flash
+
+`init()` makes the flash the one the program boots from, a
+[`SharedFlash`](../../core/README.md#hal) that can be mapped, for its partitions.
+It is read where it is mapped. With `xip`, the partition that the program runs
+from cannot be written.
+
+Erasing takes sectors of 4 KB, and writing pages of 256 bytes, with the boot
+ROM's functions, after `init()` has told them the size of the flash. The first
+time also clears the protection bits of the flash. One routine in RAM, in
+assembly, turns the cache off, runs them, invalidates what was written and turns
+the cache on again. Meanwhile, only interrupts of priority 2 whose handlers are
+in RAM are handled, or none in debug builds. The others wait for one sector or
+page at a time.
+
 ## Measurements
 
 At 160 MHz, with release builds from flash with the kernel in RAM, and nightly
@@ -230,3 +246,7 @@ repository.
 | 2,000 bytes through UART1 with `loopback`, by threads or futures | 174 ms at 115,200 baud, 20 ms at 1 Mbaud |
 | 20 lines of 70 characters to the console | 1.1 ms over USB, 45 ms over UART0 at 115,200 baud (more than its buffer) |
 | a failed I2C transaction to an address that nothing acknowledges | about 190 µs at 100 kHz, 50 µs at 1 MHz |
+| erasing a sector of 4 KB of the flash, on a Seeed Studio XIAO ESP32C6 | 17 to 20 ms |
+| writing 256 bytes to it | 0.88 ms, and 0.39 ms with `lrun` |
+| interrupts of 1 ms at priority 2, while erasing for 76 ms | none lost |
+| the same at priority 1 | 26 handled |

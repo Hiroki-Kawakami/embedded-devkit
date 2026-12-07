@@ -67,6 +67,26 @@ pub fn vector_table() -> usize {
     VTOR.read()
 }
 
+const VECTORS: usize = 16 + COUNT;
+
+/// Makes this core use a copy of the vector table in RAM, from which it can
+/// take interrupts while the flash cannot be read. Before interrupts are on.
+pub fn move_vectors_to_ram() {
+    #[repr(align(256))]
+    struct Vectors([usize; VECTORS]);
+
+    static mut RAM: Vectors = Vectors([0; VECTORS]);
+    unsafe extern "C" {
+        static __vector_table: [usize; VECTORS];
+    }
+    unsafe {
+        let ram = &raw mut RAM;
+        (*ram).0 = __vector_table;
+        VTOR.write_value(ram.addr());
+        asm!("dsb", "isb", options(nostack, preserves_flags));
+    }
+}
+
 /// # Safety
 /// `irq` must have a handler.
 pub unsafe fn enable(irq: usize) {
@@ -96,6 +116,31 @@ pub fn set_priority(irq: usize, priority: u32) {
     let register = unsafe { Reg::<u32, RW>::new(IPR + irq / 4 * 4) };
     let shift = irq % 4 * 8 + 6;
     devkit_core::sync::critical(|| register.modify(|w| *w = *w & !(3 << shift) | priority << shift));
+}
+
+pub fn priority(irq: usize) -> u32 {
+    assert!(irq < COUNT);
+    let register = unsafe { Reg::<u32, RW>::new(IPR + irq / 4 * 4) };
+    register.read() >> (irq % 4 * 8 + 6) & 3
+}
+
+/// A bit for each interrupt enabled on this core.
+pub fn enabled() -> u32 {
+    ISER.read()
+}
+
+/// Enables those of `mask`.
+///
+/// # Safety
+/// They must have handlers.
+pub unsafe fn enable_mask(mask: u32) {
+    ISER.write_value(mask);
+}
+
+/// Disables those of `mask`.
+pub fn disable_mask(mask: u32) {
+    ICER.write_value(mask);
+    unsafe { asm!("dsb", "isb", options(nostack, preserves_flags)) };
 }
 
 fn bit(irq: usize) -> u32 {

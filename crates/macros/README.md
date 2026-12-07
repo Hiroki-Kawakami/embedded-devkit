@@ -12,8 +12,8 @@ Puts a function into a group for [code placement](../../docs/code-placement.md):
 fn handler() {}
 ```
 
-It adds `#[inline(never)]` and a `link_section` for the function, and leaves the
-rest as it is. [How it works](../../docs/code-placement.md#how-it-works) explains
+`#[code(ram)]` is always in RAM. It adds `#[inline(never)]` and a
+`link_section` for the function, and leaves the rest as it is. [How it works](../../docs/code-placement.md#how-it-works) explains
 the section's name, and [Groups](../../docs/code-placement.md#groups) the names
 of groups.
 

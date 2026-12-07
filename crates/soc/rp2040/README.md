@@ -14,7 +14,7 @@ bootloader is in [`boot`](boot/README.md).
 | GPIO | yes | see [GPIO](#gpio); no synchronous input or groups of pins yet |
 | I2C | partly | see [I2C](#i2c); controller only, without DMA |
 | UART | partly | see [UART](#uart); no DMA, flow control or other formats than 8N1 |
-| Flash | partly | running code and reading; no erasing or writing by applications |
+| Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
 | DMA, SPI, PIO, USB, ADC, PWM, RTC | no | |
 | Low-power modes | no | idle cores wait for interrupts (WFI) |
 
@@ -116,8 +116,9 @@ a core waits for a critical section, its interrupts stay on if they were.
 `Interrupt::new(irq, core, handler, arg)` is unsafe: the handler must be safe to
 call with `arg` on that core until the `Interrupt` is dropped.
 
-- It starts disabled, with priority 0, the highest. Alarms and interrupts between
-  cores use 3.
+- It starts disabled, with priority 1. 0 is the highest, and is also handled
+  while the flash is written, if its handler is in RAM. Alarms and interrupts
+  between cores use 3.
 - It is always handled on the same core, the calling one if `core` is `None`.
 - It can be used from any core, by threads with interrupts on. The kernel
   [does this on its core](../../core/docs/thread.md#cores), so once `disable` has
@@ -287,6 +288,25 @@ together with `kernel = "ram"` prevented this in the
 [measurements](#measurements). Interrupt handlers that take long, and critical
 sections, can still delay the handler.
 
+## Flash
+
+`init()` makes the flash the one the program boots from, a
+[`SharedFlash`](../../core/README.md#hal) that can be mapped, for its partitions.
+It is read where it runs in place. With `xip`, the partition that the program
+runs from cannot be written.
+
+Erasing takes sectors of 4 KB, and writing pages of 256 bytes, with the boot
+ROM's functions. These leave the flash with slow 03h reads, so the routine of
+the `flash-type` (`flash/<flash-type>.rs`) then sets up fast reads again, as
+the bootloader does with it. Both are in assembly and in RAM, as nothing can
+run from the flash in between, and debug builds would call helpers in flash
+even from Rust in RAM.
+
+Meanwhile, the other core waits in RAM, and only interrupts of priority 0 whose
+handlers are in RAM are handled, or none in debug builds. For them, `init()`
+copies the vector table to RAM with `xip`. The others wait for one sector or
+page at a time; see [Measurements](#flash-1).
+
 ## Measurements
 
 All of them are at 125 MHz with two cores, with release builds and nightly
@@ -346,3 +366,15 @@ With the kernel in RAM and the rest in flash:
 | stack that 10 I2C transactions with `block_on` added to a thread | 360 bytes, and 2.4 KB in a debug build |
 | `Instant` + `Duration` | 1.5 µs for 200 µs, 2.9 µs for about 5,000 s |
 | `Instant` - `Instant` | 0.5 µs for 200 µs, 4.2 µs for about 5,000 s |
+
+### Flash
+
+On a Raspberry Pi Pico, whose flash is a W25Q16JV, with `flash-type = "w25q"`:
+
+| | |
+|---|---|
+| erasing a sector of 4 KB | 31 to 34 ms |
+| writing 256 bytes | 1.1 to 1.3 ms, and 0.66 ms with `lrun` |
+| interrupts of 1 ms at priority 0, while erasing for 646 ms | none lost |
+| the same at priority 1 | 20 handled |
+| stack that writing with `block_on` adds to a thread | 0.6 KB, and 2.6 KB in a debug build |

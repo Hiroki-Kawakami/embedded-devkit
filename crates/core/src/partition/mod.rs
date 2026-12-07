@@ -8,6 +8,8 @@
 
 use alloc::vec::Vec;
 
+use crate::hal::flash::{self, Mapping, SharedFlash};
+use crate::hal::{Error, Result};
 use crate::sync::OnceLock;
 
 pub const TABLE_SIZE: usize = 0x1000;
@@ -67,6 +69,41 @@ impl Partition {
     pub fn size(&self) -> usize {
         self.size as usize
     }
+
+    /// Of the boot flash.
+    pub fn erase_size(&self) -> usize {
+        flash::boot().map_or(0, |f| f.erase_size())
+    }
+
+    pub async fn read(&self, offset: usize, buf: &mut [u8]) -> Result<()> {
+        flash()?.read(self.at(offset, buf.len())?, buf).await
+    }
+
+    /// Clears the bits that are 0 in `data`. Erasing sets them.
+    pub async fn write(&self, offset: usize, data: &[u8]) -> Result<()> {
+        flash()?.write(self.at(offset, data.len())?, data).await
+    }
+
+    /// `offset` and `len` are multiples of `erase_size`.
+    pub async fn erase(&self, offset: usize, len: usize) -> Result<()> {
+        flash()?.erase(self.at(offset, len)?, len).await
+    }
+
+    pub fn map(&self, offset: usize, len: usize) -> Result<Mapping<'static>> {
+        flash()?.map(self.at(offset, len)?, len)
+    }
+
+    /// Where `len` bytes at `offset` are in the flash.
+    fn at(&self, offset: usize, len: usize) -> Result<usize> {
+        match offset.checked_add(len) {
+            Some(end) if end <= self.size() => Ok(self.offset() + offset),
+            _ => Err(Error::InvalidArgument),
+        }
+    }
+}
+
+fn flash() -> Result<&'static SharedFlash> {
+    flash::boot().ok_or(Error::Unsupported)
 }
 
 /// A partition table as it is stored.

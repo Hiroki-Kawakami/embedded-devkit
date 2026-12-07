@@ -10,6 +10,7 @@ use devkit_core::claim::{Claim, Claims, InUse};
 use devkit_core::code;
 use devkit_core::platform::call_on;
 
+use crate::config;
 use crate::cores::core;
 pub use crate::regs::irq::Irq;
 
@@ -60,7 +61,7 @@ impl Interrupt {
         call_on(core, move || {
             nvic::disable(irq as usize);
             nvic::clear_pending(irq as usize);
-            nvic::set_priority(irq as usize, 0);
+            nvic::set_priority(irq as usize, DEFAULT_PRIORITY);
             unsafe { TABLE.set(irq as usize, entry) };
         });
         Ok(Self { irq, core, _claim: claim })
@@ -80,10 +81,18 @@ impl Interrupt {
         call_on(self.core, || nvic::disable(self.irq as usize));
     }
 
-    /// 0, the default, to 3. Handlers are preempted by interrupts of lower
-    /// numbers.
+    /// 0 to 3, 1 by default. Handlers are preempted by interrupts of lower
+    /// numbers. Those of 0 are also handled while the flash is written, if
+    /// their handlers are in RAM, with all they use; otherwise they wait.
     pub fn set_priority(&self, priority: u32) {
-        call_on(self.core, || nvic::set_priority(self.irq as usize, priority));
+        let irq = self.irq as usize;
+        if priority == TOP_PRIORITY && runs_from_flash() {
+            let handler = unsafe { *TABLE.0[irq].get() }.0.map(|(handler, _)| handler as usize);
+            if !handler.is_some_and(in_ram) {
+                devkit_log::error!("interrupt {irq} has its handler in flash, so it waits while the flash is written");
+            }
+        }
+        call_on(self.core, || nvic::set_priority(irq, priority));
     }
 
     /// Makes the interrupt happen, as soon as it is enabled.
@@ -100,6 +109,49 @@ impl Drop for Interrupt {
             unsafe { TABLE.set(self.irq as usize, Entry(None)) };
         });
     }
+}
+
+const TOP_PRIORITY: u32 = 0;
+const DEFAULT_PRIORITY: u32 = 1;
+
+fn in_ram(address: usize) -> bool {
+    !config::XIP.iter().any(|xip| xip.contains(&address))
+}
+
+/// Whether code runs in place from the flash, as it does with `xip`.
+pub(crate) fn runs_from_flash() -> bool {
+    !in_ram(runs_from_flash as fn() -> bool as usize)
+}
+
+/// See `Platform::hold_interrupts`. Debug builds call functions in flash even
+/// from code in RAM, so they hold all.
+pub(crate) fn hold() -> usize {
+    if !runs_from_flash() {
+        return 0;
+    }
+    let enabled = nvic::enabled();
+    let mut keep = 0;
+    let entries = [
+        __devkit_interrupt as fn(usize) as usize,
+        devkit_core::platform::switch as unsafe extern "C" fn(usize) -> usize as usize,
+    ];
+    if !cfg!(debug_assertions) && entries.into_iter().all(in_ram) {
+        for irq in (0..nvic::COUNT).filter(|irq| enabled & 1 << irq != 0) {
+            let handler = unsafe { *TABLE.0[irq].get() }.0.map(|(handler, _)| handler as usize);
+            if nvic::priority(irq) == TOP_PRIORITY && handler.is_some_and(in_ram) {
+                keep |= 1 << irq;
+            }
+        }
+    }
+    let held = enabled & !keep;
+    nvic::disable_mask(held);
+    held as usize
+}
+
+/// # Safety
+/// See `Platform::release_interrupts`.
+pub(crate) unsafe fn release(held: usize) {
+    unsafe { nvic::enable_mask(held as u32) };
 }
 
 #[code(kernel)]
