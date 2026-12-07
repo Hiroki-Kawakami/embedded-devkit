@@ -154,6 +154,11 @@ impl SharedFlash {
         self.flash.erase_size()
     }
 
+    /// What one program writes: writing within one page takes the time of one.
+    pub fn page_size(&self) -> usize {
+        self.flash.page_size()
+    }
+
     pub async fn read(&self, offset: usize, buf: &mut [u8]) -> Result<()> {
         self.check(offset, buf.len())?;
         let _operation = self.operation.lock_async().await;

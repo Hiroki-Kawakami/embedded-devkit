@@ -1,0 +1,12 @@
+default = "pico"
+partitions = [
+  { name = "nvs", type = "data", size = 0x6000 },
+  { name = "app", type = "app" },
+]
+
+[targets.pico]
+board = "pico"
+runner = "swd"
+
+[targets.xiao]
+board = "xiao_esp32c6"

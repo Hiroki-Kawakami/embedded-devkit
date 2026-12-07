@@ -250,3 +250,5 @@ repository.
 | writing 256 bytes to it | 0.88 ms, and 0.39 ms with `lrun` |
 | interrupts of 1 ms at priority 2, while erasing for 76 ms | none lost |
 | the same at priority 1 | 26 handled |
+| [`devkit-nvs`](../../nvs/README.md), 6 blocks of 4 KB, committing three keys of 4, 4 and 200 bytes each time | opening 5 ms, the first `get` of a block 0.9 ms, a commit 10.5 ms on average and 58 ms at most |
+| the same, reset 20 times at random moments while committing | all commits whole |

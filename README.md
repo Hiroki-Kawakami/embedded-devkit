@@ -131,6 +131,7 @@ Building `examples/hello` updates its own.
 | [`devkit-log`](crates/log/README.md) | logging |
 | [`devkit-macros`](crates/macros/README.md) | attribute macros |
 | [`devkit-boot`](crates/boot/README.md) | the part of bootloaders that is the same for all SoCs |
+| [`devkit-nvs`](crates/nvs/README.md) | keys and values kept in a partition of the flash |
 | [`arch-armv6m`](crates/arch/armv6m/README.md) | ARMv6-M: startup, interrupts, thread switching, atomics |
 | [`arch-rv32imac`](crates/arch/rv32imac/README.md) | RV32IMAC: startup, traps, thread switching |
 | [`driver-esp`](crates/driver/esp/README.md) | peripherals that Espressif's SoCs share |

@@ -378,3 +378,14 @@ On a Raspberry Pi Pico, whose flash is a W25Q16JV, with `flash-type = "w25q"`:
 | interrupts of 1 ms at priority 0, while erasing for 646 ms | none lost |
 | the same at priority 1 | 20 handled |
 | stack that writing with `block_on` adds to a thread | 0.6 KB, and 2.6 KB in a debug build |
+
+[`devkit-nvs`](../../nvs/README.md) in a partition of 6 blocks of 4 KB, committing
+three keys of 4, 4 and 200 bytes each time:
+
+| | |
+|---|---|
+| opening | 2 to 6 ms, and 40 to 47 ms after a reset during a compaction |
+| the first `get` of a block | 1.2 ms |
+| a commit, on average with compactions | 15 ms |
+| the longest commit, with a compaction | 107 ms |
+| 30 resets at random moments while committing | all commits whole |
