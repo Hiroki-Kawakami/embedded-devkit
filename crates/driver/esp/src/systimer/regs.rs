@@ -13,7 +13,7 @@ pub struct Systimer {
 }
 
 impl Systimer {
-    pub(super) const unsafe fn new(address: usize) -> Self { Self { address } }
+    pub const unsafe fn new(address: usize) -> Self { Self { address } }
 
     pub const fn conf(self) -> Reg<Conf, RW> { unsafe { Reg::new(self.address + 0x0) } }
     pub const fn unit_op(self, n: usize) -> Reg<UnitOp, RW> { assert!(n < 2); unsafe { Reg::new(self.address + 0x4 + n * 0x4) } }

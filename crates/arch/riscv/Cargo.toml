@@ -1,0 +1,13 @@
+[package]
+name = "arch-riscv"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+# Traps in the CLIC's mode, rather than the core's own interrupts.
+clic = []
+
+[dependencies]
+devkit-core = { path = "../../core" }

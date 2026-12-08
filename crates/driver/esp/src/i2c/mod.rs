@@ -211,9 +211,11 @@ impl Controller {
         if events & ARBITRATION_LOST_INT != 0 {
             Err(Error::ArbitrationLost)
         } else if events & NACK_INT != 0 {
-            // The byte that was not acknowledged has left the FIFO.
-            let sent = batch.tx - self.regs.sr().read().txfifo_cnt() as usize;
-            let address = batch.addresses[..batch.address_count].iter().any(|&(start, end)| start < sent && sent <= end);
+            // The command of the byte that was not acknowledged is the last one
+            // done. Not by how much has left the FIFO, which some controllers
+            // take the next byte from before the acknowledgement.
+            let failed = (0..batch.commands).rev().find(|&n| self.regs.comd(n).read().command_done());
+            let address = failed.is_some_and(|n| batch.address_commands & 1 << n != 0);
             Err(if address { Error::AddressNack } else { Error::DataNack })
         } else if events & TIMEOUT_INT != 0 {
             Err(Error::Timeout)
@@ -249,11 +251,9 @@ struct Cursor {
 struct Batch {
     reads: [(usize, usize, usize); COMMANDS],
     read_count: usize,
-    /// How many bytes it sends, and which of them address the target, as
-    /// counts of bytes before and after them.
-    tx: usize,
-    addresses: [(usize, usize); COMMANDS / 2],
-    address_count: usize,
+    /// How many commands it has, and those that address the target, as bits.
+    commands: usize,
+    address_commands: u32,
     last: bool,
 }
 
@@ -276,14 +276,8 @@ impl Cursor {
 
     /// Writes the commands and the bytes to send of the next batch.
     fn load(&mut self, regs: regs::I2c, operations: &mut [Operation<'_>]) -> Batch {
-        let mut batch = Batch {
-            reads: [(0, 0, 0); COMMANDS],
-            read_count: 0,
-            tx: 0,
-            addresses: [(0, 0); COMMANDS / 2],
-            address_count: 0,
-            last: false,
-        };
+        let mut batch =
+            Batch { reads: [(0, 0, 0); COMMANDS], read_count: 0, commands: 0, address_commands: 0, last: false };
         let mut commands = 0;
         let mut tx = 0;
         let mut rx = 0;
@@ -302,19 +296,18 @@ impl Cursor {
                 if commands + needed + 1 > COMMANDS || tx + len + 1 > FIFO_LEN {
                     break;
                 }
-                let start = tx;
                 command(&mut commands, RSTART << 11);
                 bytes[..len].iter().for_each(|&b| push(b));
+                batch.address_commands |= 1 << commands;
                 command(&mut commands, WRITE << 11 | ACK_CHECK | len as u32);
                 tx += len;
                 if let Some(byte) = read_again {
                     command(&mut commands, RSTART << 11);
                     push(byte);
+                    batch.address_commands |= 1 << commands;
                     command(&mut commands, WRITE << 11 | ACK_CHECK | 1);
                     tx += 1;
                 }
-                batch.addresses[batch.address_count] = (start, tx);
-                batch.address_count += 1;
                 self.addressed = true;
                 continue;
             }
@@ -365,9 +358,9 @@ impl Cursor {
                 }
             }
         }
-        batch.tx = tx;
         batch.last = self.op == operations.len();
         command(&mut commands, if batch.last { STOP << 11 } else { END << 11 });
+        batch.commands = commands;
         batch
     }
 }

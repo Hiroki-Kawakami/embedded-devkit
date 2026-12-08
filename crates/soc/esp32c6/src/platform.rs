@@ -14,7 +14,7 @@ use devkit_core::platform::Platform;
 
 use crate::interrupt::{Interrupt, Source};
 use crate::regs::{ASSIST_DEBUG, INTPRI, PCR};
-use crate::time;
+use crate::time::SYSTIMER;
 
 struct Esp32c6;
 
@@ -45,7 +45,7 @@ unsafe impl Platform for Esp32c6 {
     }
 
     fn now() -> u64 {
-        time::now()
+        SYSTIMER.now()
     }
 
     fn turn_off_interrupts() {
@@ -83,7 +83,7 @@ unsafe impl Platform for Esp32c6 {
     }
 
     fn set_alarm(time: u64) {
-        time::set_alarm(time);
+        SYSTIMER.set_alarm(0, time);
     }
 
     fn interrupt_core(_core: usize) {}
@@ -99,7 +99,7 @@ unsafe impl Platform for Esp32c6 {
     unsafe fn start() -> Range<usize> {
         let stack = (&raw const _stack_start).addr()..(&raw const _interrupt_stack_start).addr();
         start_stack_monitor();
-        time::init_alarm();
+        SYSTIMER.init_alarm(0);
         unsafe {
             thread::init(stack.clone());
             for (source, handler) in [
@@ -144,7 +144,7 @@ unsafe fn end_switch_request(_: *mut ()) {
 
 #[code(kernel)]
 unsafe fn alarm(_: *mut ()) {
-    time::clear_alarm();
+    SYSTIMER.clear_alarm(0);
     devkit_core::platform::alarm();
 }
 
@@ -173,7 +173,38 @@ fn start_stack_monitor() {
 #[unsafe(no_mangle)]
 fn __devkit_stack_limit(limit: usize) {
     ASSIST_DEBUG.core_0_sp_min().write(|w| w.set_core_0_sp_min(limit as u32));
+    ASSIST_DEBUG.core_0_intr_ena().modify(|w| w.set_core_0_sp_spill_min_ena(true));
 }
+
+/// Watching the stack pointer: SP_SPILL_MIN_ENA of the interrupt enable
+/// register, and the lowest stack pointer 0x38 after that.
+const MONITOR: usize = ASSIST_DEBUG.core_0_intr_ena().address();
+const MONITOR_ENA: usize = 1 << 8;
+const MONITOR_MIN: usize = 0x38;
+
+// For the arch's traps, while they move the stack pointer: they may only change
+// t0 and t2, return to t1, and `_on` takes the limit in t2.
+core::arch::global_asm!(
+    ".section .code.kernel.__devkit_stack_monitor, \"ax\"",
+    ".global __devkit_stack_monitor_off",
+    "__devkit_stack_monitor_off:",
+    "li t0, {monitor}",
+    "lw t2, 0(t0)",
+    "andi t2, t2, ~{ena}",
+    "sw t2, 0(t0)",
+    "jr t1",
+    ".global __devkit_stack_monitor_on",
+    "__devkit_stack_monitor_on:",
+    "li t0, {monitor}",
+    "sw t2, {min}(t0)",
+    "lw t2, 0(t0)",
+    "ori t2, t2, {ena}",
+    "sw t2, 0(t0)",
+    "jr t1",
+    monitor = const MONITOR,
+    ena = const MONITOR_ENA,
+    min = const MONITOR_MIN,
+);
 
 // Those of stacks are where they start to grow down from.
 unsafe extern "C" {

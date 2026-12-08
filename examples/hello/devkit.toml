@@ -6,3 +6,6 @@ runner = "swd"
 
 [targets.xiao]
 board = "xiao_esp32c6"
+
+[targets.tab5]
+board = "m5stack_tab5"

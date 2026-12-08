@@ -10,6 +10,8 @@ owns them; see [the shared IPs](../../../docs/architecture.md#shared-ips).
 | `uart` | UARTs, by polling or with buffers |
 | `usb_serial_jtag` | the serial port of the USB Serial/JTAG controller, for transmitting |
 | `i2c` | the I2C controller as a master |
+| `systimer` | the SYSTIMER: time, and alarms from its comparators |
+| `host.py` | the base of the `soc.py` of these SoCs: their image format and runners |
 
 ## Layout
 
@@ -20,15 +22,23 @@ such as an address or a signal number, comes from the SoC's crate.
 
 When a SoC comes whose peripheral has other registers, or behaves otherwise, the
 module gets a directory for each version, which SoCs choose with a cargo feature.
-There is only one version of each so far.
+Only `gpio` has several so far.
 
 ## GPIO
 
 `Gpio::new(Instance)` takes the addresses of the GPIO matrix and the IO MUX, the
 output signal through which software drives a pin, and the IO MUX function that
-connects a pin to the matrix. It covers pins 0 to 31: connecting them to the
+connects a pin to the matrix. It covers pins 0 to 63: connecting them to the
 matrix or to a function of the IO MUX, routing peripheral signals, pulls,
-open-drain outputs, levels and interrupts.
+open-drain outputs, levels and interrupts. Pins from 32 are in the second bank
+of the registers that have a bit for each pin.
+
+| feature | version | |
+|---|---|---|
+| `gpio-v1` | `v1` | up to 35 pins and 125 input signals, from the headers of the ESP32-C6 |
+| `gpio-v2` | `v2` | up to 57 pins and 256 input signals, whose registers start 4 bytes later, from those of the ESP32-P4 |
+
+The SoC enables exactly one.
 
 ## UART
 
@@ -101,5 +111,28 @@ each FIFO. The operations become:
 
 The task that awaits the transaction fills the FIFO and the commands, and copies
 what was read to the buffers after each batch. The interrupt only wakes it. A
-NACK is for the address if the byte that left the FIFO last was one of an
-address.
+NACK is for the address if the last command that the controller marked done is
+a WRITE of an address: that is the command of the byte that was not
+acknowledged, on the ESP32-C6 and the ESP32-P4 alike. What has left the FIFO
+does not tell, as the latter takes the next byte from it before the
+acknowledgement.
+
+## SYSTIMER
+
+`Systimer` counts with unit 0, which the SoC clocks at 16 MHz, in microseconds
+since it started. Each of the three comparators can be an alarm, which interrupts
+once at a time in microseconds, or as soon as it can if that has passed.
+
+## Runners
+
+`host.py` is the base class of the `soc.py` of these SoCs, which set the name of
+the chip for esptool, its ID in the image, and the revisions the image runs on.
+It makes the image of the boot ROM's format from the segments of an ELF file,
+writes the flash with esptool, and runs programs:
+
+- with `xip`, it writes the flash and resets the chip;
+- with `lrun`, it writes the partition table and the images of data partitions,
+  then has the boot ROM's download mode load the bootloader and the application
+  into RAM, as one image whose entry point is the bootloader's, with the
+  application's in `PRELOADED_ENTRY` ([booting](../../../docs/boot.md#boot-modes)).
+  A SoC can reject segments that the boot ROM cannot load there.

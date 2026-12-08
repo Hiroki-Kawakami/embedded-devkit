@@ -2,13 +2,20 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * The GPIO matrix and the IO MUX, for pins 0 to 31.
+ * The GPIO matrix and the IO MUX, of the generation that the SoC chooses with
+ * a feature, for pins 0 to 63.
  */
 
-#[rustfmt::skip]
-pub mod io_mux;
-#[rustfmt::skip]
-pub mod regs;
+#[cfg(feature = "gpio-v1")]
+pub mod v1;
+#[cfg(feature = "gpio-v1")]
+use v1 as generation;
+#[cfg(feature = "gpio-v2")]
+pub mod v2;
+#[cfg(feature = "gpio-v2")]
+use v2 as generation;
+
+use generation::{func_in_sel_cfg, io_mux, regs};
 
 /// Where the SoC has them, and what differs between SoCs.
 #[derive(Clone, Copy)]
@@ -41,6 +48,9 @@ pub enum Interrupt {
 
 /// The interrupt enable bit of the CPU.
 const CPU_INTERRUPT: u32 = 1;
+/// Pins 32 and above are in the second bank of the registers that have a bit
+/// for each pin.
+const BANK: usize = 32;
 
 #[derive(Clone, Copy)]
 pub struct Gpio {
@@ -91,7 +101,7 @@ impl Gpio {
     /// Makes the pin the source of the peripheral input `signal`, through the
     /// matrix.
     pub fn connect_input(&self, signal: usize, pin: usize) {
-        self.gpio.func_in_sel_cfg(signal).write(|w| {
+        func_in_sel_cfg(self.gpio, signal).write(|w| {
             w.set_func_in_sel(pin as u32);
             w.set_sig_in_sel(true);
         });
@@ -110,24 +120,29 @@ impl Gpio {
     }
 
     pub fn set_output_enable(&self, pin: usize, enable: bool) {
-        if enable {
-            self.gpio.enable_w1ts().write(|w| w.0 = 1 << pin);
-        } else {
-            self.gpio.enable_w1tc().write(|w| w.0 = 1 << pin);
+        let bit = 1 << (pin % BANK);
+        match (pin < BANK, enable) {
+            (true, true) => self.gpio.enable_w1ts().write(|w| w.0 = bit),
+            (true, false) => self.gpio.enable_w1tc().write(|w| w.0 = bit),
+            (false, true) => self.gpio.enable1_w1ts().write(|w| w.0 = bit),
+            (false, false) => self.gpio.enable1_w1tc().write(|w| w.0 = bit),
         }
     }
 
     pub fn set_level(&self, pin: usize, high: bool) {
-        if high {
-            self.gpio.out_w1ts().write(|w| w.0 = 1 << pin);
-        } else {
-            self.gpio.out_w1tc().write(|w| w.0 = 1 << pin);
+        let bit = 1 << (pin % BANK);
+        match (pin < BANK, high) {
+            (true, true) => self.gpio.out_w1ts().write(|w| w.0 = bit),
+            (true, false) => self.gpio.out_w1tc().write(|w| w.0 = bit),
+            (false, true) => self.gpio.out1_w1ts().write(|w| w.0 = bit),
+            (false, false) => self.gpio.out1_w1tc().write(|w| w.0 = bit),
         }
     }
 
     /// What the pad reads, whatever drives it.
     pub fn level(&self, pin: usize) -> bool {
-        self.gpio.r#in().read().0 & 1 << pin != 0
+        let bits = if pin < BANK { self.gpio.r#in().read().0 } else { self.gpio.in1().read().0 };
+        bits & 1 << (pin % BANK) != 0
     }
 
     /// Makes the pin interrupt on `interrupt`, or not at all, and clears what
@@ -141,11 +156,16 @@ impl Gpio {
     }
 
     /// The pins with an interrupt pending, as bits.
-    pub fn pending_interrupts(&self) -> u32 {
-        self.gpio.status().read().0
+    pub fn pending_interrupts(&self) -> u64 {
+        (self.gpio.status1().read().0 as u64) << BANK | self.gpio.status().read().0 as u64
     }
 
-    pub fn clear_interrupts(&self, pins: u32) {
-        self.gpio.status_w1tc().write(|w| w.0 = pins);
+    pub fn clear_interrupts(&self, pins: u64) {
+        if pins as u32 != 0 {
+            self.gpio.status_w1tc().write(|w| w.0 = pins as u32);
+        }
+        if (pins >> BANK) as u32 != 0 {
+            self.gpio.status1_w1tc().write(|w| w.0 = (pins >> BANK) as u32);
+        }
     }
 }

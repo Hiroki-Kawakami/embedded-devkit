@@ -17,7 +17,7 @@ KEYS = {
     "board": ({"soc", "has", "memory", "boot-mode", "config", "code"}, {"soc"}),
 }
 
-CODE_PLACES = ["normal", "ram"]
+NORMAL = "normal"
 # As devkit-macros makes it from the argument of `code`. It is part of a
 # pattern in the linker script.
 CODE_GROUP = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
@@ -60,6 +60,9 @@ class Resolved:
     # The groups of code that are copied from flash to `ram_code`.
     ram_code: Memory
     ram_groups: list
+    # The other places of `[code-memory]` that have groups: (name, memory,
+    # groups).
+    places: list
 
 
 def merge(soc, board):
@@ -124,9 +127,10 @@ def config_items(soc_name, soc, board_name, board):
     return items, values
 
 
-def resolve_code(layers):
-    """Where each group of code goes, by the last of `layers` that has it.
-    Applications have their own groups, so there is no list to check against."""
+def resolve_code(layers, allowed):
+    """Where each group of code goes, by the last of `layers` that has it, one
+    of `allowed`. Applications have their own groups, so there is no list to
+    check against."""
     places = {}
     for where, table in layers:
         for name, place in table.items():
@@ -134,8 +138,8 @@ def resolve_code(layers):
                 raise Error(f"{where} code `{name}`: expected lowercase words and digits, with `-` in between")
             if name in RESERVED_CODE_GROUPS:
                 raise Error(f"{where} code `{name}`: the name is reserved")
-            if place not in CODE_PLACES:
-                raise Error(f"{where} code `{name}` is `{place}`; expected one of {', '.join(CODE_PLACES)}")
+            if place not in allowed:
+                raise Error(f"{where} code `{name}` is `{place}`; expected one of {', '.join(allowed)}")
         places.update(table)
     return places
 
@@ -197,11 +201,13 @@ class Platform:
         bootloader = {}
         for name in ("flash", "sram"):
             table = soc["bootloader"][name]
-            check_keys(f"bootloader `{name}`", table, {"offset", "length"}, required={"offset", "length"})
-            whole = find("bootloader", name)
+            check_keys(f"bootloader `{name}`", table, {"memory", "offset", "length"}, required={"offset", "length"})
+            whole = find("bootloader", table.get("memory", name))
             if table["offset"] + table["length"] > whole.length:
-                raise Error(f"bootloader `{name}` does not fit in memory `{name}`")
-            bootloader[name] = Memory(name, whole.origin + table["offset"], table["length"], whole.xip)
+                raise Error(f"bootloader `{name}` does not fit in memory `{whole.name}`")
+            bootloader[name] = Memory(whole.name, whole.origin + table["offset"], table["length"], whole.xip)
+        if bootloader["flash"].name != "flash":
+            raise Error("bootloader `flash` has to be in memory `flash`")
         flash = memory["flash"]
         partition_table = Memory("flash", flash.origin + soc["bootloader"]["partition-table"], partitions.TABLE_SIZE,
                                  flash.xip)
@@ -224,23 +230,33 @@ class Platform:
         if data.xip:
             raise Error(f"{where}: memory `{data.name}` is not writable")
 
-        check_keys("code-memory", soc["code-memory"], {"ram"}, required={"ram"})
-        ram_code = find("code-memory", soc["code-memory"]["ram"])
-        if ram_code.xip:
-            raise Error(f"code-memory: memory `{ram_code.name}` is not writable")
+        code_memory = soc["code-memory"]
+        check_keys("code-memory", code_memory, set(code_memory), required={"ram"})
+        memories = {}
+        for place, name in code_memory.items():
+            if place == NORMAL:
+                raise Error(f"code-memory `{place}`: the name is reserved")
+            memories[place] = find("code-memory", name)
+            if memories[place].xip:
+                raise Error(f"code-memory: memory `{name}` is not writable")
         places = resolve_code([
             (f"soc `{soc_name}`", soc["code"]),
             (f"board `{board_name}`", board.get("code", {})),
             ("target", target.code),
-        ])
+        ], [NORMAL, *code_memory])
         # Otherwise, all code is in RAM anyway.
         ram_groups = ["ram", *sorted(n for n, place in places.items() if place == "ram")] if code.xip else []
+        other_places = []
+        for place in code_memory:
+            groups = sorted(n for n, p in places.items() if p == place)
+            if place != "ram" and groups:
+                other_places.append((place, memories[place], groups))
 
         choices = [name for name, item in items.items() if item.get("type") != "int"]
         return Resolved(arch_name, soc_name, board_name, self.load("arch", arch_name), has, memory,
                         bootloader["flash"], bootloader["sram"], partition_table, parts, app_flash, code, data,
                         config, choices,
-                        ram_code, ram_groups)
+                        memories["ram"], ram_groups, other_places)
 
     def check_cfgs(self):
         """`--check-cfg` values covering every arch, soc and board, so code for

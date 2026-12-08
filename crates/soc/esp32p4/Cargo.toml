@@ -1,0 +1,12 @@
+[package]
+name = "soc-esp32p4"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+arch-rv32imafc = { path = "../../arch/rv32imafc", features = ["clic"] }
+devkit-core = { path = "../../core" }
+devkit-log = { path = "../../log" }
+driver-esp = { path = "../../driver/esp", features = ["gpio-v2"] }

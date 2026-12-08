@@ -1,0 +1,93 @@
+# arch-riscv
+
+What all RISC-V cores have in common, in machine mode. The arch crates of each
+ISA, such as [`arch-rv32imac`](../rv32imac/README.md), re-export it and name the
+target. What the ISA has, such as the F extension, comes from the target's
+features. What a SoC chooses beyond its ISA is a cargo feature:
+
+| feature | |
+|---|---|
+| `clic` | traps in the mode of the CLIC rather than of the core's own interrupts |
+
+Nothing here is specific to a vendor. Registers are saved with the width of the
+target's, so that 64-bit cores can use the same code.
+
+| | |
+|---|---|
+| `lib.rs` | `Reset` |
+| `interrupt` | `mstatus.MIE` |
+| `thread` | traps, switching threads, the FPU's registers and reporting faults |
+| `link.x` | the layout of sections, with `memory.x`, `code.x`, `places.x` and `copy.x` [of the target](../../../docs/configuration.md#from-settings-to-code) |
+
+## What the SoC's crate defines
+
+| | |
+|---|---|
+| `__devkit_interrupt(irq)` | handles CPU interrupt `irq`: the interrupt's number in `mcause` |
+| `__devkit_stack_limit(limit)` | from now on, makes the stack pointer going below `limit` interrupt |
+| `__devkit_stack_monitor_off`, `__devkit_stack_monitor_on` | stop and start watching the stack pointer, while traps move it; in assembly, called with `jal t1`, changing only t0 and t2. `_on` takes the limit in t2 |
+
+It calls `thread::init` on each hart when it starts, and the rest of `thread` to
+implement [`Platform`](../../core/README.md#platform). The interrupt controller is
+the SoC's: it has to make an interrupt for a switch whenever
+`thread::request_switch` is called outside of a trap.
+
+## Start
+
+`Reset` turns interrupts off, lets threads use the FPU if there is one, sets the
+stack pointer, clears `.bss`, and copies what the copy table lists: `.data`, the
+[code for RAM](../../../docs/code-placement.md) and that of the other places.
+Then it points `mscratch` to the first hart's state for traps, and calls
+`__devkit_start`. It is in assembly, as Rust code may access memory that is not
+initialized yet.
+
+The stacks are at the end of RAM: first the one of `main`, then the one for
+interrupts. The heap is what is left between them and `.bss`. The linker fails if
+that is less than the smallest heap.
+
+## Traps
+
+Each hart has a state for traps, which `mscratch` always points to: the end of
+its stack for interrupts, whether a trap is being handled, room for three
+registers, and the limit of the stack of the thread that runs. A trap moves the
+stack pointer to the stack for interrupts, so that all registers and `mepc` are
+saved there, never on the thread's. A trap while one is handled is a fault in a
+handler, which saves them on the stack in use.
+
+The stack pointer only moves between stacks while the SoC's monitor of it is
+off: a trap stops it first, the handler starts it with the limit of the stack for
+interrupts, and the return stops it again, moves back to the thread's stack and
+starts it with that stack's limit. Otherwise, a stack for interrupts below the
+thread's would look like an overflow as the stack pointer moves.
+
+With `clic`, `mtvec` points to one vector, to which all traps go. Otherwise it
+points to 32 vectors, which all lead to the same code. Exceptions, and traps in
+handlers, are reported as faults, with the cause and the registers. Interrupts go
+to `__devkit_interrupt`.
+
+A switch copies the saved registers to the thread's stack, below its stack
+pointer, gives that to the kernel's `switch`, and copies those of the next
+thread back. That takes 128 bytes of the thread's stack, or 144 with an FPU,
+which the arch checks for first. Traps return with `mret` in machine mode, with
+interrupts on.
+
+The vectors and the code of traps are in the `kernel` group, so that they run
+from RAM by default.
+
+## FPU
+
+With the F extension, handlers run with the FPU off (`mstatus.FS` is Off), so a
+handler that uses it faults. A thread's state of the FPU comes back when the trap
+returns.
+
+`init_context` keeps the end of each thread's stack for its FPU registers, 144
+bytes. A switch saves them there only if the thread changed them (`FS` is Dirty),
+and restores those of the next thread if it ever used the FPU (`FS` is Clean). A
+thread that never used it costs nothing. The main thread keeps them in a static,
+and the idle loops have none, as they do not use the FPU.
+
+## Harts
+
+`thread` keeps its state for up to 8 harts, by `mhartid`. A hart that has just
+started runs on its stack for interrupts until `leave_interrupt_stack`, which
+moves to the stack of its first thread and only then sets that stack's limit.

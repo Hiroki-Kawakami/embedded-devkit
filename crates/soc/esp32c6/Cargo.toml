@@ -9,4 +9,4 @@ publish = false
 arch-rv32imac = { path = "../../arch/rv32imac" }
 devkit-core = { path = "../../core" }
 devkit-log = { path = "../../log" }
-driver-esp = { path = "../../driver/esp" }
+driver-esp = { path = "../../driver/esp", features = ["gpio-v1"] }

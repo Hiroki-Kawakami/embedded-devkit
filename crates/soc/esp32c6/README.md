@@ -53,12 +53,13 @@ specific to this SoC and may change.
 | Flash | `0x42000000` | set by the board |
 | Bootloader in flash | `0x42000000` | 60 KB |
 | [Partition table](../../../docs/partitions.md) | `0x4200f000` | 4 KB |
-| Bootloader in SRAM, while it runs | `0x4086ad08` | 78.3 KB |
+| Bootloader in SRAM, while it runs | `0x40866d08` | 16 KB |
 
 Above `0x4087e610`, the boot ROM keeps its `.bss` and `.data`, which its
-functions need, so nothing else uses it. The bootloader's part of SRAM is also
-where the boot ROM's download mode keeps its buffers and stack, so `lrun`
-programs have to end before it, whichever way they are loaded.
+functions need, so nothing else uses it. From `0x4086ad08`, its download mode
+keeps its buffers and stack, so nothing is loaded there; the bootloader is just
+below. `lrun` programs have to end before the bootloader, whichever way they are
+loaded.
 
 The MMU maps the flash in pages of 64 KB, each at its own offset from
 `0x42000000`. Code and data read the same addresses. Partitions start at
@@ -76,8 +77,10 @@ be reached through: esptool resets the chip into the boot ROM's download mode
 with DTR and RTS. An application that turns the controller off, or uses its pins
 for something else, needs the BOOT button held at reset instead.
 
-With `lrun`, the boot ROM loads the program and starts it, without the
-bootloader. esptool leaves the port without resetting the chip then. Closing it
+With `lrun`, the boot ROM loads the program along with the bootloader, which
+starts it ([booting](../../../docs/boot.md#boot-modes)). The runners of all
+Espressif SoCs are in [`driver-esp`](../../driver/esp/README.md#runners). esptool
+leaves the port without resetting the chip then. Closing it
 with both DTR and RTS low would still reset it, so the runner gives esptool a
 reset sequence that ends with both high.
 
@@ -93,11 +96,12 @@ ELF file. The bootloader
 
 1. stops the watchdogs that the boot ROM started, and makes the super watchdog,
    which cannot be stopped, feed itself,
-2. maps all of the flash with the boot ROM's cache functions,
-3. loads the application with [`devkit-boot`](../../boot/README.md).
+2. starts the application if the runner loaded it along with the bootloader,
+3. maps all of the flash with the boot ROM's cache functions,
+4. loads the application with [`devkit-boot`](../../boot/README.md).
 
-`soc::init()` stops the watchdogs again, as `lrun` programs do not pass through
-the bootloader. For `lrun`, it also sets up the flash with the boot ROM's
+`soc::init()` stops the watchdogs again, as a debugger may start a program
+without the bootloader. For `lrun`, it also sets up the flash with the boot ROM's
 `esp_rom_spiflash_attach`, for slow reads, and maps it, which the download mode
 does not.
 
@@ -110,7 +114,8 @@ boot ROM, the clock is left alone. UARTs and I2C are clocked from the 40 MHz
 crystal, so their speeds do not depend on the core's clock.
 
 `Instant` is unit 0 of the SYSTIMER, which counts at 16 MHz, from the crystal,
-since the chip started. Comparator 0 is the kernel's alarm.
+since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
+[`driver-esp`](../../driver/esp/README.md#systimer)'s.
 
 ## Interrupts
 
@@ -134,7 +139,9 @@ Instead of making the first 32 bytes of a stack inaccessible, the Assist Debug
 module interrupts when the stack pointer goes below them. That also finds frames
 that skip the guard. Traps switch to the stack for interrupts before they save
 anything, so a thread's registers only go on its own stack when it is switched
-away from. The arch checks that there is room for them then.
+away from. The arch checks that there is room for them then. The arch turns the
+monitor off while it moves the stack pointer between stacks, with
+`__devkit_stack_monitor_off` and `_on` of this crate.
 
 ## GPIO
 
@@ -181,8 +188,9 @@ controller; there is no target mode.
 - **Dropping** a transaction stops the controller.
 
 How [`driver-esp`](../../driver/esp/README.md#i2c) cuts a transaction into the
-controller's commands is described there. Transfers to a target that answers,
-and data that is not acknowledged, have not been tested on hardware yet.
+controller's commands is described there. Transfers to a target that answers
+have been tested on the [ESP32-P4](../esp32p4/README.md#i2c), whose controller is
+the same. Data that is not acknowledged has not been tested on either.
 
 ## UART
 

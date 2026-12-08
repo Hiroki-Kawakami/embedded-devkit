@@ -14,6 +14,22 @@ use core::ops::Range;
 const MAGIC: u32 = u32::from_le_bytes(*b"DKIM");
 const MAX_SEGMENTS: usize = 20;
 
+/// The entry point of an application that was loaded into RAM along with the
+/// bootloader, which the CLI writes into the bootloader's image; 0 in the one
+/// stored in the flash. In `.data`, which has its initial value in the image,
+/// unlike `.bss`.
+#[unsafe(no_mangle)]
+#[cfg_attr(target_os = "none", unsafe(link_section = ".data.devkit_preloaded"))]
+static PRELOADED_ENTRY: u32 = 0;
+
+/// The entry point of the application, if it was loaded along with the
+/// bootloader rather than to be loaded from the flash.
+pub fn preloaded() -> Option<usize> {
+    // Volatile, or the compiler would take the value it was given here.
+    let entry = unsafe { (&raw const PRELOADED_ENTRY).read_volatile() };
+    (entry != 0).then_some(entry as usize)
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Header {

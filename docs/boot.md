@@ -26,6 +26,13 @@ it. The bootloader does not know about it: it runs in place what is in memory
 for that, and copies the rest to where it belongs. As the program of `lrun` is
 linked to SRAM, a debugger can also load it there directly.
 
+A runner may also load the application into RAM along with the bootloader, which
+then sets up the chip as for a start from flash, and starts it without reading
+the flash. The CLI writes the application's entry point into the initial value
+of `PRELOADED_ENTRY` in the bootloader's image that it loads; the one stored in
+the flash has 0, so a later reset starts from the flash again. The README of
+each SoC tells which runners do this.
+
 ## Application image
 
 `tools/devkit_cli/image.py` makes the image from the segments of the ELF, and
@@ -101,7 +108,8 @@ in assembly, as Rust code may already use memory that is not initialized. It
 
 1. sets the stack pointer, and what the arch needs for interrupts, as a debugger
    or bootloader may have left something else,
-2. clears `.bss`, and copies `.data` and `.ram_code`,
+2. clears `.bss`, and copies `.data`, `.ram_code` and the code of other
+   [places](code-placement.md),
 3. calls `__devkit_start`, where
    [the application starts](architecture.md#start-of-an-application).
 

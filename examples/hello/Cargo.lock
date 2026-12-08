@@ -10,10 +10,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "arch-rv32imac"
+name = "arch-riscv"
 version = "0.1.0"
 dependencies = [
  "devkit-core",
+]
+
+[[package]]
+name = "arch-rv32imac"
+version = "0.1.0"
+dependencies = [
+ "arch-riscv",
+]
+
+[[package]]
+name = "arch-rv32imafc"
+version = "0.1.0"
+dependencies = [
+ "arch-riscv",
+]
+
+[[package]]
+name = "board-m5stack-tab5"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+ "devkit-log",
+ "soc-esp32p4",
 ]
 
 [[package]]
@@ -43,11 +66,14 @@ version = "0.1.0"
 dependencies = [
  "arch-armv6m",
  "arch-rv32imac",
+ "arch-rv32imafc",
+ "board-m5stack-tab5",
  "board-pico",
  "board-xiao-esp32c6",
  "devkit-core",
  "devkit-log",
  "soc-esp32c6",
+ "soc-esp32p4",
  "soc-rp2040",
 ]
 
@@ -101,6 +127,16 @@ name = "soc-esp32c6"
 version = "0.1.0"
 dependencies = [
  "arch-rv32imac",
+ "devkit-core",
+ "devkit-log",
+ "driver-esp",
+]
+
+[[package]]
+name = "soc-esp32p4"
+version = "0.1.0"
+dependencies = [
+ "arch-rv32imafc",
  "devkit-core",
  "devkit-log",
  "driver-esp",

@@ -26,10 +26,10 @@ The CLI rejects keys that it does not know, in these files and in `devkit.toml`.
 | `host-tools` | the tools its runners need, as `nix/lib.nix` names them (optional) |
 | `[memory]` | its memories |
 | `[boot-mode]` | its [boot modes](boot.md#boot-modes) |
-| `[bootloader]` | which parts of `flash` and `sram` the bootloader takes: where it is stored, and what it uses while it runs; and `partition-table`, the offset of the [partition table](partitions.md) in the flash, within the bootloader's part |
+| `[bootloader]` | which parts of the flash and of RAM the bootloader takes: `flash`, where it is stored, and `sram`, what it uses while it runs, each an `offset` and a `length` in the memory of the same name, or in the one that `memory` names; and `partition-table`, the offset of the [partition table](partitions.md) in the flash, within the bootloader's part |
 | `[partition-align]` | the alignment of partitions of the types `app` and `data` |
 | `[config]` | its settings |
-| `[code-memory]` | which memory `ram` is in `[code]` |
+| `[code-memory]` | which memory `ram` is in `[code]`, and other places for code, each named after the memory it is in |
 | `[code]` | [where groups of code go](code-placement.md) by default |
 
 ### `board.toml`
@@ -133,7 +133,9 @@ other targets causes no warnings, but misspelled names and values do.
 Integers are constants of the SoC's crate: `devkit::soc::config::SYS_CLOCK_HZ`.
 Choices of integers are both: `#[cfg(devkit_cores = "2")]` and
 `devkit::soc::config::CORES`. The module also has `FLASH`, `PARTITION_TABLE`,
-`BOOTLOADER_FLASH`, `BOOTLOADER_SRAM`, `XIP` and `RAM`, which are address ranges.
+`BOOTLOADER_FLASH`, `BOOTLOADER_SRAM`, `XIP` and `RAM`, which are address ranges,
+and `memory`, with the range of each memory under its name, with `_` for `-`:
+`config::memory::SRAM`.
 
 Unit tests on the host run without the CLI, so without these cfgs.
 
@@ -147,14 +149,18 @@ arch.toml, soc.toml, board.toml, devkit.toml
         memory.x    the memories, their roles, the sizes of the stacks and the smallest heap,
                     and the address of the partition table
         code.x      the sections of the groups in RAM
+        places.x    the output sections of the other places for code
+        copy.x      their entries in the table of what the startup code copies
         config.rs   the constants
           | build.rs of the SoC's crate, which finds them by $DEVKIT_GENERATED
-          +-> OUT_DIR: link.x of the arch includes memory.x and code.x,
+          +-> OUT_DIR: link.x of the arch includes the linker scripts,
                        and the crate includes config.rs as `config`
 ```
 
 The application and the bootloader are linked to different memories. They have
-separate files, and `code.x` of the bootloader is always empty.
+separate files, and the bootloader's have no groups in RAM or other places. An
+arch whose linker script has no other places does not include `places.x` and
+`copy.x`. In linker scripts, memories have `_` for `-`.
 
 A file whose contents stay the same is not written again. Cargo rebuilds the
 SoC's crate if one changes, then the crates that depend on it, and links again.

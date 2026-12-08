@@ -113,13 +113,18 @@ class Soc:
         raise NotImplementedError
 
 
+def load_file(path, name):
+    """The Python module at `path`, for host code that SoCs share."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def load(settings):
     """The soc class of the target, for `settings`."""
     name = settings.resolved.soc_name
     path = settings.platform.crates() / "soc" / name / "soc.py"
     if not path.is_file():
         raise Error(f"soc `{name}` has no runners ({path} not found)")
-    spec = importlib.util.spec_from_file_location(f"devkit_soc_{name}", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.SOC(settings)
+    return load_file(path, f"devkit_soc_{name}").SOC(settings)

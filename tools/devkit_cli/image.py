@@ -10,6 +10,7 @@ HEADER_SIZE = 256
 MAGIC = b"DKIM"
 MAX_SEGMENTS = 20
 PT_LOAD = 1
+SHT_SYMTAB = 2
 
 
 @dataclass(frozen=True)
@@ -30,14 +31,52 @@ class Elf:
         data = Path(path).read_bytes()
         if len(data) < 52 or data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
             raise Error(f"{path}: not a 32-bit little-endian ELF")
-        self.entry, phoff = struct.unpack_from("<II", data, 0x18)
+        self.path = path
+        self.data = data
+        self.entry, phoff, self.shoff = struct.unpack_from("<III", data, 0x18)
         phentsize, phnum = struct.unpack_from("<HH", data, 0x2a)
         self.segments = []
+        # Where each loaded part is in the program, as (virtual address,
+        # segment, offset in it).
+        self.loaded = []
         for i in range(phnum):
-            kind, offset, _, paddr, filesz = struct.unpack_from("<IIIII", data, phoff + i * phentsize)
+            kind, offset, vaddr, paddr, filesz = struct.unpack_from("<IIIII", data, phoff + i * phentsize)
             if kind == PT_LOAD and filesz:
-                self.segments.append(Segment(paddr, data[offset:offset + filesz]))
+                segment = Segment(paddr, data[offset:offset + filesz])
+                self.segments.append(segment)
+                self.loaded.append((vaddr, segment))
         self.segments.sort(key=lambda s: s.address)
+
+    def symbol(self, name):
+        """The address of the symbol `name`."""
+        data = self.data
+        shentsize, shnum = struct.unpack_from("<HH", data, 0x2e)
+        for i in range(shnum):
+            _, kind, _, _, offset, size, link, _, _, entsize = struct.unpack_from("<IIIIIIIIII", data, self.shoff + i * shentsize)
+            if kind != SHT_SYMTAB:
+                continue
+            strings = struct.unpack_from("<IIIIII", data, self.shoff + link * shentsize)[4]
+            for entry in range(offset, offset + size, entsize):
+                name_offset, value = struct.unpack_from("<II", data, entry)
+                end = data.index(b"\0", strings + name_offset)
+                if data[strings + name_offset:end].decode() == name:
+                    return value
+        raise Error(f"{self.path}: no symbol `{name}`")
+
+    def with_word(self, name, value):
+        """The segments, with `value` as the initial value of the 32-bit
+        variable `name`."""
+        address = self.symbol(name)
+        segments = []
+        for segment in self.segments:
+            vaddr = next(v for v, s in self.loaded if s is segment)
+            if vaddr <= address and address + 4 <= vaddr + len(segment.data):
+                at = address - vaddr
+                segment = Segment(segment.address, segment.data[:at] + struct.pack("<I", value) + segment.data[at + 4:])
+            segments.append(segment)
+        if segments == self.segments:
+            raise Error(f"{self.path}: `{name}` has no initial value in the file")
+        return segments
 
 
 def app_image(elf, resolved):

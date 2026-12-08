@@ -38,7 +38,7 @@ no circular dependency:
 | from | to | what |
 |---|---|---|
 | `devkit-core` | SoC | the `Platform` trait, which `devkit_core::platform!` implements as `__devkit_*` functions |
-| arch | SoC | handling an interrupt (`__devkit_interrupt`), and the lock of atomics if the arch needs one |
+| arch | SoC | handling an interrupt (`__devkit_interrupt`), the lock of atomics if the arch needs one, and what the arch's README lists, such as the guard of stacks |
 | arch | application | the entry point (`__devkit_start`), which `entry!` and `raw_entry!` define |
 
 `devkit-log` depends on no other crate, so that any can log. The board registers
@@ -65,9 +65,11 @@ its output at run time.
 - **Registers** have the same interface on all SoCs, that of
   `devkit_core::reg`: `UART0.cr().modify(|w| w.set_uarten(true))`. The
   definitions are in `src/regs/` of the SoC's crate and cover all its
-  peripherals. They are generated once from what the vendor publishes, and
-  committed. The header of each file tells the source and its license. The
-  generators are not kept.
+  peripherals, except those of shared IPs, which are in their driver. A SoC
+  whose revisions differ has a directory in `src/regs/` for each, which its
+  setting `revision` chooses. They are generated once from what the vendor
+  publishes, and committed. The header of each file tells the source and its
+  license. The generators are not kept.
 - **Clocks** are set up wherever it suits the SoC.
 - **Drivers** use the hardware through [the HAL](../crates/core/README.md#hal),
   `devkit_core::hal`, rather than a SoC's crate. It has a trait for each
@@ -83,7 +85,10 @@ does, and its state. The SoC's crate has what is specific to the chip: the
 address, claiming it, its pins, resets, clocks and registering its interrupt. It
 gives the driver what it needs as values, and its own types keep their API while
 the driver does the work. A SoC's bus features, such as atomic set and clear
-aliases, are not used in drivers.
+aliases, are not used in drivers. Where SoCs have different versions of an IP,
+the driver has a module for each, which the SoC chooses with a cargo feature.
+Host code that SoCs share, such as for their runners, is in the driver's
+directory, and their `soc.py` loads it.
 
 ## Devices
 
@@ -169,7 +174,9 @@ A SoC with several archs cannot be built yet: the CLI takes exactly one.
 
 1. Add `crates/arch/<name>` with an `arch.toml` and a crate `arch-<name>`. It
    has the linker script, which includes `memory.x` and `code.x`, and the
-   startup code, which also copies the code for RAM.
+   startup code, which also copies the code for RAM. An arch of an ISA whose
+   family has a common crate, as `arch-riscv`, only re-exports that and names
+   the target.
 2. If it uses the nightly and an upstream target, update the
    [pinned files](toolchain.md#updating-the-nightly), which are only those of
    the targets in use.

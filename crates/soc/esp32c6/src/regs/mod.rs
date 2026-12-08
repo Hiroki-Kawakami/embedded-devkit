@@ -106,8 +106,6 @@ pub mod spi;
 #[rustfmt::skip]
 pub mod spi_mem;
 #[rustfmt::skip]
-pub mod systimer;
-#[rustfmt::skip]
 pub mod tee;
 #[rustfmt::skip]
 pub mod timer_group;
@@ -168,7 +166,6 @@ pub const SOC_ETM: soc_etm::SocEtm = unsafe { soc_etm::SocEtm::new(0x6001_3000) 
 pub const SPI0: spi_mem::SpiMem = unsafe { spi_mem::SpiMem::new(0x6000_2000) };
 pub const SPI1: spi_mem::SpiMem = unsafe { spi_mem::SpiMem::new(0x6000_3000) };
 pub const SPI2: spi::Spi = unsafe { spi::Spi::new(0x6008_1000) };
-pub const SYSTIMER: systimer::Systimer = unsafe { systimer::Systimer::new(0x6000_a000) };
 pub const TEE: tee::Tee = unsafe { tee::Tee::new(0x6009_8000) };
 pub const TIMG0: timer_group::TimerGroup = unsafe { timer_group::TimerGroup::new(0x6000_8000) };
 pub const TIMG1: timer_group::TimerGroup = unsafe { timer_group::TimerGroup::new(0x6000_9000) };

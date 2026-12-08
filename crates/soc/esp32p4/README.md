@@ -1,0 +1,223 @@
+# soc-esp32p4
+
+ESP32-P4: two RISC-V cores (RV32IMAFC) at 360 MHz, 768 KB of L2MEM, part of
+which is the L2 cache, 8 KB of TCM, and flash that the cache maps. Revisions
+before 3 differ from later ones in many registers, and need programs of their
+own; only those before 3 are supported so far. The LP core, PSRAM and the
+multimedia peripherals are not used yet. The bootloader is in
+[`boot`](boot/README.md). Peripherals that other Espressif SoCs share are in
+[`driver-esp`](../../driver/esp/README.md); this crate gives them addresses,
+clocks, pins and interrupts.
+
+## Support
+
+| | | |
+|---|---|---|
+| Clocks | no | the boot ROM runs the cores at 360 MHz from the CPLL, which is kept |
+| Threads | yes | two cores |
+| Time | yes | `Instant`; there is no API for the comparators that the kernel does not use |
+| Interrupts | yes | `interrupt::Interrupt`, on either core |
+| Stack guards | yes | by the stack pointer monitor of the Assist Debug module |
+| GPIO | yes | see [GPIO](#gpio); pins 0 to 54 |
+| I2C | partly | see [I2C](#i2c); I2C0 as a master, without DMA |
+| UART | partly | see [UART](#uart); UART0 and UART1, no DMA, flow control or other formats than 8N1 |
+| USB Serial/JTAG | partly | transmitting on its serial port, for consoles |
+| Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
+| TCM | yes | for [code](#code-placement) |
+| PSRAM, LP core, LP memory | no | |
+| DMA, SPI, MIPI DSI and CSI, PPA, JPEG, H.264 and others | no | |
+| Low-power modes | no | an idle core waits for interrupts (WFI) |
+
+`regs` defines the registers of the peripherals that this crate controls itself
+or does not support yet, of the revision of the target, in `regs/v1/`; those of
+`driver-esp` are there. GPIO and I2C implement the traits of
+[the HAL](../../core/README.md#hal); the rest of the APIs here are specific to
+this SoC and may change.
+
+## Settings
+
+| `config` | values | default | |
+|---|---|---|---|
+| `revision` | `v1` | `v1` | the revision of the chip: `v1` is those before 3 |
+| `boot-mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
+| `cores` | 1, 2 | 2 | |
+| `main-stack-size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
+| `interrupt-stack-size` | 512 to 65536 | 2048 | the stack for interrupts of each core, in bytes |
+| `flash-type` | `generic` | `generic` | the flash is read as the boot ROM set it up |
+| `cpu-clock-hz` | 360000000 | 360000000 | the clock of the cores |
+
+| `code` | default | |
+|---|---|---|
+| `kernel` | `ram` | see [code placement](../../../docs/code-placement.md) |
+| `uart-isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
+
+## Memory
+
+| | address | size |
+|---|---|---|
+| SRAM (`sram`) | `0x4ff40000` | 384 KB, up to `0x4ffa0000` |
+| SRAM (`sram-low`) | `0x4ff00000` | 254.9 KB, up to `0x4ff3fba4` |
+| TCM (`tcm`) | `0x30100000` | 8 KB |
+| Flash | `0x40000000` | set by the board |
+| Bootloader in flash | `0x40002000` | 52 KB |
+| [Partition table](../../../docs/partitions.md) | `0x4000f000` | 4 KB |
+| Bootloader in SRAM, while it runs | `0x4ff00000` | 64 KB |
+
+L2MEM is `0x4ff00000` to `0x4ffc0000`. The L2 cache takes its end: 256 KB after
+a reset, which the bootloader makes 128 KB, so that `sram` ends at
+`0x4ffa0000`. Between the two parts, the boot ROM keeps data that its functions
+need, from `0x4ff3fba4`, so nothing else uses it. Below that, from
+`0x4ff296b8`, its download mode keeps its buffers and stacks, so nothing is
+loaded there.
+
+Programs are linked to `sram`. After `.bss`, the rest of it except for the two
+stacks is the heap, and `sram-low` is added to it, where the bootloader was. Both
+have `DEFAULT`, `INTERNAL` and `DMA`, with cache lines of 64 bytes, as L2MEM is
+read and written through the L1 data cache. Core 1 starts on the boot ROM's stack
+at the end of `sram-low`, so that part is only added once it runs on its own.
+
+The MMU maps the flash in pages of 64 KB, each at its own offset from
+`0x40000000`. Code and data read the same addresses. Partitions start at
+`0x40010000`. Those of the application are aligned to pages, and others to 4 KB.
+
+## Runners
+
+| | `devkit flash` | `devkit run` |
+|---|---|---|
+| `usb` (default) | writes the flash with esptool | also resets the chip; with `lrun`, loads SRAM instead |
+
+They are those of [`driver-esp`](../../driver/esp/README.md#runners), through the
+USB Serial/JTAG controller. With `lrun`, the boot ROM loads the bootloader and
+the program, which has to end before `0x4ff80000`: until the bootloader makes it
+smaller, the L2 cache is there. Programs started from the flash with `lrun`, which
+the bootloader loads, may use all of `sram`.
+
+## Boot
+
+The boot ROM loads the bootloader from `0x2000` of the flash into SRAM, as an image
+of the boot ROM's format: a header for chip 18, revisions 0.0 to 1.99 and DIO at
+40 MHz, the segments, a checksum and a SHA-256 hash. The bootloader
+
+1. stops the watchdogs that the boot ROM started, and makes the super watchdog,
+   which cannot be stopped, feed itself,
+2. makes the L2 cache 128 KB,
+3. starts the application if the runner loaded it along with the bootloader,
+4. maps all of the flash with the boot ROM's cache functions,
+5. loads the application with [`devkit-boot`](../../boot/README.md), writes back
+   the L1 data cache and invalidates the instruction caches, so that the cores
+   run what was copied.
+
+`soc::init()` does the same for what `Reset` copied, then stops the watchdogs
+again, as a debugger may start a program without the bootloader. For `lrun`, it
+also sets up the flash with the boot ROM's functions, for slow reads, and maps
+it, which the download mode does not.
+
+## Cores
+
+Core 1 waits in the boot ROM for an address to jump to, which the boot ROM only
+reads as the core leaves its reset. The kernel starts it by writing its entry
+there, resetting it again, and letting it run. It then sets up its own
+interrupts, alarm and stack guard.
+
+A critical section turns the interrupts of its core off and takes a lock in
+SRAM, with the atomics of the cores.
+
+## Clocks and time
+
+The boot ROM runs the cores at 360 MHz from the CPLL, both when it boots from
+flash and in its download mode, which is kept. UARTs and I2C are clocked from the
+40 MHz crystal, so their speeds do not depend on the cores' clock.
+
+`Instant` is unit 0 of the SYSTIMER, which counts at 16 MHz, from the crystal,
+since the chip started. Comparator n is the alarm of the kernel on core n. The
+SYSTIMER is [`driver-esp`](../../driver/esp/README.md#systimer)'s.
+
+## Interrupts
+
+Each core has an interrupt matrix and a CLIC. The matrix of a core routes every
+source that is enabled on it to CLIC interrupt 17, or 18 for those of priority 2.
+Their handler calls those of all sources that are pending there. The matrix has
+the status of sources 0 to 127 only.
+
+`Interrupt::new(source, core, handler, arg)` is unsafe: the handler must be safe
+to call with `arg` until the `Interrupt` is dropped. It is handled on `core`, or
+on the calling one for `None`. It starts disabled, with priority 1. Those of
+priority 2 are handled first when both are pending, and also while the flash is
+written, if their handlers are in RAM. Interrupts do not interrupt each other.
+Handlers must not drop any.
+
+The kernel takes `FromCpuIntr0` and `FromCpuIntr1` for switching threads on each
+core, `FromCpuIntr2` and `FromCpuIntr3` for interrupting each core,
+`SystimerTarget0` and `SystimerTarget1` for their alarms, and `AssistDebug` for
+stack overflows, on both cores.
+
+On revisions before 3, the threshold of the CLIC is a register of its own rather
+than a CSR, which `hold_interrupts` sets.
+
+## Stack guards
+
+Instead of making the first 32 bytes of a stack inaccessible, the Assist Debug
+module interrupts when the stack pointer of a core goes below them. That also
+finds frames that skip the guard. The arch turns the monitor off while it moves
+the stack pointer between stacks, with `__devkit_stack_monitor_off` and `_on` of
+this crate: the stack for interrupts of core 1 comes from the heap, and may be
+below a thread's. Both cores take the interrupt, and each reports only its own
+overflow, with the PC where it happened.
+
+## Code placement
+
+`[code-memory]` has `tcm`, the TCM, which the cores reach without a cache. Groups
+of code set to `tcm` are copied there by `Reset`, as those of `ram` are to SRAM.
+None is by default.
+
+## GPIO
+
+```rust
+let mut pin = Output::new(53, true)?;
+pin.set(false).await?;
+let mut touch = Input::new(23, Pull::Up)?;
+touch.wait(Trigger::Falling).await?;
+```
+
+As on [the ESP32-C6](../esp32c6/README.md#gpio), with pins 0 to 54 and the
+second version of the GPIO matrix of `driver-esp`. The interrupt of all pins is
+`GpioIntr0`. GPIO24 and GPIO25 are the USB Serial/JTAG controller's, which the
+runners need.
+
+Waiting for a pin has not been tested on hardware yet.
+
+## I2C
+
+```rust
+let config = Config { sda: 31, scl: 32, pull_up: true, timeout: Duration::from_millis(20) };
+let bus = SharedBus::new(I2c::new(&config)?);
+```
+
+As on [the ESP32-C6](../esp32c6/README.md#i2c), with I2C0, whose clock and
+divider are in `HP_SYS_CLKRST`. It has been tested with targets that answer, and
+with addresses that nothing acknowledges. Data that is not acknowledged has not
+been tested yet.
+
+## UART
+
+As on [the ESP32-C6](../esp32c6/README.md#uart), with UART0 and UART1 at
+`0x500ca000` and `0x500cb000`. Their clocks, resets and dividers are in
+`HP_SYS_CLKRST`. UART1 has been tested with `loopback`.
+
+## USB Serial/JTAG
+
+As on [the ESP32-C6](../esp32c6/README.md#usb-serialjtag), at `0x500d2000`.
+
+## Flash
+
+As on [the ESP32-C6](../esp32c6/README.md#flash), through the L2 cache: the
+routine that runs the boot ROM's functions suspends it, and invalidates what was
+written in the L1 and L2 caches.
+
+## Registers
+
+`regs/v1` was generated from the register headers in
+`components/soc/esp32p4/register/hw_ver1/soc` of ESP-IDF v6.1, which are under
+the Apache-2.0 OR MIT license, and `regs::interrupt` from `interrupts.h`. `write`
+starts from 0, not from the reset value. A header without the address of its
+peripheral in ESP-IDF has no module.

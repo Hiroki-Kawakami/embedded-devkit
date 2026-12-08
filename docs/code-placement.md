@@ -15,6 +15,7 @@ a SoC:
 |---|---|
 | `normal` | with the rest of the code |
 | `ram` | in the RAM that `[code-memory]` in `soc.toml` names, which all cores can run code from |
+| others | in other memories that `[code-memory]` names, such as one that is tightly coupled to the cores, which the SoC's README tells about |
 
 The SoC sets the defaults, which the board and then the target can override:
 
@@ -22,6 +23,7 @@ The SoC sets the defaults, which the board and then the target can override:
 # soc.toml
 [code-memory]
 ram = "sram"
+tcm = "tcm"
 
 [code]
 kernel = "ram"
@@ -36,7 +38,8 @@ code = { uart-isr = "ram", my-isr = "ram" }
 ```
 
 A group that is not set anywhere is `normal`. With `lrun`, everything is in RAM,
-and nothing is copied. If there is not enough RAM, linking fails.
+and nothing is copied to `ram`; other places are still copied to. If there is
+not enough room, linking fails.
 
 | group | functions |
 |---|---|
@@ -106,10 +109,12 @@ written.
    other rules for it.
 2. The CLI writes `code.x`, with a pattern such as `*(.code.kernel.*)` for each
    group in RAM, `ram` among them. It is empty for `lrun` and for bootloaders,
-   which are in RAM anyway.
-3. The arch's `link.x` puts these into `.ram_code`, stored in flash. The rule for
-   `.text` comes after it and takes the other `.code.*` sections.
-4. `Reset` copies `.ram_code` from flash.
+   which are in RAM anyway. For the other places, `places.x` has an output
+   section each, `.<place>_code`, with the patterns of its groups.
+3. The arch's `link.x` puts these into `.ram_code` and the other sections,
+   stored with the code. The rule for `.text` comes after them and takes the
+   other `.code.*` sections.
+4. `Reset` copies them from where they are stored.
 
 The settings never reach the macro, so changing them does not compile
 `devkit-core` again, and always takes effect

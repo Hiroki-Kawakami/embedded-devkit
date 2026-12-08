@@ -183,7 +183,7 @@ fn bank_interrupt() -> Result<&'static Interrupt, InUse> {
 // Turns off the interrupt of a pin that fired, as a level would fire again
 // right away, and leaves the rest to the wait.
 unsafe fn handler(_: *mut ()) {
-    let mut fired = GPIO.pending_interrupts();
+    let mut fired = GPIO.pending_interrupts() as u32;
     while fired != 0 {
         let pin = fired.trailing_zeros() as usize;
         fired &= fired - 1;

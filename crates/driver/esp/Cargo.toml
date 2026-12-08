@@ -5,5 +5,10 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[features]
+# The generation of the GPIO matrix, which the SoC chooses.
+gpio-v1 = []
+gpio-v2 = []
+
 [dependencies]
 devkit-core = { path = "../../core" }

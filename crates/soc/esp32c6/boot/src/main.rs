@@ -39,6 +39,9 @@ impl Soc for Esp32c6 {
 
 fn main() -> ! {
     wdt::disable_all();
+    if let Some(entry) = devkit_boot::preloaded() {
+        start(entry);
+    }
     if !unsafe { flash::map(config::FLASH.len()) } {
         fail(Error::Map);
     }
@@ -47,15 +50,17 @@ fn main() -> ! {
     let mut soc = Esp32c6 { app: config::FLASH.start + app.offset() };
     let layout = Layout { xip: config::XIP, ram: config::RAM, bootloader: config::BOOTLOADER_SRAM };
     match unsafe { devkit_boot::load(&mut soc, &layout) } {
-        Ok(entry) => {
-            // fence.i, which the assembler only takes with Zifencei: what was
-            // copied may be code.
-            unsafe { core::arch::asm!("fence", ".insn i 0x0f, 1, x0, x0, 0") };
-            let entry: extern "C" fn() -> ! = unsafe { core::mem::transmute(entry) };
-            entry()
-        }
+        Ok(entry) => start(entry),
         Err(error) => fail(error),
     }
+}
+
+fn start(entry: usize) -> ! {
+    // fence.i, which the assembler only takes with Zifencei: what was copied
+    // may be code.
+    unsafe { core::arch::asm!("fence", ".insn i 0x0f, 1, x0, x0, 0") };
+    let entry: extern "C" fn() -> ! = unsafe { core::mem::transmute(entry) };
+    entry()
 }
 
 fn fail(error: Error) -> ! {

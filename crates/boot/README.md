@@ -18,4 +18,9 @@ and what the running bootloader occupies, including its stack. The generated
 does it copy the others, so nothing is written for an image that cannot be
 loaded. It does not check the contents with a checksum.
 
+`preloaded` returns the entry point of an application that a runner loaded into
+RAM along with the bootloader, from `PRELOADED_ENTRY`, which the CLI writes into
+the bootloader's image (see [booting](../../docs/boot.md#boot-modes)). The
+bootloader then starts it instead of calling `load`.
+
 `cargo test` runs the unit tests on the host.

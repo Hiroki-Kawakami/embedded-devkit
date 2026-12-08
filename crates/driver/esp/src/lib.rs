@@ -13,5 +13,6 @@ extern crate alloc;
 
 pub mod gpio;
 pub mod i2c;
+pub mod systimer;
 pub mod uart;
 pub mod usb_serial_jtag;

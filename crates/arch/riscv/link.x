@@ -2,10 +2,12 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * Section layout for RV32IMAC. Two files are generated for the target. memory.x
- * defines the CODE, RAM and RAM_CODE regions, and the sizes of the stacks at
- * the end of RAM and of the smallest heap between them and .bss. code.x lists
- * the input sections for RAM_CODE.
+ * Section layout for RISC-V. Four files are generated for the target.
+ * memory.x defines the CODE, RAM and RAM_CODE regions, those of other places
+ * for code, and the sizes of the stacks at the end of RAM and of the smallest
+ * heap between them and .bss. code.x lists the input sections for RAM_CODE,
+ * places.x has the sections of the other places, and copy.x their entries in
+ * the copy table.
  */
 
 INCLUDE memory.x
@@ -33,6 +35,8 @@ SECTIONS
   } > RAM_CODE AT > CODE
   __siram_code = LOADADDR(.ram_code);
 
+  INCLUDE places.x
+
   .text : ALIGN(4)
   {
     *(.text .text.* .code.*);
@@ -52,6 +56,16 @@ SECTIONS
     __edata = .;
   } > RAM AT > CODE
   __sidata = LOADADDR(.data);
+
+  /* What `Reset` copies: the start, end and load address of each. */
+  .copy_table : ALIGN(4)
+  {
+    __copy_table = .;
+    LONG(__sdata) LONG(__edata) LONG(__sidata)
+    LONG(__sram_code) LONG(__eram_code) LONG(__siram_code)
+    INCLUDE copy.x
+    __ecopy_table = .;
+  } > CODE
 
   .bss (NOLOAD) : ALIGN(4)
   {
