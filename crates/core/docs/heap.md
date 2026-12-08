@@ -13,6 +13,12 @@ one is tried. `CACHE_ALIGNED` is not a property of a region. It rounds the size 
 alignment up to the region's cache lines. For `DEFAULT`, the order in which
 regions are added decides what is used first.
 
+If an allocation asks for neither `INTERNAL` nor `EXTERNAL`, its size also
+decides, among the spaces that have what it asks for: those that are `EXTERNAL`
+come first for `heap::LARGE_SIZE` bytes or more, 16 KB, and last for less. That
+keeps small and short-lived allocations in faster memory, and large buffers out of
+it. `heap::set_large_size` changes the limit.
+
 The kernel's own data is in `INTERNAL` memory, and so are stacks by default.
 
 `heap::add_region` adds a region for good. The heap's own data about it is stored

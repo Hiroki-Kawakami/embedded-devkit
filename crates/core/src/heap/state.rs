@@ -105,7 +105,7 @@ impl State {
             (unsafe { start.add(skip) }, used)
         } else {
             let layout = Layout::from_size_align(own, ALIGN).ok()?;
-            (self.allocate(Caps::INTERNAL, layout)?.as_ptr(), 0)
+            (self.allocate(Caps::INTERNAL, layout, usize::MAX)?.as_ptr(), 0)
         };
 
         unsafe {
@@ -132,11 +132,23 @@ impl State {
         Some(())
     }
 
-    pub fn allocate(&mut self, caps: Caps, layout: Layout) -> Option<NonNull<u8>> {
-        self.spaces().filter(|s| s.has(caps)).find_map(|s| {
-            let (size, align) = s.fit(caps, layout)?;
-            s.tlsf.allocate(size, align)
-        })
+    /// From the spaces that have `caps`. If those name neither `INTERNAL` nor
+    /// `EXTERNAL`, those that are `EXTERNAL` come first for `large` bytes or
+    /// more, and last for less.
+    pub fn allocate(&mut self, caps: Caps, layout: Layout, large: usize) -> Option<NonNull<u8>> {
+        let mut try_spaces = |external: Option<bool>| {
+            self.spaces()
+                .filter(|s| s.has(caps) && external.is_none_or(|e| s.caps.contains(Caps::EXTERNAL) == e))
+                .find_map(|s| {
+                    let (size, align) = s.fit(caps, layout)?;
+                    s.tlsf.allocate(size, align)
+                })
+        };
+        if caps.intersects(Caps::INTERNAL | Caps::EXTERNAL) {
+            return try_spaces(None);
+        }
+        let external_first = layout.size() >= large;
+        try_spaces(Some(external_first)).or_else(|| try_spaces(Some(!external_first)))
     }
 
     pub unsafe fn resize(&mut self, p: NonNull<u8>, caps: Caps, layout: Layout) -> bool {

@@ -14,7 +14,13 @@ pub mod flash;
 pub mod gpio;
 pub mod i2c;
 pub mod interrupt;
+#[cfg(devkit_psram_type = "ap-hex")]
+mod mpll;
 mod platform;
+#[cfg(devkit_psram_type = "ap-hex")]
+mod psram;
+#[cfg(devkit_psram_type = "ap-hex")]
+mod regi2c;
 pub mod regs;
 mod rom;
 mod sync;
@@ -44,6 +50,8 @@ pub fn init() {
             panic!("cannot map the flash");
         }
     }
+    #[cfg(devkit_psram_type = "ap-hex")]
+    psram::init();
     // No source is routed yet. The kernel expects them on, as they are after
     // a reset on other archs.
     unsafe { arch_rv32imafc::interrupt::turn_on() };

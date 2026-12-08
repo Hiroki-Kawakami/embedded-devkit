@@ -3,8 +3,8 @@
 ESP32-P4: two RISC-V cores (RV32IMAFC) at 360 MHz, 768 KB of L2MEM, part of
 which is the L2 cache, 8 KB of TCM, and flash that the cache maps. Revisions
 before 3 differ from later ones in many registers, and need programs of their
-own; only those before 3 are supported so far. The LP core, PSRAM and the
-multimedia peripherals are not used yet. The bootloader is in
+own; only those before 3 are supported so far. The LP core and the multimedia
+peripherals are not used yet. The bootloader is in
 [`boot`](boot/README.md). Peripherals that other Espressif SoCs share are in
 [`driver-esp`](../../driver/esp/README.md); this crate gives them addresses,
 clocks, pins and interrupts.
@@ -24,7 +24,8 @@ clocks, pins and interrupts.
 | USB Serial/JTAG | partly | transmitting on its serial port, for consoles |
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
 | TCM | yes | for [code](#code-placement) |
-| PSRAM, LP core, LP memory | no | |
+| PSRAM | yes | see [PSRAM](#psram); in the heap, at 20 or 200 MHz |
+| LP core, LP memory | no | |
 | DMA, SPI, MIPI DSI and CSI, PPA, JPEG, H.264 and others | no | |
 | Low-power modes | no | an idle core waits for interrupts (WFI) |
 
@@ -45,6 +46,8 @@ this SoC and may change.
 | `interrupt-stack-size` | 512 to 65536 | 2048 | the stack for interrupts of each core, in bytes |
 | `flash-type` | `generic` | `generic` | the flash is read as the boot ROM set it up |
 | `cpu-clock-hz` | 360000000 | 360000000 | the clock of the cores |
+| `psram-type` | `none`, `ap-hex` | `none` | the PSRAM in the package: `ap-hex` is AP Memory's, or compatible, with 16 data lines |
+| `psram-clock-hz` | 20000000, 200000000 | 200000000 | the clock of the PSRAM |
 
 | `code` | default | |
 |---|---|---|
@@ -59,6 +62,7 @@ this SoC and may change.
 | SRAM (`sram-low`) | `0x4ff00000` | 254.9 KB, up to `0x4ff3fba4` |
 | TCM (`tcm`) | `0x30100000` | 8 KB |
 | Flash | `0x40000000` | set by the board |
+| PSRAM | `0x48000000` | read from the chip |
 | Bootloader in flash | `0x40002000` | 52 KB |
 | [Partition table](../../../docs/partitions.md) | `0x4000f000` | 4 KB |
 | Bootloader in SRAM, while it runs | `0x4ff00000` | 64 KB |
@@ -213,6 +217,30 @@ As on [the ESP32-C6](../esp32c6/README.md#usb-serialjtag), at `0x500d2000`.
 As on [the ESP32-C6](../esp32c6/README.md#flash), through the L2 cache: the
 routine that runs the boot ROM's functions suspends it, and invalidates what was
 written in the L1 and L2 caches.
+
+## PSRAM
+
+With `psram-type` set, `soc::init()` sets up the PSRAM and adds all of it to the
+heap, as `DEFAULT` and `EXTERNAL`, with cache lines of 64 bytes. Allocations that
+name neither `INTERNAL` nor `EXTERNAL` take it for large sizes, and SRAM for
+small ones; see [the heap](../../core/docs/heap.md#regions). It is not `DMA` yet.
+
+The PSRAM has a controller of its own: MSPI2, which the L2 cache reads and writes
+through, and MSPI3, for commands. Both are clocked from the MPLL, which is started
+at 400 MHz and divided. `soc::init()` sets the latencies of the chip for the
+clock, checks that a word written to it reads back, and reads its size, 4 to
+64 MB, from its mode registers. The MMU maps it from `0x48000000`, in pages of
+64 KB.
+
+At 200 MHz, it is tuned first: a pattern is written at 20 MHz, then read back at
+200 MHz with each phase of the DQS inputs, and with each of 31 settings of the
+delay lines, 100 times each. The middle of the longest run of settings that read
+it correctly is used. If none do, `soc::init()` panics, as it does when the chip
+does not answer. 20 MHz needs no tuning.
+
+On the Tab5, 31 MB were written and checked with three patterns, without errors,
+at both clocks and in both boot modes. A loop on one core wrote 85 MB/s and read
+97 MB/s at 200 MHz, and wrote 12 MB/s and read 33 MB/s at 20 MHz.
 
 ## Registers
 

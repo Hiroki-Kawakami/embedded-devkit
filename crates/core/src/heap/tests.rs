@@ -254,6 +254,31 @@ fn takes_the_first_region_that_fits() {
 }
 
 #[test]
+fn large_allocations_prefer_external_memory() {
+    let (sram, psram, other) = (Memory::new(40_000, 0), Memory::new(80_000, 0), Memory::new(40_000, 0));
+    let heap = Heap::new();
+    unsafe {
+        heap.add(sram.region(SRAM, 1)).unwrap();
+        heap.add(psram.region(PSRAM, 64)).unwrap();
+        heap.add(other.region(SRAM.union(OTHER), 1)).unwrap();
+    }
+    let allocate = |caps, size| heap.allocate(caps, layout(size, 4)).unwrap().as_ptr();
+    assert!(sram.contains(allocate(Caps::DEFAULT, LARGE_SIZE - 1), LARGE_SIZE - 1));
+    assert!(psram.contains(allocate(Caps::DEFAULT, LARGE_SIZE), LARGE_SIZE));
+    // What is asked for comes first.
+    assert!(sram.contains(allocate(Caps::DMA, LARGE_SIZE), LARGE_SIZE));
+    assert!(other.contains(allocate(OTHER, LARGE_SIZE), LARGE_SIZE));
+    assert!(sram.contains(allocate(Caps::INTERNAL, 1_000), 1_000));
+    // Then the other kind, if there is no room left.
+    assert!(psram.contains(allocate(Caps::DEFAULT, 30_000), 30_000));
+    assert!(psram.contains(allocate(Caps::DEFAULT, 30_000), 30_000));
+    assert!(other.contains(allocate(Caps::DEFAULT, 20_000), 20_000));
+
+    heap.large.store(64, Ordering::Relaxed);
+    assert!(psram.contains(allocate(Caps::DEFAULT, 64), 64));
+}
+
+#[test]
 fn cache_aligned_blocks_share_no_line() {
     let memory = Memory::new(20_000, 4);
     let heap = Heap::new();

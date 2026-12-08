@@ -15,6 +15,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::alloc::{AllocError, Allocator, AllocatorClone, AllocatorNightly, Layout, StaticAllocator};
 use core::ptr::{self, NonNull};
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::sync::{Mutex, Spinlock};
 use crate::zeroable::Zeroable;
@@ -24,7 +25,8 @@ use state::State;
 
 crate::bitflags! {
     /// What memory is good for. Memory is allocated from the first region
-    /// added that has all that is asked for.
+    /// added that has all that is asked for, by `LARGE_SIZE` between internal
+    /// and external memory if neither is asked for.
     pub struct Caps: u32 {
         /// Where memory comes from unless something else is asked for.
         const DEFAULT = 1 << 0;
@@ -74,6 +76,15 @@ pub(crate) unsafe fn usable_size(p: NonNull<u8>) -> usize {
     unsafe { HEAP.state.lock().usable_size(p) }
 }
 
+/// Allocations of at least this many bytes that name neither `INTERNAL` nor
+/// `EXTERNAL` try `EXTERNAL` memory first, and smaller ones last.
+pub const LARGE_SIZE: usize = 16 * 1024;
+
+/// Changes `LARGE_SIZE` for the allocations from now on.
+pub fn set_large_size(bytes: usize) {
+    HEAP.large.store(bytes, Ordering::Relaxed);
+}
+
 static HEAP: Heap = Heap::new();
 
 // How many blocks of the deferred list an operation frees.
@@ -84,6 +95,7 @@ struct Heap {
     /// Freed where the lock cannot be waited for. Each block starts with a
     /// pointer to the next.
     deferred: Spinlock<Deferred>,
+    large: AtomicUsize,
 }
 
 struct Deferred(*mut u8);
@@ -96,7 +108,11 @@ fn may_lock() -> bool {
 
 impl Heap {
     const fn new() -> Self {
-        Self { state: Mutex::new(State::new()), deferred: Spinlock::new(Deferred(ptr::null_mut())) }
+        Self {
+            state: Mutex::new(State::new()),
+            deferred: Spinlock::new(Deferred(ptr::null_mut())),
+            large: AtomicUsize::new(LARGE_SIZE),
+        }
     }
 
     unsafe fn add(&self, region: HeapRegion) -> Result<(), AllocError> {
@@ -105,16 +121,17 @@ impl Heap {
 
     fn allocate(&self, caps: Caps, layout: Layout) -> Option<NonNull<u8>> {
         debug_assert!(may_lock(), "memory allocated in an interrupt handler or with interrupts off");
+        let large = self.large.load(Ordering::Relaxed);
         let mut state = self.state.lock();
         self.reclaim(&mut state);
-        if let Some(p) = state.allocate(caps, layout) {
+        if let Some(p) = state.allocate(caps, layout, large) {
             return Some(p);
         }
         let mut reclaimed = false;
         while self.reclaim(&mut state) {
             reclaimed = true;
         }
-        if reclaimed { state.allocate(caps, layout) } else { None }
+        if reclaimed { state.allocate(caps, layout, large) } else { None }
     }
 
     unsafe fn resize(&self, p: NonNull<u8>, caps: Caps, layout: Layout) -> bool {

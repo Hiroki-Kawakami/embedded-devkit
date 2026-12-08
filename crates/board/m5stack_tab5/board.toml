@@ -4,4 +4,5 @@ soc = "esp32p4"
 flash = { length = 0x1000000 }
 
 [config]
+psram-type = "ap-hex"
 console = { values = ["usb"], default = "usb" }

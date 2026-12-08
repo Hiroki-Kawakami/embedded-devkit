@@ -1,8 +1,9 @@
 # board-m5stack-tab5
 
 M5Stack Tab5, with an [ESP32-P4](../../soc/esp32p4/README.md) of revision 1.x,
-16 MB of flash and a 40 MHz crystal. Its USB-C port is the SoC's USB Serial/JTAG
-controller.
+16 MB of flash, 32 MB of PSRAM in the SoC's package and a 40 MHz crystal. It sets
+`psram-type` to `ap-hex` for the PSRAM. Its USB-C port is the SoC's USB
+Serial/JTAG controller.
 
 ## Settings
 

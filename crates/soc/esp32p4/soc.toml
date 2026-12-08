@@ -36,3 +36,5 @@ main-stack-size = { type = "int", range = [1024, 131072], default = 8192 }
 interrupt-stack-size = { type = "int", range = [512, 65536], default = 2048 }
 flash-type = { values = ["generic"], default = "generic" }
 cpu-clock-hz = { values = [360000000], default = 360000000 }
+psram-type = { values = ["none", "ap-hex"], default = "none" }
+psram-clock-hz = { values = [20000000, 200000000], default = 200000000 }
