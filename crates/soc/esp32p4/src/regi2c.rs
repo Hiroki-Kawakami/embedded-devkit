@@ -14,7 +14,9 @@ pub(crate) struct Block {
     select: u32,
 }
 
+#[cfg(devkit_psram_type = "ap-hex")]
 pub(crate) const MPLL: Block = Block { id: 0x63, select: 1 << 9 };
+pub(crate) const CPLL: Block = Block { id: 0x67, select: 1 << 11 };
 
 const WRITE: u32 = 1 << 24;
 const DATA_SHIFT: u32 = 16;

@@ -8,9 +8,9 @@ Nix provides the tools.
 
 | SoC | boards |
 |---|---|
-| [RP2040](crates/soc/rp2040/README.md) | [Raspberry Pi Pico](crates/board/pico/README.md) |
-| [ESP32-C6](crates/soc/esp32c6/README.md) | [Seeed Studio XIAO ESP32C6](crates/board/xiao_esp32c6/README.md) |
-| [ESP32-P4](crates/soc/esp32p4/README.md), revisions before 3 | [M5Stack Tab5](crates/board/m5stack_tab5/README.md) |
+| [RP2040](crates/soc/rp2040/README.md) | [generic](crates/board/generic_rp2040/README.md), [Raspberry Pi Pico](crates/board/pico/README.md) |
+| [ESP32-C6](crates/soc/esp32c6/README.md) | [generic](crates/board/generic_esp32c6/README.md), [Seeed Studio XIAO ESP32C6](crates/board/xiao_esp32c6/README.md) |
+| [ESP32-P4](crates/soc/esp32p4/README.md), revisions before 3 | [generic](crates/board/generic_esp32p4/README.md), [M5Stack Tab5](crates/board/m5stack_tab5/README.md) |
 
 ## Use from another project
 
@@ -106,11 +106,11 @@ cargo clippy --manifest-path crates/driver/generic/gpio_button/Cargo.toml --test
 
 cd examples/hello
 devkit switch pico
-cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv6m -p soc-rp2040 -p board-pico
+cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv6m -p soc-rp2040 -p board-generic-rp2040 -p board-pico
 devkit switch xiao
-cargo clippy --release -p devkit-core -p driver-gpio-led -p driver-gpio-button -p arch-riscv -p arch-rv32imac -p driver-esp -p soc-esp32c6 -p board-xiao-esp32c6
+cargo clippy --release -p devkit-core -p driver-gpio-led -p driver-gpio-button -p arch-riscv -p arch-rv32imac -p driver-esp -p soc-esp32c6 -p board-generic-esp32c6 -p board-xiao-esp32c6
 devkit switch tab5
-cargo clippy --release -p devkit-core -p arch-riscv -p arch-rv32imafc -p driver-esp -p soc-esp32p4 -p board-m5stack-tab5
+cargo clippy --release -p devkit-core -p arch-riscv -p arch-rv32imafc -p driver-esp -p soc-esp32p4 -p board-generic-esp32p4 -p board-m5stack-tab5
 ```
 
 ### Lock files
@@ -149,6 +149,9 @@ Building `examples/hello` updates its own.
 | [`soc-esp32c6-boot`](crates/soc/esp32c6/boot/README.md) | bootloader of the ESP32-C6 |
 | [`soc-esp32p4`](crates/soc/esp32p4/README.md) | ESP32-P4: registers, clocks, peripherals, runners |
 | [`soc-esp32p4-boot`](crates/soc/esp32p4/boot/README.md) | bootloader of the ESP32-P4 |
+| [`board-generic-rp2040`](crates/board/generic_rp2040/README.md) | an RP2040 with nothing else, the base of its boards |
+| [`board-generic-esp32c6`](crates/board/generic_esp32c6/README.md) | an ESP32-C6 with nothing else, the base of its boards |
+| [`board-generic-esp32p4`](crates/board/generic_esp32p4/README.md) | an ESP32-P4 with nothing else, the base of its boards |
 | [`board-pico`](crates/board/pico/README.md) | Raspberry Pi Pico |
 | [`board-xiao-esp32c6`](crates/board/xiao_esp32c6/README.md) | Seeed Studio XIAO ESP32C6 |
 | [`board-m5stack-tab5`](crates/board/m5stack_tab5/README.md) | M5Stack Tab5 |

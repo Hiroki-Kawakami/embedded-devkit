@@ -14,7 +14,7 @@ KEYS = {
     "soc": ({"archs", "has", "host-tools", "memory", "boot-mode", "bootloader", "partition-align", "config",
              "code-memory", "code"},
             {"archs", "memory", "boot-mode", "bootloader", "partition-align", "config", "code-memory", "code"}),
-    "board": ({"soc", "has", "memory", "boot-mode", "config", "code"}, {"soc"}),
+    "board": ({"soc", "extends", "has", "memory", "boot-mode", "config", "code"}, set()),
 }
 
 NORMAL = "normal"
@@ -65,11 +65,13 @@ class Resolved:
     places: list
 
 
-def merge(soc, board):
-    """The tables of `soc`, with those of `board` added or overriding single keys."""
+def merge(soc, boards):
+    """The tables of `soc`, with those of each of `boards` in turn added or
+    overriding single keys."""
     merged = {name: dict(table) for name, table in soc.items()}
-    for name, table in board.items():
-        merged.setdefault(name, {}).update(table)
+    for board in boards:
+        for name, table in board.items():
+            merged.setdefault(name, {}).update(table)
     return merged
 
 
@@ -113,18 +115,22 @@ def resolve_config(soc, boot_modes, layers):
     return values
 
 
-def config_items(soc_name, soc, board_name, board):
-    """The items of the soc's [config] and those the board's defines, which are
-    its tables there, and the board's values, which are the rest."""
-    items, values = dict(soc["config"]), {}
-    for name, entry in board.get("config", {}).items():
-        if not isinstance(entry, dict):
-            values[name] = entry
-        elif name in items:
-            raise Error(f"board `{board_name}` config `{name}`: soc `{soc_name}` already has it")
-        else:
-            items[name] = entry
-    return items, values
+def config_items(soc_name, soc, boards):
+    """The items of the soc's [config] and those the `boards`, (name, data),
+    define, which are their tables there, and the values of each board, which
+    are the rest, as (where, values)."""
+    items, owners, layers = dict(soc["config"]), dict.fromkeys(soc["config"], f"soc `{soc_name}`"), []
+    for board_name, board in boards:
+        values = {}
+        for name, entry in board.get("config", {}).items():
+            if not isinstance(entry, dict):
+                values[name] = entry
+            elif name in items:
+                raise Error(f"board `{board_name}` config `{name}`: {owners[name]} already has it")
+            else:
+                items[name], owners[name] = entry, f"board `{board_name}`"
+        layers.append((f"board `{board_name}`", values))
+    return items, layers
 
 
 def resolve_code(layers, allowed):
@@ -173,23 +179,46 @@ class Platform:
     def names(self, layer):
         return sorted(d.name for d in (self.crates() / layer).iterdir() if (d / f"{layer}.toml").is_file())
 
+    def boards(self, name):
+        """The board `name` and those it extends, as (name, data), from the one
+        that extends none to it."""
+        chain = []
+        while True:
+            if any(n == name for n, _ in chain):
+                path = " -> ".join([*(n for n, _ in chain), name])
+                raise Error(f"board `{name}` extends itself: {path}")
+            data = self.load("board", name)
+            chain.append((name, data))
+            if "extends" not in data:
+                break
+            name = data["extends"]
+            if not isinstance(name, str):
+                raise Error(f"board `{chain[-1][0]}`: `extends` has to be the name of a board")
+        chain.reverse()
+        root_name, root = chain[0]
+        if "soc" not in root:
+            raise Error(f"board `{root_name}` has neither `soc` nor `extends`")
+        for board_name, board in chain[1:]:
+            if board.get("soc", root["soc"]) != root["soc"]:
+                raise Error(f"board `{board_name}` has soc `{board['soc']}`, "
+                            f"but board `{root_name}`, which it extends, has `{root['soc']}`")
+        return chain
+
     def resolve(self, target):
         board_name = target.board
-        board = self.load("board", board_name)
-        soc_name = board["soc"]
+        chain = self.boards(board_name)
+        boards = [data for _, data in chain]
+        soc_name = boards[0]["soc"]
         soc = self.load("soc", soc_name)
         if len(soc["archs"]) != 1:
             raise Error(f"soc `{soc_name}` has several archs; choosing one is not supported yet")
         arch_name = soc["archs"][0]
-        has = sorted(set(soc.get("has", [])) | set(board.get("has", [])))
+        has = sorted(set(soc.get("has", [])).union(*(b.get("has", []) for b in boards)))
 
-        memory = resolve_memory(merge(soc["memory"], board.get("memory", {})))
-        boot_modes = merge(soc["boot-mode"], board.get("boot-mode", {}))
-        items, board_values = config_items(soc_name, soc, board_name, board)
-        config = resolve_config(items, boot_modes, [
-            (f"board `{board_name}`", board_values),
-            ("target", target.config),
-        ])
+        memory = resolve_memory(merge(soc["memory"], [b.get("memory", {}) for b in boards]))
+        boot_modes = merge(soc["boot-mode"], [b.get("boot-mode", {}) for b in boards])
+        items, board_values = config_items(soc_name, soc, chain)
+        config = resolve_config(items, boot_modes, [*board_values, ("target", target.config)])
 
         def find(where, name):
             if name not in memory:
@@ -241,7 +270,7 @@ class Platform:
                 raise Error(f"code-memory: memory `{name}` is not writable")
         places = resolve_code([
             (f"soc `{soc_name}`", soc["code"]),
-            (f"board `{board_name}`", board.get("code", {})),
+            *((f"board `{n}`", b.get("code", {})) for n, b in chain),
             ("target", target.code),
         ], [NORMAL, *code_memory])
         # Otherwise, all code is in RAM anyway.

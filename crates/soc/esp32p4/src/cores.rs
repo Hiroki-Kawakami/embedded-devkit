@@ -87,6 +87,9 @@ pub(crate) unsafe fn start_core1(interrupt_stack: Range<usize>, entry: extern "C
     while !ENTERED.load(Ordering::Acquire) {
         core::hint::spin_loop();
     }
+    // Or a reset of the chip from USB makes core 1 run it again, with the boot
+    // ROM's trap handler, which reports an illegal instruction.
+    unsafe { rom::ets_set_appcpu_boot_addr(0) };
     platform::add_rom_startup_heap();
 }
 

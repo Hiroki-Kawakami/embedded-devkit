@@ -31,7 +31,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "board-m5stack-tab5"
+name = "board-generic-esp32c6"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+ "devkit-log",
+ "soc-esp32c6",
+]
+
+[[package]]
+name = "board-generic-esp32p4"
 version = "0.1.0"
 dependencies = [
  "devkit-core",
@@ -40,9 +49,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "board-generic-rp2040"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+ "devkit-log",
+ "soc-rp2040",
+]
+
+[[package]]
+name = "board-m5stack-tab5"
+version = "0.1.0"
+dependencies = [
+ "board-generic-esp32p4",
+]
+
+[[package]]
 name = "board-pico"
 version = "0.1.0"
 dependencies = [
+ "board-generic-rp2040",
  "devkit-core",
  "devkit-log",
  "driver-gpio-led",
@@ -53,6 +79,7 @@ dependencies = [
 name = "board-xiao-esp32c6"
 version = "0.1.0"
 dependencies = [
+ "board-generic-esp32c6",
  "devkit-core",
  "devkit-log",
  "driver-gpio-button",
@@ -67,6 +94,9 @@ dependencies = [
  "arch-armv6m",
  "arch-rv32imac",
  "arch-rv32imafc",
+ "board-generic-esp32c6",
+ "board-generic-esp32p4",
+ "board-generic-rp2040",
  "board-m5stack-tab5",
  "board-pico",
  "board-xiao-esp32c6",

@@ -30,6 +30,15 @@ pub use soc_esp32c6 as soc;
 #[cfg(devkit_soc = "esp32p4")]
 pub use soc_esp32p4 as soc;
 
+#[cfg(devkit_board = "generic_rp2040")]
+pub use board_generic_rp2040 as board;
+
+#[cfg(devkit_board = "generic_esp32c6")]
+pub use board_generic_esp32c6 as board;
+
+#[cfg(devkit_board = "generic_esp32p4")]
+pub use board_generic_esp32p4 as board;
+
 #[cfg(devkit_board = "pico")]
 pub use board_pico as board;
 
@@ -39,9 +48,10 @@ pub use board_xiao_esp32c6 as board;
 #[cfg(devkit_board = "m5stack_tab5")]
 pub use board_m5stack_tab5 as board;
 
-/// Makes `$main` (a `fn() -> !`) the application's entry point. The soc is
-/// initialized, the kernel started and the board initialized before it. It
-/// runs as the first thread, of priority 5.
+/// Makes `$main` (a `fn() -> !`) the application's entry point. The console
+/// the bootloader left is taken over, the soc initialized, the kernel and the
+/// thread of the device drivers started and the board initialized before it.
+/// It runs as the first thread, of priority 5.
 #[macro_export]
 macro_rules! entry {
     ($main:path) => {
@@ -56,7 +66,12 @@ macro_rules! entry {
 
 #[doc(hidden)]
 pub fn init() {
+    soc::init_early();
+    board::init_early();
     soc::init();
     platform::start();
+    if let Err(error) = device::start(device::Config::default()) {
+        panic!("the device thread did not start: {error:?}");
+    }
     board::init();
 }

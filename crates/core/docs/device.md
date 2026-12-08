@@ -8,6 +8,7 @@ by which driver or how many there are.
 |---|---|
 | `led` | LEDs that are on and off, have levels or colors, alone, in a row or in a grid |
 | `input` | keys and buttons, and the gestures made with them |
+| `serial` | ports that send bytes, such as UARTs and USB serial ports |
 
 ## Devices
 
@@ -26,8 +27,9 @@ Handles are clones of one entry, which holds the driver itself. Registered
 devices stay for good. Errors are `InvalidArgument`, `Unsupported`, and
 `Hardware` with the HAL's error.
 
-The board starts a thread for the drivers with `start(Config)` before it
-registers them, priority 5 and 4 KB of stack by default; on the host, too. A
+`start(Config)` starts a thread for the drivers, with priority 5 and 4 KB of
+stack by default; on the host, too. `devkit::entry!` calls it with the defaults
+before the board registers devices, and panics if it fails. A
 driver's `run`, if it has one, runs there for as long as the device is
 registered: the device owns what the driver does in the background. `spawn`
 runs other futures there.
@@ -90,6 +92,27 @@ says what it emits through the `Events` that `run` gets:
   subscription wants of each key whenever that changes, to set up the chip.
 
 `Recognizer` is a part of its own, which drivers may also use.
+
+## Serial
+
+A serial port sends bytes as they are, with no change of line endings. Only
+sending is supported yet.
+
+`write(bytes)` is for threads, and waits for room. `write_text(text)` takes text
+from anywhere, as a log does, and does what the context allows:
+
+| context | |
+|---|---|
+| a thread with interrupts on | waits for room; the text of one thread is not mixed with that of others |
+| an interrupt handler, or interrupts off | written if the driver can do it without waiting for interrupts, else dropped |
+| after a panic or a fault (`thread::is_stopped`) | written if the driver can report then, else dropped |
+
+A driver implements `info` and `write`, which threads call one at a time. What
+it can do beyond that, it tells with `polled` and `after_stop`, which return
+itself as a `WritePolled` or a `WriteAfterStop`, or `None` by default.
+
+Boards register their console as a serial device and make `devkit-log` write to
+it with `write_text`.
 
 ## Tests
 

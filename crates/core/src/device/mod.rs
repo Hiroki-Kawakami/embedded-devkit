@@ -10,6 +10,7 @@ mod grid;
 pub mod input;
 pub mod led;
 mod registry;
+pub mod serial;
 mod service;
 
 pub use error::{Error, Result};

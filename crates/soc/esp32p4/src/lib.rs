@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+mod clocks;
 mod cores;
 pub mod flash;
 pub mod gpio;
@@ -19,7 +20,6 @@ mod mpll;
 mod platform;
 #[cfg(devkit_psram_type = "ap-hex")]
 mod psram;
-#[cfg(devkit_psram_type = "ap-hex")]
 mod regi2c;
 pub mod regs;
 mod rom;
@@ -34,13 +34,31 @@ pub mod config {
     include!(concat!(env!("OUT_DIR"), "/config.rs"));
 }
 
-/// Called by `devkit::entry!` before the application's `main`.
-pub fn init() {
+/// Called first by the bootloader: time, and the clocks.
+pub fn init_bootloader() {
+    time::init();
+    clocks::init();
+}
+
+/// Called by the bootloader once its console is set up: the memories that
+/// need it, at their default clocks.
+pub fn init_bootloader_memories() {
+    #[cfg(devkit_psram_type = "ap-hex")]
+    psram::init_bootloader();
+}
+
+/// Called by `devkit::entry!` first, before any code that runs from RAM.
+pub fn init_early() {
     // `Reset` has copied code to SRAM.
     flash::sync_code();
+}
+
+/// Called by `devkit::entry!` before the application's `main`.
+pub fn init() {
     wdt::disable_all();
     interrupt::init();
     time::init();
+    clocks::init();
     platform::init_heap();
     // The boot ROM's loader starts the bootloader without setting up the flash.
     #[cfg(devkit_boot_mode = "lrun")]

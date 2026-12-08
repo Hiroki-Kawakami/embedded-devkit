@@ -79,11 +79,7 @@ impl Pin {
     }
 
     pub fn set_function(&mut self, function: Function) {
-        PADS_BANK0.gpio(self.number).modify(|w| {
-            w.set_ie(true);
-            w.set_od(false);
-        });
-        self.connect(function as u32);
+        set_function(self.number, function);
     }
 
     pub fn set_pull(&mut self, pull: Pull) {
@@ -111,6 +107,23 @@ impl Drop for Pin {
     fn drop(&mut self) {
         self.connect(FUNCTION_NONE);
     }
+}
+
+fn set_function(number: usize, function: Function) {
+    PADS_BANK0.gpio(number).modify(|w| {
+        w.set_ie(true);
+        w.set_od(false);
+    });
+    IO_BANK0.gpio_ctrl(number).write(|w| w.set_funcsel(function as u32));
+}
+
+/// Without a `Pin`, for consoles that run before pins are owned.
+pub(crate) fn set_function_unowned(number: usize, function: Function) {
+    resets::release(|w| {
+        w.set_io_bank0(true);
+        w.set_pads_bank0(true);
+    });
+    set_function(number, function);
 }
 
 /// A pin that software drives. It stops driving when dropped.

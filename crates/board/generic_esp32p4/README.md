@@ -1,0 +1,35 @@
+# board-generic-esp32p4
+
+An [ESP32-P4](../../soc/esp32p4/README.md) with 2 MB of flash and a 40 MHz
+crystal, and nothing else, with the defaults of ESP-IDF. Boards with an ESP32-P4
+[extend](../../../docs/configuration.md#boardtoml) it and use its crate.
+
+| | |
+|---|---|
+| `init_bootloader` | for the bootloader: starts the console |
+| `init_early` | for `entry!`, before the SoC: logs to the bootloader's console |
+| `init` | for `entry!`, once the [device](../../core/docs/device.md) thread runs: moves the console to a serial device |
+
+## Settings
+
+| `config` | values | default | |
+|---|---|---|---|
+| `console` | `usb`, `uart0` | `uart0` | where logs and panics go |
+
+## Console
+
+- **`usb`** is the serial port of the USB Serial/JTAG controller. While the host
+  does not read, output is dropped after 50 ms, and until it reads again.
+- **`uart0`** is UART0 at 115200 baud, 8N1: TX on GPIO37, RX on GPIO38. The
+  grounds have to be connected as well.
+
+The bootloader starts the port, without owning it, and writes to it by polling,
+as the application does until `init`. That takes the port, once what is
+in its FIFO is sent, and registers it as a serial device with a buffer of 1 KB,
+which the interrupt empties. Threads wait while it is full, one at a time, so
+that their lines are not mixed. Interrupt handlers and code with interrupts off
+do not wait: while the buffer is full, they move it to the FIFO themselves. On a
+panic or a fault, what is in the buffer comes out first, then the report.
+
+Once the devices start, the console keeps the port. Applications get `InUse` for
+its interrupt, and with `uart0` for `Uart0`, GPIO37 and GPIO38.

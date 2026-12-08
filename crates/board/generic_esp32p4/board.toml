@@ -1,0 +1,7 @@
+soc = "esp32p4"
+
+[memory]
+flash = { length = 0x200000 }
+
+[config]
+console = { values = ["usb", "uart0"], default = "uart0" }

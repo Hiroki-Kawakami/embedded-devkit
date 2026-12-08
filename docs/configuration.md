@@ -36,11 +36,20 @@ The CLI rejects keys that it does not know, in these files and in `devkit.toml`.
 
 | key | |
 |---|---|
-| `soc` | its SoC |
+| `soc` | its SoC; only in a board that extends none, or the same as that of the board it extends |
+| `extends` | the board it is based on (optional) |
 | `has` | added to that of the SoC (optional) |
 | `[memory]`, `[boot-mode]` | added to those of the SoC, or overriding single keys of them (optional) |
 | `[config]` | its values for the settings of the SoC, and settings of its own (optional) |
 | `[code]` | its values for where groups of code go (optional) |
+
+A board that `extends` another is that board, with its own keys added and
+overriding as they would those of the SoC. That board may extend another in
+turn, but a board extends at most one, and never itself through others. Settings
+that a board defines are those of the boards that extend it as well; they cannot
+define them again, nor the SoC's. Boards that are named after a SoC, such as
+`generic_rp2040`, have nothing but the chip, its flash and its crystal, and are
+the bases of the others.
 
 ## Memories and boot modes
 
@@ -101,10 +110,10 @@ console = { values = ["usb", "uart0"], default = "usb" }
 ```
 
 Otherwise, boards and targets only choose values, which override the `default`.
-The target overrides the board:
+A board overrides the one it extends, and the target overrides the board:
 
 ```
-soc.toml (default)  <-  board.toml  <-  devkit.toml
+soc.toml (default)  <-  board.toml of the base  <-  ...  <-  board.toml  <-  devkit.toml
 ```
 
 A setting without a `default` has to be set by the board or target. Only boards

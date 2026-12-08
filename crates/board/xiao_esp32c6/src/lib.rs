@@ -9,25 +9,18 @@
 
 extern crate alloc;
 
-mod console;
-
 use alloc::vec;
 
+pub use board_generic_esp32c6::{init_bootloader, init_early};
 use devkit_core::device::input::{Input, Key, Usage};
-use devkit_core::device::{self, led::Led};
+use devkit_core::device::led::Led;
 use driver_gpio_button::{Button, GpioButtons};
 use driver_gpio_led::GpioLed;
 use soc_esp32c6::gpio::{Input as InputPin, Output, Pull};
 
-/// Called by `devkit::entry!` after the soc's `init`, before the application's
-/// `main`.
+/// Called by `devkit::entry!` before the application's `main`.
 pub fn init() {
-    console::init();
-    devkit_log::set_output(console::write);
-    if let Err(error) = device::start(device::Config::default()) {
-        devkit_log::error!("device thread: {error:?}");
-        return;
-    }
+    board_generic_esp32c6::init();
     match Output::new(15, true) {
         Ok(pin) => {
             Led::register(GpioLed::sync(pin, true));

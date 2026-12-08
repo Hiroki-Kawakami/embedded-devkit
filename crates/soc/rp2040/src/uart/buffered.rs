@@ -9,6 +9,7 @@
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use devkit_core::device::serial;
 use devkit_core::executor;
 use devkit_core::sync::{Signal, Spinlock};
 use devkit_core::thread;
@@ -434,6 +435,36 @@ impl UartTx {
         while !self.is_flushed() {
             executor::sleep(self.port.flush_interval()).await;
         }
+    }
+}
+
+impl serial::Driver for UartTx {
+    fn info(&self) -> &serial::Info {
+        &serial::Info {}
+    }
+
+    fn write(&self, bytes: &[u8]) {
+        UartTx::write(self, bytes);
+    }
+
+    fn polled(&self) -> Option<&dyn serial::WritePolled> {
+        Some(self)
+    }
+
+    fn after_stop(&self) -> Option<&dyn serial::WriteAfterStop> {
+        Some(self)
+    }
+}
+
+impl serial::WritePolled for UartTx {
+    fn write_polled(&self, bytes: &[u8]) {
+        UartTx::write_polled(self, bytes);
+    }
+}
+
+impl serial::WriteAfterStop for UartTx {
+    fn write_after_stop(&self, bytes: &[u8]) {
+        UartTx::write_after_stop(self, bytes);
     }
 }
 

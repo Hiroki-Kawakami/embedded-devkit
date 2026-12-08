@@ -7,7 +7,7 @@ bootloader is in [`boot`](boot/README.md).
 
 | | | |
 |---|---|---|
-| Clocks | yes | fixed at build time; see [Clocks and time](#clocks-and-time) |
+| Clocks | yes | set up by the bootloader, changed at start; see [Clocks and time](#clocks-and-time) |
 | Both cores, threads | yes | `cores` selects 1 or 2 |
 | Time | yes | `Instant`; there is no API for the alarms that the kernel does not use |
 | Interrupts | yes | `interrupt::Interrupt` |
@@ -61,7 +61,7 @@ except for the two stacks is the heap, with `DEFAULT`, `INTERNAL` and `DMA`.
 | | `devkit flash` | `devkit run` |
 |---|---|---|
 | `usb` (default) | writes the flash with picotool | also reboots the board |
-| `swd` | writes the flash with OpenOCD | also resets the chip; with `lrun`, loads SRAM instead |
+| `swd` | writes the flash with OpenOCD | also resets the chip; with `lrun`, loads the bootloader and the application to SRAM instead |
 
 - **`usb`** needs the board in BOOTSEL mode: hold its BOOTSEL button while
   connecting it to USB.
@@ -84,7 +84,10 @@ reset.
 
 For `lrun`, the boot ROM must not start what is in flash. It is told through the
 watchdog's scratch registers to start an endless loop in SRAM, where the runner
-halts it. A breakpoint on the reset would not work, as the reset clears it.
+halts it. A breakpoint on the reset would not work, as the reset clears it. The
+runner then loads the bootloader, with the application's entry point in
+`PRELOADED_ENTRY`, and the application, and starts the bootloader, which sets
+up the clocks and the console before it starts the application.
 
 If a chip is locked up, resetting it this way may fail. `reset halt` in OpenOCD
 brings it back.
@@ -93,7 +96,13 @@ brings it back.
 
 clk_ref is the crystal. clk_sys is PLL_SYS, with those of the possible settings
 that have the fastest VCO, for the least jitter. They are found at build time.
-clk_peri, for UARTs, is clk_sys (`clocks::PERI_CLOCK_HZ`).
+clk_peri, for UARTs, is clk_sys.
+
+The bootloader sets clk_sys to 125 MHz (`clocks::DEFAULT_SYS_CLOCK_HZ`), whatever
+`sys-clock-hz` is. `soc::init()` changes it to `sys-clock-hz` if the registers
+have something else, and leaves it otherwise. UARTs that are on, such as the
+bootloader's console, first finish what they transmit, and keep their baud rate.
+From then on, clk_peri is `clocks::PERI_CLOCK_HZ`.
 
 `Instant` is the 64-bit microsecond timer, which starts at 0 in `soc::init()`. The
 watchdog divides clk_ref for it. Alarm *n* is for the kernel on core *n*. An
@@ -214,7 +223,12 @@ they do not suit it or the baud rate is out of range, and with `InUse` if
 something is taken. It always uses 8N1. `loopback` receives what is transmitted instead of the RX pin.
 
 `UartId` transmits by polling without owning the UART, for consoles. There must
-be a `Uart`. Receiving needs `buffered`.
+be a `Uart`, or `configure` has started it and its TX pin without owning them,
+for the console of a bootloader. A `Uart` made later takes them over.
+`is_enabled` tells whether it is on. Receiving needs `buffered`.
+
+`UartTx` is a [serial device](../../core/docs/device.md#serial) driver, which can
+also write from any context and after a stop.
 
 ### Buffered
 

@@ -8,9 +8,12 @@
 
 use crate::config::{SYS_CLOCK_HZ, XOSC_HZ};
 use crate::regs::{CLOCKS, PLL_SYS, XOSC};
-use crate::{AtomicBits, resets};
+use crate::{AtomicBits, resets, uart};
 
+/// Once `soc::init` has returned.
 pub const PERI_CLOCK_HZ: u32 = SYS_CLOCK_HZ;
+/// What bootloaders set up, whatever `sys-clock-hz` is.
+pub const DEFAULT_SYS_CLOCK_HZ: u32 = 125_000_000;
 
 const XOSC_FREQ_RANGE_1_15MHZ: u32 = 0xaa0;
 const XOSC_ENABLE: u32 = 0xfab;
@@ -30,6 +33,7 @@ struct Pll {
 }
 
 const PLL: Pll = pll(XOSC_HZ, SYS_CLOCK_HZ);
+const DEFAULT_PLL: Pll = pll(XOSC_HZ, DEFAULT_SYS_CLOCK_HZ);
 
 /// The settings with the fastest VCO, which has the least jitter.
 const fn pll(reference: u32, output: u32) -> Pll {
@@ -53,7 +57,69 @@ const fn pll(reference: u32, output: u32) -> Pll {
     panic!("the PLL cannot make sys-clock-hz from xosc-hz");
 }
 
-pub fn init() {
+/// For bootloaders: clk_sys at `DEFAULT_SYS_CLOCK_HZ`.
+pub(crate) fn init_defaults() {
+    set_up(&DEFAULT_PLL);
+}
+
+/// Changes clk_sys to `sys-clock-hz` if it is not already. UARTs that are on
+/// keep their baud rate.
+pub(crate) fn init() {
+    if is_set_up(&PLL) {
+        return;
+    }
+    let before = peri_hz();
+    uart::flush_enabled();
+    set_up(&PLL);
+    if let Some(before) = before {
+        uart::rescale_enabled(before, PERI_CLOCK_HZ);
+    }
+}
+
+fn is_set_up(pll: &Pll) -> bool {
+    let cs = PLL_SYS.cs().read();
+    let pwr = PLL_SYS.pwr().read();
+    let prim = PLL_SYS.prim().read();
+    let peri = CLOCKS.clk_peri_ctrl().read();
+    XOSC.status().read().stable()
+        && CLOCKS.clk_ref_selected().read() == 1 << CLK_REF_SRC_XOSC
+        && CLOCKS.clk_ref_div().read().int() == 1
+        && runs_from_pll()
+        && cs.refdiv() == 1
+        && cs.lock()
+        && !pwr.pd()
+        && !pwr.vcopd()
+        && !pwr.postdivpd()
+        && PLL_SYS.fbdiv_int().read().fbdiv_int() == pll.feedback
+        && prim.postdiv1() == pll.post_divider1
+        && prim.postdiv2() == pll.post_divider2
+        && CLOCKS.clk_sys_div().read().int() == 1
+        && CLOCKS.clk_sys_div().read().frac() == 0
+        && peri.enable()
+        && peri.auxsrc() == CLK_PERI_AUXSRC_CLK_SYS
+}
+
+fn runs_from_pll() -> bool {
+    CLOCKS.clk_sys_selected().read() == 1 << CLK_SYS_SRC_AUX
+        && CLOCKS.clk_sys_ctrl().read().auxsrc() == CLK_SYS_AUXSRC_PLL_SYS
+}
+
+/// What clk_peri runs at, if it is from the PLL through clk_sys.
+pub(crate) fn peri_hz() -> Option<u32> {
+    let peri = CLOCKS.clk_peri_ctrl().read();
+    let div = CLOCKS.clk_sys_div().read();
+    if !peri.enable() || peri.auxsrc() != CLK_PERI_AUXSRC_CLK_SYS || !runs_from_pll() || div.frac() != 0 {
+        return None;
+    }
+    let (cs, prim) = (PLL_SYS.cs().read(), PLL_SYS.prim().read());
+    let dividers = cs.refdiv() * prim.postdiv1() * prim.postdiv2() * div.int();
+    if !cs.lock() || dividers == 0 {
+        return None;
+    }
+    Some((XOSC_HZ as u64 * PLL_SYS.fbdiv_int().read().fbdiv_int() as u64 / dividers as u64) as u32)
+}
+
+fn set_up(pll: &Pll) {
     XOSC.startup().write(|w| w.set_delay(XOSC_STARTUP_DELAY));
     XOSC.ctrl().write(|w| {
         w.set_freq_range(XOSC_FREQ_RANGE_1_15MHZ);
@@ -68,15 +134,15 @@ pub fn init() {
 
     resets::cycle(|w| w.set_pll_sys(true));
     PLL_SYS.cs().write(|w| w.set_refdiv(1));
-    PLL_SYS.fbdiv_int().write(|w| w.set_fbdiv_int(PLL.feedback));
+    PLL_SYS.fbdiv_int().write(|w| w.set_fbdiv_int(pll.feedback));
     PLL_SYS.pwr().clear_bits(|w| {
         w.set_pd(true);
         w.set_vcopd(true);
     });
     while !PLL_SYS.cs().read().lock() {}
     PLL_SYS.prim().write(|w| {
-        w.set_postdiv1(PLL.post_divider1);
-        w.set_postdiv2(PLL.post_divider2);
+        w.set_postdiv1(pll.post_divider1);
+        w.set_postdiv2(pll.post_divider2);
     });
     PLL_SYS.pwr().clear_bits(|w| w.set_postdivpd(true));
 

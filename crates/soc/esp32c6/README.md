@@ -96,9 +96,11 @@ ELF file. The bootloader
 
 1. stops the watchdogs that the boot ROM started, and makes the super watchdog,
    which cannot be stopped, feed itself,
-2. starts the application if the runner loaded it along with the bootloader,
-3. maps all of the flash with the boot ROM's cache functions,
-4. loads the application with [`devkit-boot`](../../boot/README.md).
+2. sets the core's clock to its default, starts the SYSTIMER and sets up the
+   board's console,
+3. starts the application if the runner loaded it along with the bootloader,
+4. maps all of the flash with the boot ROM's cache functions,
+5. loads the application with [`devkit-boot`](../../boot/README.md).
 
 `soc::init()` stops the watchdogs again, as a debugger may start a program
 without the bootloader. For `lrun`, it also sets up the flash with the boot ROM's
@@ -107,11 +109,13 @@ does not.
 
 ## Clocks and time
 
-The boot ROM already runs the core at 160 MHz from the 480 MHz PLL, both when it
-boots from flash and in its download mode. `soc::init()` only divides that down
-to `cpu-clock-hz`. If the core is not on the PLL, as is never the case after the
-boot ROM, the clock is left alone. UARTs and I2C are clocked from the 40 MHz
-crystal, so their speeds do not depend on the core's clock.
+The boot ROM already runs the core from the 480 MHz PLL, both when it boots from
+flash and in its download mode. The bootloader divides that down to 160 MHz
+(`clocks::DEFAULT_CPU_CLOCK_HZ`), whatever `cpu-clock-hz` is, and `soc::init()`
+to `cpu-clock-hz` if the divider is not already that. If the core is not on the
+PLL, as is never the case after the boot ROM, the clock is left alone. UARTs and
+I2C are clocked from the 40 MHz crystal, so their speeds do not depend on the
+core's clock.
 
 `Instant` is unit 0 of the SYSTIMER, which counts at 16 MHz, from the crystal,
 since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
@@ -207,7 +211,9 @@ clocked, as UART0 is by the boot ROM, it first waits until what is in its FIFO i
 transmitted. `loopback` receives what is transmitted instead of the RX pin.
 
 `UartId` transmits by polling without owning the UART, for consoles. There must
-be a `Uart`. Receiving needs `buffered`, whose halves are those of
+be a `Uart`, or `configure` has started it and its TX pin without owning them,
+for the console of a bootloader. A `Uart` made later takes them over.
+`is_enabled` tells whether it is on. Receiving needs `buffered`, whose halves are those of
 [`driver-esp`](../../driver/esp/README.md#uart), keeping the `Uart` and its
 interrupt.
 

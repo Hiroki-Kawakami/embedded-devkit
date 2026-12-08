@@ -20,6 +20,13 @@ pub fn hold(f: impl FnOnce(&mut Reset)) {
     RESETS.reset().set_bits(f);
 }
 
+/// Whether any of the blocks that `f` sets is in reset.
+pub fn is_held(f: impl FnOnce(&mut Reset)) -> bool {
+    let mut blocks = Reset::default();
+    f(&mut blocks);
+    RESETS.reset().read().0 & blocks.0 != 0
+}
+
 /// Resets the blocks that `f` sets, and releases them.
 pub fn cycle(f: impl FnOnce(&mut Reset)) {
     let mut blocks = Reset::default();

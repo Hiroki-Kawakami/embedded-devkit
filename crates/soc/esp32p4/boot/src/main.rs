@@ -40,6 +40,9 @@ impl Soc for Esp32p4 {
 fn main() -> ! {
     wdt::disable_all();
     unsafe { flash::shrink_l2_cache() };
+    devkit::soc::init_bootloader();
+    devkit::board::init_bootloader();
+    devkit::soc::init_bootloader_memories();
     if let Some(entry) = devkit_boot::preloaded() {
         start(entry);
     }
@@ -65,6 +68,7 @@ fn start(entry: usize) -> ! {
 }
 
 fn fail(error: Error) -> ! {
+    devkit::error!("cannot start the application: {error:?}");
     unsafe { (&raw mut BOOT_ERROR).write_volatile(error as u32) };
     loop {
         core::hint::spin_loop();

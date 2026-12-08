@@ -30,6 +30,15 @@ soc-esp32c6 = { path = "../soc/esp32c6" }
 [target.'cfg(devkit_soc = "esp32p4")'.dependencies]
 soc-esp32p4 = { path = "../soc/esp32p4" }
 
+[target.'cfg(devkit_board = "generic_rp2040")'.dependencies]
+board-generic-rp2040 = { path = "../board/generic_rp2040" }
+
+[target.'cfg(devkit_board = "generic_esp32c6")'.dependencies]
+board-generic-esp32c6 = { path = "../board/generic_esp32c6" }
+
+[target.'cfg(devkit_board = "generic_esp32p4")'.dependencies]
+board-generic-esp32p4 = { path = "../board/generic_esp32p4" }
+
 [target.'cfg(devkit_board = "pico")'.dependencies]
 board-pico = { path = "../board/pico" }
 

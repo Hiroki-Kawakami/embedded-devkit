@@ -7,21 +7,14 @@
 
 #![no_std]
 
-mod console;
-
-use devkit_core::device::{self, led::Led};
+pub use board_generic_rp2040::{init_bootloader, init_early};
+use devkit_core::device::led::Led;
 use driver_gpio_led::GpioLed;
 use soc_rp2040::gpio::Output;
 
-/// Called by `devkit::entry!` after the soc's `init`, before the application's
-/// `main`.
+/// Called by `devkit::entry!` before the application's `main`.
 pub fn init() {
-    console::init();
-    devkit_log::set_output(console::write);
-    if let Err(error) = device::start(device::Config::default()) {
-        devkit_log::error!("device thread: {error:?}");
-        return;
-    }
+    board_generic_rp2040::init();
     match Output::new(25, false) {
         Ok(pin) => {
             Led::register(GpioLed::sync(pin, false));

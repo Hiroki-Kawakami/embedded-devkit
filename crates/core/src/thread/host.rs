@@ -135,6 +135,15 @@ pub(crate) fn set_executor(executor: *const ()) {
     EXECUTOR.set(executor);
 }
 
+/// Never: a panic on an OS stops only its thread.
+pub fn is_stopped() -> bool {
+    false
+}
+
+pub fn can_wait() -> bool {
+    platform::can_wait()
+}
+
 /// Waits for at least `d`.
 pub fn sleep(d: crate::time::Duration) {
     wait(0, crate::time::deadline(d));

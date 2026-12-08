@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+board-generic-rp2040 = { path = "../generic_rp2040" }
 devkit-core = { path = "../../core" }
 devkit-log = { path = "../../log" }
 driver-gpio-led = { path = "../../driver/generic/gpio_led" }

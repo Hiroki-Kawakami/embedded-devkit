@@ -67,6 +67,19 @@ impl Pin {
     }
 }
 
+/// Makes peripheral output `signal` drive pin `number`, starting high, without
+/// a `Pin`: for consoles that run before pins are owned.
+pub(crate) fn connect_output_unowned(number: usize, signal: u32) -> hal::Result<()> {
+    if number >= PIN_COUNT {
+        return Err(Error::InvalidArgument);
+    }
+    GPIO.use_matrix(number);
+    GPIO.set_level(number, true);
+    GPIO.connect_output(number, signal);
+    GPIO.set_output_enable(number, true);
+    Ok(())
+}
+
 impl Drop for Pin {
     fn drop(&mut self) {
         GPIO.set_output_enable(self.number, false);

@@ -70,7 +70,9 @@ its output at run time.
   setting `revision` chooses. They are generated once from what the vendor
   publishes, and committed. The header of each file tells the source and its
   license. The generators are not kept.
-- **Clocks** are set up wherever it suits the SoC.
+- **Clocks** are set up by the bootloader with the SoC's defaults, and
+  `soc::init()` changes those that the settings want otherwise, comparing with
+  the registers rather than assuming the defaults ([booting](boot.md)).
 - **Drivers** use the hardware through [the HAL](../crates/core/README.md#hal),
   `devkit_core::hal`, rather than a SoC's crate. It has a trait for each
   capability that drivers need. What hardware cannot do within one, such as a
@@ -131,26 +133,37 @@ takes longer the more there are that wait for the same thing.
 [Booting](boot.md) ends at the arch's `Reset`, which prepares the memory and
 calls what `entry!` defines:
 
-1. `soc::init()`: locks, clocks, time and the heap.
-2. The kernel starts. The caller becomes its first thread, and the other cores
+1. `soc::init_early()`: what has to come before any other code, such as making
+   the code that `Reset` copied to RAM visible to the cores.
+2. `board::init_early()`: the log goes to the console that the bootloader set
+   up, which sends by polling.
+3. `soc::init()`: locks, the clocks that the settings change, time, the heap and
+   memories such as PSRAM.
+4. The kernel starts. The caller becomes its first thread, and the other cores
    start. Interrupts get their own stacks.
-3. `board::init()`: the console, then the thread of the device drivers and the
-   devices. From here on, all of the API can be used.
-4. The application's `main`, in the first thread, with priority 5.
+5. The thread of the [device](../crates/core/docs/device.md) drivers starts,
+   or it panics.
+6. `board::init()`: the console as a serial device, and the other devices. From
+   here on, all of the API can be used.
+7. The application's `main`, in the first thread, with priority 5.
 
-The output of the log is set in step 3, so a panic or fault before that shows
-nothing. It takes a debugger to see it.
+So the log, and the report of a panic or a fault, come out from the bootloader
+on, through all of these steps.
 
 `raw_entry!` skips all of this and calls its function with only the memory
-prepared. Bootloaders use it, and contain no scheduler or executor.
+prepared. Bootloaders use it, and contain no scheduler or executor. They call
+the SoC's `init_bootloader()` and the board's `init_bootloader()` themselves,
+for the clocks and the console.
 
 ## Adding to it
 
 ### A board
 
-1. Add `crates/board/<name>` with a `board.toml` and a crate `board-<name>`,
-   whose `init()` sets up the console and calls `devkit_log::set_output`, then
-   calls `device::start` and registers the board's devices.
+1. Add `crates/board/<name>` with a `board.toml` and a crate `board-<name>`.
+   The board usually [extends](configuration.md#boardtoml) the generic board of
+   its SoC, or another board, and its crate uses that one's: it re-exports
+   `init_bootloader` and `init_early`, which set up the console, and its `init()`
+   calls that one's `init()` and then registers the board's own devices.
 2. Add the dependency to `crates/devkit/Cargo.toml` and the re-export to its
    `lib.rs`, both conditional on `devkit_board`.
 3. Update the [lock files](../README.md#lock-files).
@@ -163,7 +176,9 @@ prepared. Bootloaders use it, and contain no scheduler or executor.
    [generated files](configuration.md#from-settings-to-code) to `OUT_DIR`.
 2. Add `soc.py`, with a class of [runners](cli.md#adding-runners).
 3. Add the bootloader as `crates/soc/<name>/boot`, a crate `soc-<name>-boot`
-   that implements `devkit_boot::Soc`.
+   that implements `devkit_boot::Soc`. The SoC's crate has `init_bootloader()`,
+   which sets up the clocks with their defaults, and `init_early()`; a generic
+   board, `crates/board/generic_<name>`, has the console.
 4. Add host tools that are new to `hostTools` in `nix/lib.nix`.
 5. Add it to the facade as for a board, with `devkit_soc`.
 6. Mark functions with the [groups](code-placement.md) its `soc.toml` sets.

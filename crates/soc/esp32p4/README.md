@@ -13,7 +13,7 @@ clocks, pins and interrupts.
 
 | | | |
 |---|---|---|
-| Clocks | no | the boot ROM runs the cores at 360 MHz from the CPLL, which is kept |
+| Clocks | partly | the cores at 360 MHz from the CPLL; see [Clocks and time](#clocks-and-time) |
 | Threads | yes | two cores |
 | Time | yes | `Instant`; there is no API for the comparators that the kernel does not use |
 | Interrupts | yes | `interrupt::Interrupt`, on either core |
@@ -105,32 +105,39 @@ of the boot ROM's format: a header for chip 18, revisions 0.0 to 1.99 and DIO at
 1. stops the watchdogs that the boot ROM started, and makes the super watchdog,
    which cannot be stopped, feed itself,
 2. makes the L2 cache 128 KB,
-3. starts the application if the runner loaded it along with the bootloader,
-4. maps all of the flash with the boot ROM's cache functions,
-5. loads the application with [`devkit-boot`](../../boot/README.md), writes back
+3. starts the SYSTIMER, [the clocks](#clocks-and-time) and the board's console,
+4. sets up the [PSRAM](#psram) at its default clock, with `psram-type` set,
+5. starts the application if the runner loaded it along with the bootloader,
+6. maps all of the flash with the boot ROM's cache functions,
+7. loads the application with [`devkit-boot`](../../boot/README.md), writes back
    the L1 data cache and invalidates the instruction caches, so that the cores
    run what was copied.
 
-`soc::init()` does the same for what `Reset` copied, then stops the watchdogs
-again, as a debugger may start a program without the bootloader. For `lrun`, it
-also sets up the flash with the boot ROM's functions, for slow reads, and maps
-it, which the download mode does not.
+`soc::init_early()` does the same for what `Reset` copied, before any of it runs.
+`soc::init()` stops the watchdogs again, as a debugger may start a program
+without the bootloader. For `lrun`, it also sets up the flash with the boot
+ROM's functions, for slow reads, and maps it, which the download mode does not.
 
 ## Cores
 
 Core 1 waits in the boot ROM for an address to jump to, which the boot ROM only
 reads as the core leaves its reset. The kernel starts it by writing its entry
 there, resetting it again, and letting it run. It then sets up its own
-interrupts, alarm and stack guard.
+interrupts, alarm and stack guard. Once core 1 runs, the address is cleared:
+otherwise a reset of the chip from USB starts core 1 there again, with the boot
+ROM's trap handler, which reports an illegal instruction before the reset.
 
 A critical section turns the interrupts of its core off and takes a lock in
 SRAM, with the atomics of the cores.
 
 ## Clocks and time
 
-The boot ROM runs the cores at 360 MHz from the CPLL, both when it boots from
-flash and in its download mode, which is kept. UARTs and I2C are clocked from the
-40 MHz crystal, so their speeds do not depend on the cores' clock.
+The boot ROM leaves the cores on the 40 MHz crystal. The bootloader powers up
+the CPLL, sets it to 360 MHz unless it is, and runs the cores from it, with MEM
+and SYS at 180 MHz and APB at 90 MHz, as ESP-IDF does: MEM may be 200 MHz at
+most, and APB 100 MHz. `soc::init()` does the same if the registers have
+something else. UARTs and I2C are clocked from the crystal, so their speeds do
+not depend on the cores' clock.
 
 `Instant` is unit 0 of the SYSTIMER, which counts at 16 MHz, from the crystal,
 since the chip started. Comparator n is the alarm of the kernel on core n. The
@@ -206,7 +213,8 @@ been tested yet.
 
 As on [the ESP32-C6](../esp32c6/README.md#uart), with UART0 and UART1 at
 `0x500ca000` and `0x500cb000`. Their clocks, resets and dividers are in
-`HP_SYS_CLKRST`. UART1 has been tested with `loopback`.
+`HP_SYS_CLKRST`. UART1 has been tested with `loopback`, and UART0 as the
+console of the Tab5 on its M5-Bus.
 
 ## USB Serial/JTAG
 
@@ -220,27 +228,36 @@ written in the L1 and L2 caches.
 
 ## PSRAM
 
-With `psram-type` set, `soc::init()` sets up the PSRAM and adds all of it to the
+With `psram-type` set, the bootloader sets up the PSRAM at 200 MHz, whatever
+`psram-clock-hz` is. `soc::init()` changes it to `psram-clock-hz` if it runs at
+another clock, sets it up if the bootloader did not, and adds all of it to the
 heap, as `DEFAULT` and `EXTERNAL`, with cache lines of 64 bytes. Allocations that
 name neither `INTERNAL` nor `EXTERNAL` take it for large sizes, and SRAM for
 small ones; see [the heap](../../core/docs/heap.md#regions). It is not `DMA` yet.
 
+The PSRAM and the MPLL are powered by LDO VO2, which is off after power-on and is
+turned on at 1.8 V first, with the calibration in the eFuse if it has one. Other
+resets leave it on.
+
 The PSRAM has a controller of its own: MSPI2, which the L2 cache reads and writes
 through, and MSPI3, for commands. Both are clocked from the MPLL, which is started
-at 400 MHz and divided. `soc::init()` sets the latencies of the chip for the
+at 400 MHz and divided. Setting it up sets the latencies of the chip for the
 clock, checks that a word written to it reads back, and reads its size, 4 to
 64 MB, from its mode registers. The MMU maps it from `0x48000000`, in pages of
-64 KB.
+64 KB. To change the clock, the latencies are set at the old one, which the new
+ones may be too short for, and the rest as when it is set up.
 
 At 200 MHz, it is tuned first: a pattern is written at 20 MHz, then read back at
 200 MHz with each phase of the DQS inputs, and with each of 31 settings of the
 delay lines, 100 times each. The middle of the longest run of settings that read
-it correctly is used. If none do, `soc::init()` panics, as it does when the chip
+it correctly is used. If none do, setting it up panics, as it does when the chip
 does not answer. 20 MHz needs no tuning.
 
 On the Tab5, 31 MB were written and checked with three patterns, without errors,
-at both clocks and in both boot modes. A loop on one core wrote 85 MB/s and read
-97 MB/s at 200 MHz, and wrote 12 MB/s and read 33 MB/s at 20 MHz.
+at both clocks and in both boot modes, after power-on and after resets. A loop on
+one core wrote 85 MB/s and read 97 MB/s at 200 MHz, and wrote 12 MB/s and read
+33 MB/s at 20 MHz. With the cores on the crystal instead, MEM is too slow for
+200 MHz: what the cache reads is shifted by 14 bytes.
 
 ## Registers
 

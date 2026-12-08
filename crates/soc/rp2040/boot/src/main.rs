@@ -40,21 +40,29 @@ impl Soc for Rp2040 {
 }
 
 fn main() -> ! {
+    devkit::soc::init_bootloader();
+    devkit::board::init_bootloader();
+    if let Some(entry) = devkit_boot::preloaded() {
+        start(entry);
+    }
     devkit::soc::flash::init_fast_reads();
     let app = Table::stored().and_then(|table| table.iter().find(|p| p.kind() == Kind::App));
     let Some(app) = app else { fail(Error::PartitionTable) };
     let mut soc = Rp2040 { app: config::FLASH.start + app.offset() };
     let layout = Layout { xip: config::XIP, ram: config::RAM, bootloader: config::BOOTLOADER_SRAM };
     match unsafe { devkit_boot::load(&mut soc, &layout) } {
-        Ok(entry) => {
-            let entry: extern "C" fn() -> ! = unsafe { core::mem::transmute(entry) };
-            entry()
-        }
+        Ok(entry) => start(entry),
         Err(error) => fail(error),
     }
 }
 
+fn start(entry: usize) -> ! {
+    let entry: extern "C" fn() -> ! = unsafe { core::mem::transmute(entry) };
+    entry()
+}
+
 fn fail(error: Error) -> ! {
+    devkit::error!("cannot start the application: {error:?}");
     unsafe { (&raw mut BOOT_ERROR).write_volatile(error as u32) };
     loop {
         core::hint::spin_loop();

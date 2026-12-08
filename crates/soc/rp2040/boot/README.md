@@ -9,8 +9,10 @@ application. [Booting](../../../../docs/boot.md) describes the image it loads.
    checksum. These are boot2.
 2. boot2 enables reading the flash, copies the rest of the bootloader to SRAM and
    starts it.
-3. The bootloader sets up faster reads, finds the application's partition in
-   the partition table, loads the application with
+3. The bootloader sets up the clocks with their defaults and the board's
+   console. It starts the application if the runner loaded it along with the
+   bootloader. Otherwise, it sets up faster reads, finds the application's
+   partition in the partition table, loads the application with
    [`devkit-boot`](../../../boot/README.md) and starts it.
 
 ## boot2
@@ -39,6 +41,6 @@ applications run again after writing the flash.
 
 ## Errors
 
-If the application cannot be started, the bootloader writes the number of
-[the error](../../../../docs/boot.md) to `BOOT_ERROR` and loops. There is no other
-sign of it, so a debugger is needed to read it.
+If the application cannot be started, the bootloader logs the error to the
+console, writes its number ([errors](../../../../docs/boot.md)) to `BOOT_ERROR`
+for a debugger, and loops.

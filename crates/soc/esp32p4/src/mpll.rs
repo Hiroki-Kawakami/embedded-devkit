@@ -34,3 +34,8 @@ pub(crate) fn start(mhz: u32) {
     while !HP_SYS_CLKRST.ana_pll_ctrl0().read().reg_mspi_cal_end() {}
     HP_SYS_CLKRST.ana_pll_ctrl0().modify(|w| w.set_reg_mspi_cal_stop(true));
 }
+
+/// Whether `start` has run since a reset.
+pub(crate) fn is_started() -> bool {
+    HP_SYS_CLKRST.ana_pll_ctrl0().read().reg_mspi_cal_end()
+}

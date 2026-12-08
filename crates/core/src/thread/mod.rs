@@ -26,7 +26,7 @@ use core::fmt;
 #[cfg(not(target_os = "none"))]
 pub(crate) use host::*;
 #[cfg(not(target_os = "none"))]
-pub use host::{Builder, JoinHandle, sleep, spawn, yield_now};
+pub use host::{Builder, JoinHandle, can_wait, is_stopped, sleep, spawn, yield_now};
 pub(crate) use id::ThreadId;
 pub(crate) use inherit::{Donor, Inheritance};
 #[cfg(target_os = "none")]

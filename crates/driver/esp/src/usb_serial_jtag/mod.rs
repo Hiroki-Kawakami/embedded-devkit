@@ -12,6 +12,7 @@ pub mod regs;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use devkit_core::device::serial;
 use devkit_core::sync::{Signal, Spinlock};
 use devkit_core::time::{Duration, Instant};
 use devkit_core::{RingBuffer, code, thread};
@@ -220,5 +221,35 @@ impl<K> BufferedTx<K> {
             }
         }
         shared.port.write_polled(data);
+    }
+}
+
+impl<K: Send + Sync + 'static> serial::Driver for BufferedTx<K> {
+    fn info(&self) -> &serial::Info {
+        &serial::Info {}
+    }
+
+    fn write(&self, bytes: &[u8]) {
+        BufferedTx::write(self, bytes);
+    }
+
+    fn polled(&self) -> Option<&dyn serial::WritePolled> {
+        Some(self)
+    }
+
+    fn after_stop(&self) -> Option<&dyn serial::WriteAfterStop> {
+        Some(self)
+    }
+}
+
+impl<K> serial::WritePolled for BufferedTx<K> {
+    fn write_polled(&self, bytes: &[u8]) {
+        BufferedTx::write_polled(self, bytes);
+    }
+}
+
+impl<K> serial::WriteAfterStop for BufferedTx<K> {
+    fn write_after_stop(&self, bytes: &[u8]) {
+        BufferedTx::write_after_stop(self, bytes);
     }
 }

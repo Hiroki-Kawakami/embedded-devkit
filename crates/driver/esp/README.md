@@ -60,6 +60,9 @@ Those are dropped first, so the interrupt has stopped before the buffers go.
 | `write_polled` | | from any context: moves the buffer to the FIFO itself while it is full |
 | `write_after_stop` | | for reports after a panic or a fault |
 
+`UartTx` is a [serial device](../../core/docs/device.md#serial) driver, which can
+also write from any context and after a stop.
+
 `BufferConfig` has the sizes of both buffers, 256 bytes each by default. Reading,
 writing, sharing, reports after a stop, a full receive buffer and dropping work
 as for [the RP2040](../../soc/rp2040/README.md#buffered). Errors differ:
@@ -89,7 +92,8 @@ without a terminal.
 
 `BufferedTx` adds a buffer that the interrupt moves to the FIFO whenever the host
 has read it. `write` waits while the buffer is full, up to 50 ms, and then drops
-the rest in the same way. `write_polled` and `write_after_stop` are as for UARTs.
+the rest in the same way. `write_polled` and `write_after_stop` are as for UARTs,
+and it is a serial device driver as `UartTx` is.
 
 ## I2C
 

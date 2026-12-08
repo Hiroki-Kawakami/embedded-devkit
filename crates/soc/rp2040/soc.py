@@ -3,7 +3,7 @@ import struct
 
 from devkit_cli import process
 from devkit_cli.error import Error
-from devkit_cli.image import Elf
+from devkit_cli.image import Elf, app_image
 from devkit_cli.openocd import OpenOcd
 from devkit_cli.soc import Soc, flasher, runner
 
@@ -127,10 +127,20 @@ class Rp2040(Soc):
     @runner("swd")
     def run_swd(self, elf):
         if self.boot_mode == "lrun":
+            app = Elf(elf)
+            # Checked as an image for the bootloader, which has the same limits.
+            app_image(app, self.resolved)
             write = self.swd_write(self.data_contents())
+            bootloader = Elf(self.build_bootloader())
+            dir = self.settings.image_dir / "swd"
+            loads = []
+            for i, segment in enumerate(bootloader.with_word("PRELOADED_ENTRY", app.entry)):
+                path = dir / f"bootloader-{i}.bin"
+                path.write_bytes(segment.data)
+                loads.append(f"load_image {{{path}}} {segment.address:#x} bin")
             # Reset needs only the PC. Bit 0 of the entry is the Thumb bit.
-            self.openocd.run("reset halt", *reset_to_wait_loop(), *write,
-                             f"load_image {{{elf}}}", f"resume {Elf(elf).entry & ~1:#x}")
+            self.openocd.run("reset halt", *reset_to_wait_loop(), *write, *loads,
+                             f"load_image {{{elf}}}", f"resume {bootloader.entry & ~1:#x}")
         else:
             self.openocd.run("reset halt", *self.swd_write(self.contents(elf)), *watchdog_reset(0))
 

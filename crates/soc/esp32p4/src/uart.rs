@@ -12,7 +12,7 @@ use devkit_core::hal::{self, Error};
 use driver_esp::uart::{self, BufferError};
 pub use driver_esp::uart::{BufferConfig, Errors};
 
-use crate::gpio::{GPIO, Pin, Pull};
+use crate::gpio::{self, GPIO, Pin, Pull};
 use crate::interrupt::{Interrupt, Source};
 use crate::regs::HP_SYS_CLKRST;
 
@@ -44,21 +44,11 @@ impl Uart {
     /// `InvalidArgument` if there are no such pins, or the baud rate cannot be
     /// made.
     pub fn new(id: UartId, config: &Config) -> hal::Result<Self> {
-        let divider = uart::Uart::clock_divider(XTAL_HZ, config.baud_rate)
-            .filter(|&d| d <= MAX_SCLK_DIVIDER)
-            .ok_or(Error::InvalidArgument)?;
+        let divider = UartId::divider(config.baud_rate)?;
         let claim = CLAIMS.claim(id as usize)?;
         let mut tx = Pin::new(config.tx)?;
         let mut rx = Pin::new(config.rx)?;
-
-        // The boot ROM may still be sending its messages.
-        if id.is_clocked() {
-            id.flush();
-        }
-        id.start(divider);
-        if !id.uart().configure(XTAL_HZ / divider, config.baud_rate, config.loopback) {
-            return Err(Error::InvalidArgument);
-        }
+        id.set_up(divider, config.baud_rate, config.loopback)?;
 
         let (tx_signal, rx_signal) = id.signals();
         rx.set_pull(Pull::Up);
@@ -101,8 +91,8 @@ pub struct Hold {
 pub type UartTx = uart::UartTx<Hold>;
 pub type UartRx = uart::UartRx<Hold>;
 
-/// Transmits by polling, for consoles, without owning the UART: there must be
-/// a `Uart` of it, whoever has it.
+/// Transmits by polling, for consoles, without owning the UART: a `Uart` of
+/// it, whoever has it, or `configure` has to have started it.
 #[derive(Clone, Copy)]
 pub enum UartId {
     Uart0,
@@ -110,6 +100,47 @@ pub enum UartId {
 }
 
 impl UartId {
+    fn divider(baud_rate: u32) -> hal::Result<u32> {
+        uart::Uart::clock_divider(XTAL_HZ, baud_rate).filter(|&d| d <= MAX_SCLK_DIVIDER).ok_or(Error::InvalidArgument)
+    }
+
+    fn set_up(self, divider: u32, baud_rate: u32, loopback: bool) -> hal::Result<()> {
+        // The boot ROM may still be sending its messages.
+        if self.is_clocked() {
+            self.flush();
+        }
+        self.start(divider);
+        if !self.uart().configure(XTAL_HZ / divider, baud_rate, loopback) {
+            return Err(Error::InvalidArgument);
+        }
+        Ok(())
+    }
+
+    /// Starts it, 8N1, transmitting on pin `tx`, without owning either: for
+    /// consoles before anything owns them, as that of a bootloader. A `Uart`
+    /// made later takes them over.
+    pub fn configure(self, tx: usize, baud_rate: u32) -> hal::Result<()> {
+        self.set_up(Self::divider(baud_rate)?, baud_rate, false)?;
+        gpio::connect_output_unowned(tx, self.signals().0)
+    }
+
+    /// Whether it is clocked and out of reset.
+    pub fn is_enabled(self) -> bool {
+        let reset = HP_SYS_CLKRST.hp_rst_en1().read();
+        match self {
+            Self::Uart0 => {
+                self.is_clocked()
+                    && HP_SYS_CLKRST.peri_clk_ctrl110().read().reg_uart0_clk_en()
+                    && !reset.reg_rst_en_uart0_core()
+            }
+            Self::Uart1 => {
+                self.is_clocked()
+                    && HP_SYS_CLKRST.peri_clk_ctrl111().read().reg_uart1_clk_en()
+                    && !reset.reg_rst_en_uart1_core()
+            }
+        }
+    }
+
     const fn uart(self) -> uart::Uart {
         match self {
             Self::Uart0 => unsafe { uart::Uart::new(0x500c_a000) },
@@ -205,15 +236,9 @@ impl UartId {
     }
 }
 
-/// Text: sends `\n` as `\r\n`.
 impl fmt::Write for UartId {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        for (i, line) in s.split('\n').enumerate() {
-            if i > 0 {
-                self.write(b"\r\n");
-            }
-            self.write(line.as_bytes());
-        }
+        self.write(s.as_bytes());
         Ok(())
     }
 }

@@ -10,6 +10,21 @@ and how the bootloader gets into RAM, is up to the SoC, as on
 [the RP2040](../crates/soc/rp2040/boot/README.md) and
 [the ESP32-C6](../crates/soc/esp32c6/boot/README.md).
 
+Every start goes through the bootloader. Before it loads the application, it
+sets up what a chip needs to run as usual, the same whatever the application's
+settings, so that an application can be updated without it:
+
+- **Clocks** with the SoC's defaults. The application changes those that its
+  settings want otherwise, and keeps the rest.
+- **Memories** that need it, such as PSRAM, at their default clocks, before it
+  loads anything. The application changes their clocks in the same way.
+- **The console** of the board, which sends by polling. The bootloader logs to
+  it, and the application goes on with it from its first line until the board
+  moves it to a [serial device](../crates/core/docs/device.md#serial).
+
+The bootloader only depends on what is the board's, such as its crystal and its
+flash, and never on the settings of an application.
+
 ## Boot modes
 
 | mode | |
@@ -23,15 +38,14 @@ that another mode could load into external RAM.
 
 The mode only decides where the application is linked to, and how runners start
 it. The bootloader does not know about it: it runs in place what is in memory
-for that, and copies the rest to where it belongs. As the program of `lrun` is
-linked to SRAM, a debugger can also load it there directly.
+for that, and copies the rest to where it belongs.
 
 A runner may also load the application into RAM along with the bootloader, which
 then sets up the chip as for a start from flash, and starts it without reading
 the flash. The CLI writes the application's entry point into the initial value
 of `PRELOADED_ENTRY` in the bootloader's image that it loads; the one stored in
-the flash has 0, so a later reset starts from the flash again. The README of
-each SoC tells which runners do this.
+the flash has 0, so a later reset starts from the flash again. Runners that load
+`lrun` into RAM do it this way, rather than start the application directly.
 
 ## Application image
 
