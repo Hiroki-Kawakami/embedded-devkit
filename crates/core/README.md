@@ -11,8 +11,9 @@ the devices that applications use. The facade exports all of it as `devkit::*`.
 | `executor` | futures, tasks and timers ([design](docs/executor.md)) |
 | `time` | `Instant`, in microseconds since boot, and `Duration` |
 | `heap` | the global allocator, and memory with certain properties ([design](docs/heap.md)) |
-| `hal` | I2C buses and GPIO pins for drivers, whatever implements them ([HAL](#hal)) |
-| `device` | the devices of a board, such as LEDs and buttons, whatever drives them ([design](docs/device.md)) |
+| `hal` | I2C buses, GPIO pins, PWMs and MIPI DSI hosts for drivers, whatever implements them ([HAL](#hal)) |
+| `device` | the devices of a board, such as LEDs, buttons and displays, whatever drives them ([design](docs/device.md)) |
+| `cache` | memory that hardware reads or writes past the CPU's data caches ([caches](#caches)) |
 | `partition` | the [partitions](../../docs/partitions.md) of the flash |
 | `RingBuffer` | a queue of bytes |
 | `claim` | which parts of the hardware are in use |
@@ -247,11 +248,29 @@ board makes the concrete types and hands them to the drivers.
   `InUse`, and so does mapping what is being written. `SharedFlash::keep`
   protects a range for good. The SoC sets the flash it boots from with
   `flash::set_boot`, and [partitions](../../docs/partitions.md) use it.
+- **PWM.** `pwm::Pwm` sets a duty from 0 to `max_duty`, which is always high;
+  it takes effect by the next period.
+- **MIPI DSI.** A `mipi_dsi::Host` brings up a `Link` of lanes at a rate, sends
+  and reads DCS commands, and streams video of a `Timing` and a `Format` from
+  memory, whose rows follow each other without gaps. `start_video` returns a
+  `Scanout`, which changes the address that frames come from and waits for a
+  frame to start: once it has, the memory of the one before is no longer read.
 - **Dropping a future** stops what it does. Nothing touches its buffers after
   that, and the next call starts on hardware that is ready, or fails. An I2C
   transaction's buffers are not touched once its future is forgotten instead,
   either, though the bus stays locked.
 - **Futures are `Send`**, so that they also run on a shared `Executor`.
+
+## Caches
+
+Hardware that reads or writes memory past the CPU's data caches, as DMA does,
+needs them in step. `cache::writeback` writes what the CPU wrote of a range to
+memory, for hardware to read; `cache::invalidate` drops what the caches hold of
+it, for the CPU to read what hardware wrote, and loses what was not written back.
+Both act on whole cache lines, so a range that shares a line with other data
+affects it too: memory for DMA is allocated with `Caps::CACHE_ALIGNED`. The SoC
+implements them in `Platform`; without such caches they do nothing. They may be
+used anywhere.
 
 ## Platform
 

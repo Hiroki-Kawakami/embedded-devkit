@@ -11,23 +11,19 @@ use core::ptr::with_exposed_provenance_mut;
 
 use devkit_core::heap::{self, Caps, HeapRegion};
 use devkit_core::reg::{RW, Reg, get, set};
-use devkit_core::time::{Duration, Instant};
 
-use crate::config;
 use crate::flash::MMU_PAGE_SIZE;
-use crate::mpll;
 use crate::regs::iomux_mspi_pin::PsramDPin0;
-use crate::regs::{EFUSE, HP_SYS_CLKRST, MSPI_IOMUX, PMU, SPIMEM2, SPIMEM3};
-use crate::rom;
+use crate::regs::{EFUSE, HP_SYS_CLKRST, MSPI_IOMUX, SPIMEM2, SPIMEM3};
+use crate::{config, ldo, mpll, rom};
 
 /// Where the MMU maps it.
 const BASE: usize = 0x4800_0000;
 /// Of the PSRAM's MMU, which maps `BASE` on.
 const MMU_ENTRIES: usize = 1024;
 const MMU_VALID: u32 = 1 << 11;
-/// Of the PMU's registers of the LDOs, those of VO2.
-const VO2: usize = 1;
-const LDO_STABLE: Duration = Duration::from_micros(200);
+/// VO2, which powers the PSRAM and the MPLL.
+const LDO: usize = 2;
 /// The PSRAM goes through the L1 data cache, of lines of 64 bytes.
 const CACHE_LINE: usize = 64;
 
@@ -120,6 +116,7 @@ pub(crate) fn init_bootloader() {
 /// Changes the PSRAM to `psram-clock-hz` if it is not already, and adds it to
 /// the heap. Sets it up if the bootloader did not.
 pub(crate) fn init() {
+    ldo::keep(LDO);
     let timing = Timing::of(config::PSRAM_CLOCK_HZ);
     let size = if !is_set_up() {
         set_up(&timing)
@@ -130,7 +127,7 @@ pub(crate) fn init() {
     let region = HeapRegion {
         start: with_exposed_provenance_mut(BASE),
         len: size,
-        caps: Caps::DEFAULT | Caps::EXTERNAL,
+        caps: Caps::DEFAULT | Caps::EXTERNAL | Caps::DMA,
         cache_line: CACHE_LINE,
     };
     unsafe { heap::add_region(region) }.unwrap();
@@ -160,33 +157,16 @@ fn change_clock(current: &Timing, to: &Timing) -> usize {
     finish_set_up(to)
 }
 
-/// Turns on LDO VO2 at 1.8 V, which powers the PSRAM and the MPLL. It is off
-/// after power-on, and stays as it is over other resets.
+/// The LDO is off after power-on, and stays as it is over other resets.
 fn power_on() {
-    let control = PMU.ext_ldo_p1_0pa(VO2);
-    let analog = PMU.ext_ldo_p1_0pa_ana(VO2);
-    if control.read()._0pa_xpd_1() {
-        return;
+    if !ldo::is_on(LDO) {
+        let (dref, mul) = vo2_dref_mul();
+        ldo::enable_with(LDO, dref, mul);
     }
-    let (dref, mul) = vo2_dref_mul();
-    analog.modify(|w| w.set_ana_0pa_en_cur_lim_1(true));
-    control.modify(|w| w.set_0pa_tieh_1(false));
-    analog.modify(|w| {
-        w.set_ana_0pa_dref_1(dref);
-        w.set_ana_0pa_mul_1(mul);
-    });
-    // Software, not the eFuse, chooses the output, which is dref and mul.
-    control.modify(|w| {
-        w.set_0pa_force_tieh_sel_1(true);
-        w.set_0pa_tieh_sel_1(0);
-    });
-    analog.modify(|w| w.set_ana_0pa_en_vdet_1(true));
-    control.modify(|w| w.set_0pa_xpd_1(true));
-    analog.modify(|w| w.set_ana_0pa_en_cur_lim_1(false));
-    let start = Instant::now();
-    while start.elapsed() < LDO_STABLE {}
 }
 
+// Not what `ldo` finds first for 1.8 V, 0.8 V * (1 + 0.25 * 5), with which
+// the chip did not start after a power-on.
 /// Those of 1.8 V that the eFuse has, or else 0.9 V * (1 + 0.25 * 4).
 fn vo2_dref_mul() -> (u32, u32) {
     let (sys2, sys3) = (EFUSE.rd_mac_sys_2().read(), EFUSE.rd_mac_sys_3().read());

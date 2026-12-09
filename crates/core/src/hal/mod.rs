@@ -8,6 +8,8 @@
 pub mod flash;
 pub mod gpio;
 pub mod i2c;
+pub mod mipi_dsi;
+pub mod pwm;
 
 #[cfg(test)]
 mod tests;

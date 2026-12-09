@@ -12,8 +12,8 @@ use devkit_core::code;
 use devkit_core::heap::{self, Caps, HeapRegion};
 use devkit_core::platform::Platform;
 
-use crate::config;
 use crate::cores::{self, CORES, INTERRUPTED_SOURCES, core};
+use crate::{cache, config};
 use crate::interrupt::{Source, keep, route_here};
 use crate::regs::{ASSIST_DEBUG, HP_SYS_CLKRST, HP_SYSTEM};
 use crate::sync;
@@ -146,6 +146,14 @@ unsafe impl Platform for Esp32p4 {
 
     unsafe fn guard_stack(start: usize) {
         unsafe { thread::guard_stack(start) };
+    }
+
+    fn cache_writeback(start: usize, len: usize) {
+        cache::writeback(start, len);
+    }
+
+    unsafe fn cache_invalidate(start: usize, len: usize) {
+        unsafe { cache::invalidate(start, len) };
     }
 }
 

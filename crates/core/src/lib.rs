@@ -15,6 +15,7 @@ extern crate alloc;
 use devkit_log as _;
 
 mod bitflags;
+pub mod cache;
 pub mod claim;
 pub mod device;
 pub mod executor;

@@ -94,24 +94,33 @@ struct Shared {
 
 impl Shared {
     /// Moves what fits from the buffer to the FIFO, and makes the interrupt go
-    /// on with the rest.
+    /// on with the rest, and end the transfer once all is sent.
     #[code(kernel)]
     fn fill_fifo(&self) {
         let regs = self.port.regs;
-        let moved = self.tx.with(|tx| {
+        let (moved, empty) = self.tx.with(|tx| {
             let mut moved = 0;
             while moved < PACKET && self.port.has_room() {
                 let Some(byte) = tx.pop() else { break };
                 self.port.push(byte);
                 moved += 1;
             }
-            regs.int_ena().modify(|w| w.set_serial_in_empty_int_ena(!tx.is_empty()));
-            moved
+            let empty = tx.is_empty();
+            regs.int_ena().modify(|w| w.set_serial_in_empty_int_ena(moved > 0 || !empty));
+            (moved, empty)
         });
         if moved > 0 {
             self.port.flush();
             DROPPING.store(false, Ordering::Relaxed);
             self.writable.signal(());
+        } else if !self.port.has_room() {
+            // Seen after power-on: the FIFO stays full while the host asks
+            // for it, without the interrupt, until it is flushed again.
+            self.port.flush();
+        } else if empty {
+            // A packet of 0 bytes ends the transfer: the host keeps one that
+            // filled the endpoint from the program that reads the port.
+            self.port.flush();
         }
     }
 }

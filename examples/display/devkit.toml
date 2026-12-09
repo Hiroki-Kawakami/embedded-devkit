@@ -1,0 +1,4 @@
+default = "tab5"
+
+[targets.tab5]
+board = "m5stack_tab5"

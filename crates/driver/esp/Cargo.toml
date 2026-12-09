@@ -9,6 +9,9 @@ publish = false
 # The generation of the GPIO matrix, which the SoC chooses.
 gpio-v1 = []
 gpio-v2 = []
+# The generation of the LED PWM controller.
+ledc-v1 = []
+ledc-v2 = []
 
 [dependencies]
 devkit-core = { path = "../../core" }

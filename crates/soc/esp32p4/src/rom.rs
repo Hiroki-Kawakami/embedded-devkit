@@ -64,6 +64,7 @@ rom! {
     fn Cache_Set_L2_Cache_Mode(size: u32, ways: u32, line_size: u32) = 0x4fc0_03d4;
     fn Cache_Invalidate_All(map: u32) = 0x4fc0_0404;
     fn Cache_Invalidate_Addr(map: u32, addr: u32, size: u32) -> i32 = CACHE_INVALIDATE_ADDR;
+    fn Cache_WriteBack_Addr(map: u32, addr: u32, size: u32) -> i32 = 0x4fc0_03f4;
     fn Cache_WriteBack_All(map: u32) = 0x4fc0_0414;
     fn Cache_Disable_L2_Cache() -> u32 = 0x4fc0_0500;
     fn Cache_Enable_L2_Cache(autoload: u32) = 0x4fc0_0504;

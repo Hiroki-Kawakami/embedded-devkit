@@ -10,6 +10,7 @@ owns them; see [the shared IPs](../../../docs/architecture.md#shared-ips).
 | `uart` | UARTs, by polling or with buffers |
 | `usb_serial_jtag` | the serial port of the USB Serial/JTAG controller, for transmitting |
 | `i2c` | the I2C controller as a master |
+| `ledc` | the LED PWM controller: timers and channels of its low-speed group |
 | `systimer` | the SYSTIMER: time, and alarms from its comparators |
 | `host.py` | the base of the `soc.py` of these SoCs: their image format and runners |
 
@@ -21,8 +22,8 @@ it. Nothing here names a SoC. What differs between SoCs that share the registers
 such as an address or a signal number, comes from the SoC's crate.
 
 When a SoC comes whose peripheral has other registers, or behaves otherwise, the
-module gets a directory for each version, which SoCs choose with a cargo feature.
-Only `gpio` has several so far.
+module gets a directory for each version, which SoCs choose with a cargo feature,
+as `gpio` and `ledc` have.
 
 ## GPIO
 
@@ -91,9 +92,16 @@ drops output, until the FIFO has room again, so that nothing waits for good
 without a terminal.
 
 `BufferedTx` adds a buffer that the interrupt moves to the FIFO whenever the host
-has read it. `write` waits while the buffer is full, up to 50 ms, and then drops
-the rest in the same way. `write_polled` and `write_after_stop` are as for UARTs,
-and it is a serial device driver as `UartTx` is.
+has read it. Once all is sent, the interrupt sends a packet of 0 bytes, which
+ends the transfer: the host keeps a last packet that filled the endpoint from
+the program that reads the port until then, as ESP-IDF's driver notes. `write`
+waits while the buffer is full, up to 50 ms, and then drops the rest in the same
+way. `write_polled` and `write_after_stop` are as for UARTs, and it is a serial
+device driver as `UartTx` is.
+
+After power-on, the FIFO was seen to stay full while the host asked for it,
+without the interrupt, until it was flushed again; why is not known. Each write
+that finds the FIFO full flushes it again.
 
 ## I2C
 
@@ -120,6 +128,21 @@ a WRITE of an address: that is the command of the byte that was not
 acknowledged, on the ESP32-C6 and the ESP32-P4 alike. What has left the FIFO
 does not tell, as the latter takes the next byte from it before the
 acknowledgement.
+
+## LEDC
+
+`Ledc::new(base)` has the timers and channels of the low-speed group, which the
+SoC clocks. `take_timer` gives a timer of a frequency and a resolution of up to
+20 bits from the SoC's clock: one that runs so already, shared by reference
+count, or a free one of the 4. The clock's divider has 8 fractional bits, so it
+can be 1 to just under 1024. `start`, `set_duty` and `stop` drive a channel,
+whose output the SoC routes to a pin. A duty takes effect from the next period,
+as a fade of one step; the other steps of the channel are cleared when it starts.
+
+| feature | version | |
+|---|---|---|
+| `ledc-v1` | `v1` | 6 channels, which take their steps through registers of their own, from the headers of the ESP32-C6 |
+| `ledc-v2` | `v2` | 8 channels, whose steps are in a RAM 0x400 after the registers, from those of the ESP32-P4 |
 
 ## SYSTIMER
 

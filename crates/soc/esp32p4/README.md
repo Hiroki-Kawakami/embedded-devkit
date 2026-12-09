@@ -25,13 +25,17 @@ clocks, pins and interrupts.
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
 | TCM | yes | for [code](#code-placement) |
 | PSRAM | yes | see [PSRAM](#psram); in the heap, at 20 or 200 MHz |
+| Data caches | yes | see [Caches](#caches); writing back and dropping ranges, for DMA |
+| LDOs | yes | see [LDOs](#ldos); VO1 to VO4 |
+| LEDC | partly | see [LEDC](#ledc); PWM outputs from the crystal, without fades |
+| MIPI DSI | partly | see [MIPI DSI](#mipi-dsi); video from memory in burst mode, and DCS commands |
 | LP core, LP memory | no | |
-| DMA, SPI, MIPI DSI and CSI, PPA, JPEG, H.264 and others | no | |
+| DMA of other peripherals, SPI, MIPI CSI, PPA, JPEG, H.264 and others | no | |
 | Low-power modes | no | an idle core waits for interrupts (WFI) |
 
 `regs` defines the registers of the peripherals that this crate controls itself
 or does not support yet, of the revision of the target, in `regs/v1/`; those of
-`driver-esp` are there. GPIO and I2C implement the traits of
+`driver-esp` are there. GPIO, I2C, LEDC and MIPI DSI implement the traits of
 [the HAL](../../core/README.md#hal); the rest of the APIs here are specific to
 this SoC and may change.
 
@@ -231,13 +235,13 @@ written in the L1 and L2 caches.
 With `psram-type` set, the bootloader sets up the PSRAM at 200 MHz, whatever
 `psram-clock-hz` is. `soc::init()` changes it to `psram-clock-hz` if it runs at
 another clock, sets it up if the bootloader did not, and adds all of it to the
-heap, as `DEFAULT` and `EXTERNAL`, with cache lines of 64 bytes. Allocations that
-name neither `INTERNAL` nor `EXTERNAL` take it for large sizes, and SRAM for
-small ones; see [the heap](../../core/docs/heap.md#regions). It is not `DMA` yet.
+heap, as `DEFAULT`, `EXTERNAL` and `DMA`, with cache lines of 64 bytes.
+Allocations that name neither `INTERNAL` nor `EXTERNAL` take it for large sizes,
+and SRAM for small ones; see [the heap](../../core/docs/heap.md#regions).
 
 The PSRAM and the MPLL are powered by LDO VO2, which is off after power-on and is
-turned on at 1.8 V first, with the calibration in the eFuse if it has one. Other
-resets leave it on.
+turned on at 1.8 V first, with the calibration in the eFuse if it has one, or
+else 0.9 V × 2. Other resets leave it on. `ldo` keeps it for good.
 
 The PSRAM has a controller of its own: MSPI2, which the L2 cache reads and writes
 through, and MSPI3, for commands. Both are clocked from the MPLL, which is started
@@ -258,6 +262,57 @@ at both clocks and in both boot modes, after power-on and after resets. A loop o
 one core wrote 85 MB/s and read 97 MB/s at 200 MHz, and wrote 12 MB/s and read
 33 MB/s at 20 MHz. With the cores on the crystal instead, MEM is too slow for
 200 MHz: what the cache reads is shifted by 14 bytes.
+
+## Caches
+
+`devkit_core::cache` writes back and drops ranges of L2MEM through the L1 data
+cache, and of the PSRAM through the L1 and the L2 caches, with the boot ROM's
+functions. Elsewhere it does nothing. The caches take one operation at a time
+from both cores, so a range is done 4 KB at a time, each in a critical section.
+
+## LDOs
+
+`Ldo::new(channel, millivolts)` turns on VO1 to VO4 at 0.5 to 2.7 V until it is
+dropped, as ESP-IDF chooses the reference and the multiplier, with the
+calibration of VO3 and VO4 in the eFuse if it has one. VO2 is the PSRAM's.
+
+## LEDC
+
+As on [the ESP32-C6](../esp32c6/README.md#ledc), with 8 channels at
+`0x500d3000`, whose clock and reset are in `HP_SYS_CLKRST`. On the Tab5, the
+duties set on GPIO22 read back from the pad within 1 per mille.
+
+## MIPI DSI
+
+```rust
+let mut dsi = Dsi::new(Some(Ldo::new(3, 2500)?))?;
+dsi.open(&Link { lanes: 2, lane_rate_hz: 800_000_000 }).await?;
+dsi.write_dcs(0x11, &[]).await?;
+let scanout = dsi.start_video(&video, buffer_address).await?;
+```
+
+`mipi_dsi::Dsi` is a host of [the HAL](../../core/README.md#hal), set up as
+ESP-IDF's `esp_lcd` and `mipi_dsi_hal` do it. It keeps the LDO that powers the
+PHY, if the board gives it one.
+
+- **Link.** `open` resets the host and the PHY, and sets the PHY's PLL from the
+  20 MHz reference to the closest lane rate it makes, from 80 to 1500 Mb/s, on
+  1 or 2 lanes. Commands go at low power, also between frames of video, and wait
+  until they are sent; a read is `Unsupported` while video streams.
+- **Video.** `start_video` divides the 240 MHz clock to the pixel clock, and
+  makes up for the difference in the bridge's front porch, so that frames come at
+  the rate asked for. The DW_GDMA copies each frame from memory to the bridge as
+  one block; its interrupt starts the next from the address that `set_address`
+  gave last, and wakes `wait_frame`. The block is described in internal memory,
+  written through its address without the cache. Revisions before 3 send pixels
+  in the format they are stored in: the bridge cannot convert them.
+- **Underruns.** If the bridge runs out of pixels, which shows as wrong colors,
+  it logs an error once for each video.
+
+On the Tab5, video streamed at 61 frames per second with the ILI9881C at 75 MHz,
+56 with the ST7121 at 77 MHz and 60 with the ST7123 at 74 MHz, in RGB565 and
+RGB888, after power-on and after resets, with panels that reported their power
+mode back over the link as on and out of sleep.
 
 ## Registers
 

@@ -42,8 +42,6 @@ pub mod interrupt_matrix;
 #[rustfmt::skip]
 pub mod intpri;
 #[rustfmt::skip]
-pub mod ledc;
-#[rustfmt::skip]
 pub mod lp_analog_peri;
 #[rustfmt::skip]
 pub mod lp_aon;
@@ -134,7 +132,6 @@ pub const HP_SYSTEM: hp_system::HpSystem = unsafe { hp_system::HpSystem::new(0x6
 pub const I2S0: i2s::I2s = unsafe { i2s::I2s::new(0x6000_c000) };
 pub const INTMTX: interrupt_matrix::InterruptMatrix = unsafe { interrupt_matrix::InterruptMatrix::new(0x6001_0000) };
 pub const INTPRI: intpri::Intpri = unsafe { intpri::Intpri::new(0x600c_5000) };
-pub const LEDC: ledc::Ledc = unsafe { ledc::Ledc::new(0x6000_7000) };
 pub const LPPERI: lpperi::Lpperi = unsafe { lpperi::Lpperi::new(0x600b_2800) };
 pub const LP_ANALOG_PERI: lp_analog_peri::LpAnalogPeri = unsafe { lp_analog_peri::LpAnalogPeri::new(0x600b_2c00) };
 pub const LP_AON: lp_aon::LpAon = unsafe { lp_aon::LpAon::new(0x600b_1000) };

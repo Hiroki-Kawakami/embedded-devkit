@@ -9,12 +9,17 @@
 
 extern crate alloc;
 
+mod cache;
 mod clocks;
 mod cores;
+mod dw_gdma;
 pub mod flash;
 pub mod gpio;
 pub mod i2c;
 pub mod interrupt;
+pub mod ldo;
+pub mod ledc;
+pub mod mipi_dsi;
 #[cfg(devkit_psram_type = "ap-hex")]
 mod mpll;
 mod platform;

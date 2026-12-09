@@ -120,6 +120,20 @@ pub unsafe trait Platform {
     /// # Safety
     /// Nothing may access them.
     unsafe fn guard_stack(start: usize);
+
+    /// Writes the data caches' lines of the range out to memory. Nothing to do
+    /// without data caches that hardware bypasses.
+    fn cache_writeback(start: usize, len: usize) {
+        let _ = (start, len);
+    }
+
+    /// Drops the data caches' lines of the range.
+    ///
+    /// # Safety
+    /// What was written to them and not written back is lost.
+    unsafe fn cache_invalidate(start: usize, len: usize) {
+        let _ = (start, len);
+    }
 }
 
 /// Makes a type that implements `Platform` the one devkit-core uses.
@@ -255,6 +269,16 @@ macro_rules! platform {
             unsafe fn __devkit_guard_stack(start: usize) {
                 unsafe { <$platform as Platform>::guard_stack(start) }
             }
+
+            #[unsafe(no_mangle)]
+            fn __devkit_cache_writeback(start: usize, len: usize) {
+                <$platform as Platform>::cache_writeback(start, len)
+            }
+
+            #[unsafe(no_mangle)]
+            unsafe fn __devkit_cache_invalidate(start: usize, len: usize) {
+                unsafe { <$platform as Platform>::cache_invalidate(start, len) }
+            }
         };
     };
 }
@@ -264,9 +288,12 @@ unsafe extern "Rust" {
     pub(crate) fn __devkit_critical_exit(restore: bool);
     pub(crate) safe fn __devkit_can_wait() -> bool;
     pub(crate) safe fn __devkit_now() -> u64;
+    pub(crate) safe fn __devkit_cache_writeback(start: usize, len: usize);
+    pub(crate) fn __devkit_cache_invalidate(start: usize, len: usize);
 }
 
 pub(crate) use {
+    __devkit_cache_invalidate as cache_invalidate, __devkit_cache_writeback as cache_writeback,
     __devkit_can_wait as can_wait, __devkit_critical_enter as critical_enter, __devkit_critical_exit as critical_exit,
     __devkit_now as now,
 };
@@ -358,4 +385,10 @@ pub(crate) mod host {
         static START: OnceLock<Instant> = OnceLock::new();
         START.get_or_init(Instant::now).elapsed().as_micros() as u64
     }
+
+    #[unsafe(no_mangle)]
+    fn __devkit_cache_writeback(_start: usize, _len: usize) {}
+
+    #[unsafe(no_mangle)]
+    unsafe fn __devkit_cache_invalidate(_start: usize, _len: usize) {}
 }

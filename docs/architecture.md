@@ -97,10 +97,11 @@ directory, and their `soc.py` loads it.
 What is around the chip, such as LEDs, buttons, displays and codecs, is reached
 through [`devkit_core::device`](../crates/core/docs/device.md), whatever drives it. A
 device's driver is a `driver-*` crate of its own, one for each chip or family of
-chips. Drivers that need no chip of their own, as they only turn what the HAL
-gives into a device, are in `crates/driver/generic/`, named after what they
-drive, as in `driver-gpio-led`. The board makes the drivers, with the pins and
-buses that the HAL gives, and registers them.
+chips, in `crates/driver/device/`, as `driver-pi4ioe`. Drivers that need no chip
+of their own, as they only turn what the HAL gives into a device, are in
+`crates/driver/generic/`, named after what they drive, as in `driver-gpio-led`.
+The board makes the drivers, with the pins and buses that the HAL gives, and
+registers them.
 
 ## Ownership of hardware
 

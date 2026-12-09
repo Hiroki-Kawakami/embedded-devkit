@@ -13,7 +13,7 @@ pub struct Ledc {
 }
 
 impl Ledc {
-    pub(super) const unsafe fn new(address: usize) -> Self { Self { address } }
+    pub const unsafe fn new(address: usize) -> Self { Self { address } }
 
     pub const fn ch_conf0(self, n: usize) -> Reg<ChConf0, RW> { assert!(n < 6); unsafe { Reg::new(self.address + 0x0 + n * 0x14) } }
     pub const fn ch_hpoint(self, n: usize) -> Reg<ChHpoint, RW> { assert!(n < 6); unsafe { Reg::new(self.address + 0x4 + n * 0x14) } }

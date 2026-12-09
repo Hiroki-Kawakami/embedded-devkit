@@ -20,14 +20,15 @@ addresses, clocks, pins and interrupts.
 | UART | partly | see [UART](#uart); UART0 and UART1, no DMA, flow control or other formats than 8N1 |
 | USB Serial/JTAG | partly | transmitting on its serial port, for consoles |
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
+| LEDC | partly | see [LEDC](#ledc); PWM outputs from the crystal, without fades |
 | LP core, LP memory, Wi-Fi, Bluetooth, 802.15.4 | no | |
-| DMA, SPI, LEDC, RMT, ADC, TWAI and others | no | |
+| DMA, SPI, RMT, ADC, TWAI and others | no | |
 | Low-power modes | no | an idle core waits for interrupts (WFI) |
 
 `regs` defines the registers of the peripherals that this crate controls itself
-or does not support yet; those of `driver-esp` are there. GPIO and I2C implement
-the traits of [the HAL](../../core/README.md#hal); the rest of the APIs here are
-specific to this SoC and may change.
+or does not support yet; those of `driver-esp` are there. GPIO, I2C and LEDC
+implement the traits of [the HAL](../../core/README.md#hal); the rest of the
+APIs here are specific to this SoC and may change.
 
 ## Settings
 
@@ -223,6 +224,22 @@ interrupt.
 that its interrupt empties. Both drop output while the host does not read, for
 50 ms and then until it reads again, so that nothing waits for good without a
 terminal. See [`driver-esp`](../../driver/esp/README.md#usb-serialjtag).
+
+## LEDC
+
+```rust
+let mut pwm = Pwm::new(&Config { pin: 0, frequency_hz: 5000, bits: 12 })?;
+pwm.set_duty(pwm.max_duty() / 4).await?;
+```
+
+`ledc::Pwm` is a PWM of [the HAL](../../core/README.md#hal) on any pin, from the
+first of the 6 channels of the LEDC that is free, clocked from the 40 MHz crystal.
+Outputs of the same frequency and bits share one of the 4 timers. The output is
+low until a duty is set, and again once it is dropped. See
+[`driver-esp`](../../driver/esp/README.md#ledc).
+
+On the XIAO, duties of 0 to 4096 out of 4096 at 5 kHz and of 1 kHz with 10 bits
+read back from the pads within 1 per mille of what was set.
 
 ## Registers
 

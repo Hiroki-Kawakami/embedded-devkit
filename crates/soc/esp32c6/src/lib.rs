@@ -14,6 +14,7 @@ pub mod flash;
 pub mod gpio;
 pub mod i2c;
 pub mod interrupt;
+pub mod ledc;
 mod platform;
 pub mod regs;
 mod rom;

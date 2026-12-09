@@ -12,6 +12,8 @@ pub enum Error {
     InvalidArgument,
     /// The device cannot do what was asked.
     Unsupported,
+    /// Not enough memory of what was asked for.
+    NoMemory,
     /// The hardware that drives the device failed.
     Hardware(hal::Error),
 }

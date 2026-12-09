@@ -1,0 +1,10 @@
+[package]
+name = "driver-st712x"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+devkit-core = { path = "../../../core" }
+driver-mipi-dsi-display = { path = "../../generic/mipi_dsi_display" }

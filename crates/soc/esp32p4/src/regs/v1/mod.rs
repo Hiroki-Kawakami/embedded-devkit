@@ -80,8 +80,6 @@ pub mod l2mem_monitor;
 #[rustfmt::skip]
 pub mod lcd_cam;
 #[rustfmt::skip]
-pub mod ledc;
-#[rustfmt::skip]
 pub mod lp2hp_peri_pms;
 #[rustfmt::skip]
 pub mod lp_adc;
@@ -214,8 +212,6 @@ pub const ISP: isp::Isp = unsafe { isp::Isp::new(0x500a_1000) };
 pub const JPEG: jpeg::Jpeg = unsafe { jpeg::Jpeg::new(0x5008_6000) };
 pub const KEYMNG: keymng::Keymng = unsafe { keymng::Keymng::new(0x5008_9000) };
 pub const LCD_CAM: lcd_cam::LcdCam = unsafe { lcd_cam::LcdCam::new(0x500d_c000) };
-pub const LEDC: ledc::Ledc = unsafe { ledc::Ledc::new(0x500d_3000) };
-pub const LEDC_GAMMA_RAM: ledc::Ledc = unsafe { ledc::Ledc::new(0x500d_3400) };
 pub const LP2HP_PERI_PMS: lp2hp_peri_pms::Lp2hpPeriPms = unsafe { lp2hp_peri_pms::Lp2hpPeriPms::new(0x500a_5800) };
 pub const LPPERI: lpperi::Lpperi = unsafe { lpperi::Lpperi::new(0x5012_0000) };
 pub const LP_ADC: lp_adc::LpAdc = unsafe { lp_adc::LpAdc::new(0x5012_7000) };

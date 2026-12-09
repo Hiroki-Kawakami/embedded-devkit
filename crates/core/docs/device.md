@@ -9,6 +9,7 @@ by which driver or how many there are.
 | `led` | LEDs that are on and off, have levels or colors, alone, in a row or in a grid |
 | `input` | keys and buttons, and the gestures made with them |
 | `serial` | ports that send bytes, such as UARTs and USB serial ports |
+| `display` | screens that show layers of pixels from buffers in memory |
 
 ## Devices
 
@@ -24,8 +25,8 @@ same for all kinds:
 | `id()` | a `DeviceId`, not given to another device after |
 
 Handles are clones of one entry, which holds the driver itself. Registered
-devices stay for good. Errors are `InvalidArgument`, `Unsupported`, and
-`Hardware` with the HAL's error.
+devices stay for good. Errors are `InvalidArgument`, `Unsupported`, `NoMemory`,
+and `Hardware` with the HAL's error.
 
 `start(Config)` starts a thread for the drivers, with priority 5 and 4 KB of
 stack by default; on the host, too. `devkit::entry!` calls it with the defaults
@@ -113,6 +114,65 @@ itself as a `WritePolled` or a `WriteAfterStop`, or `None` by default.
 
 Boards register their console as a serial device and make `devkit-log` write to
 it with `write_text`.
+
+## Display
+
+A display shows layers, from the bottom one up, each of a buffer in memory that
+the display reads past the CPU's caches. `Info` has the size of the screen, its
+pixels per inch, and of each layer the formats it shows (`Formats`), whether it
+may be smaller than the screen and placed anywhere on it (`placement`), and
+whether it may let those below show through (`alpha`). The screen is not turned
+here; what turns the picture is above the device.
+
+```rust
+let display = Display::first().unwrap();
+let layout = display.layout(0, Format::Rgb565, display.info().size)?;
+let mut front = layout.allocate(Caps::empty())?;
+let mut back = layout.allocate(Caps::empty())?;
+draw(&mut front);
+front.writeback_all();
+display.configure(&LayerConfig::default(), front).await?;
+display.start().await?;
+loop {
+    draw(&mut back);
+    back.writeback_all();
+    back = display.present(back).await?;
+}
+```
+
+- **Formats.** Those of bytes are named in memory order, as `Bgr888`; those of
+  words by the bits of a native word, as `Rgb565`. There are YUV formats, which
+  are laid out as the others.
+- **Buffers.** `layout(layer, format, size)` tells what a buffer has to be: its
+  pitch, length, alignment and `Caps`. The application allocates buffers from it,
+  with more `Caps` if it wants, as `INTERNAL`, and decides how many. A `Buffer`
+  shares no cache line with other memory. What the CPU drew is written back with
+  `writeback(rect)` or `writeback_all`, and what hardware drew is read after
+  `invalidate(rect)`. `present` does neither, since only what drew knows what
+  changed.
+- **Ownership.** `configure` and `present` hand a buffer to the display, which
+  returns the one it replaces once a frame has started without it. While the
+  display shows a buffer, nothing else has it. `stop` returns all of them; to
+  start again, layer 0 needs a buffer.
+- **Layers.** `layer(i).configure(config, buffer)` shows a buffer placed and
+  blended by `LayerConfig`, of any format the layer shows; `present(buffer)`
+  replaces the buffer with one of the same layout, as for each frame.
+  `Display::configure` and `present` are those of layer 0. A display that cannot
+  change formats as it runs sets itself up again in `configure`.
+- **Brightness.** `set_brightness` takes 0, off, to 100, the brightest, by how
+  bright it looks; the driver passes it to a `Brightness`, which maps it to what
+  its hardware takes.
+
+`wait_frame` returns once a frame has started, at once while stopped.
+
+### Drivers
+
+A driver has `info`, `layout` and the operations above, which handles call one
+at a time once they checked them against `info` and `layout`. It gets buffers as
+`Scanout`s, with an address, a format, a size and a pitch, and does not own
+them. `wait_frame` has to return only once the display reads what `configure`
+and `present` gave before, and no longer what they replaced. `set_brightness`
+is `Unsupported` unless the driver has a way.
 
 ## Tests
 

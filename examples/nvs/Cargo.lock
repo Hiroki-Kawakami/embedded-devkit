@@ -62,6 +62,14 @@ name = "board-m5stack-tab5"
 version = "0.1.0"
 dependencies = [
  "board-generic-esp32p4",
+ "devkit-core",
+ "devkit-log",
+ "driver-ili9881c",
+ "driver-mipi-dsi-display",
+ "driver-pi4ioe",
+ "driver-pwm-brightness",
+ "driver-st712x",
+ "soc-esp32p4",
 ]
 
 [[package]]
@@ -151,6 +159,44 @@ name = "driver-gpio-led"
 version = "0.1.0"
 dependencies = [
  "devkit-core",
+]
+
+[[package]]
+name = "driver-ili9881c"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+ "driver-mipi-dsi-display",
+]
+
+[[package]]
+name = "driver-mipi-dsi-display"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+ "devkit-log",
+]
+
+[[package]]
+name = "driver-pi4ioe"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+]
+
+[[package]]
+name = "driver-pwm-brightness"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+]
+
+[[package]]
+name = "driver-st712x"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+ "driver-mipi-dsi-display",
 ]
 
 [[package]]

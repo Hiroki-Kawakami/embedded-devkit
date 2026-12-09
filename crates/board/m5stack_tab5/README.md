@@ -15,10 +15,40 @@ That of [`generic_esp32p4`](../generic_esp32p4/README.md#console).
 | | |
 |---|---|
 | GPIO31, GPIO32 | SDA and SCL of the I2C bus of the IO expanders (0x43 and 0x44), the touch controller and other devices |
+| GPIO22 | the backlight, by PWM |
 | GPIO23 | the interrupt of the touch controller |
 | GPIO24, GPIO25 | USB |
+| LDO VO3 | the PHY of MIPI DSI, at 2.5 V |
+
+| IO expander 0x43 | | IO expander 0x44 | |
+|---|---|---|---|
+| 0 | RF_INT_EXT_SWITCH, low | 0 | WLAN_PWR_EN, high |
+| 1 | SPK_EN, low | 3 | USB5V_EN, low |
+| 2 | EXT5V_EN, high | 4 | PWROFF, low |
+| 4 | LCD_RST, high | 5 | CHG_QC_EN_N, low |
+| 5 | TP_RST, high | 6 | CHG_STAT, input |
+| 6 | CAM_RST, high | 7 | CHG_EN, low |
+| 7 | HP_DET, input: high with headphones in | | |
+
+The other pins are inputs.
 
 ## Devices
 
-`init` moves the console to a [device](../../core/docs/device.md), and registers
-no other devices.
+`init` moves the console to a [device](../../core/docs/device.md), sets up the
+IO expanders, resets the LCD and the touch panel, and registers the display.
+
+The LCD is one of three, told apart by the touch panel that comes with it:
+
+| touch panel | LCD |
+|---|---|
+| ST712x at 0x55, version 1 | ST7121 |
+| ST712x at 0x55, another version | ST7123 |
+| GT911 at 0x14 | ILI9881C |
+
+The GT911 takes 0x14 from its interrupt pin, held high as its reset ends, which
+`init` does. The display is [`driver-mipi-dsi-display`](../../driver/generic/mipi_dsi_display/README.md)
+on the SoC's DSI host, 720x1280 at 294 ppi, with the backlight on GPIO22 at
+5 kHz and 12 bits, from a duty of 1300, below which it gets no dimmer. It is off
+until the application sets a brightness.
+
+The display streams with all three, after power-on and after resets.

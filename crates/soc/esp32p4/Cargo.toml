@@ -9,4 +9,4 @@ publish = false
 arch-rv32imafc = { path = "../../arch/rv32imafc", features = ["clic"] }
 devkit-core = { path = "../../core" }
 devkit-log = { path = "../../log" }
-driver-esp = { path = "../../driver/esp", features = ["gpio-v2"] }
+driver-esp = { path = "../../driver/esp", features = ["gpio-v2", "ledc-v2"] }
