@@ -20,8 +20,8 @@ pub fn init_early() {
     console::init_early();
 }
 
-/// Called by `devkit::entry!` once the device thread runs, before the
+/// Awaited by `devkit::entry!` once the device thread runs, before the
 /// application's `main`: moves the console to a serial device.
-pub fn init() {
+pub async fn init() {
     console::start();
 }

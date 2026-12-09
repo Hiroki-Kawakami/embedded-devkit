@@ -73,5 +73,5 @@ pub fn init() {
     if let Err(error) = device::start(device::Config::default()) {
         panic!("the device thread did not start: {error:?}");
     }
-    board::init();
+    executor::block_on(board::init());
 }

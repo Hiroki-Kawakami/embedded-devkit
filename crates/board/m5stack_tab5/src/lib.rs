@@ -13,7 +13,7 @@ use alloc::sync::Arc;
 
 pub use board_generic_esp32p4::{init_bootloader, init_early};
 use devkit_core::device::display::{Display, Size};
-use devkit_core::executor::{block_on, sleep};
+use devkit_core::executor::{join, sleep};
 use devkit_core::hal::gpio::OutputPin;
 use devkit_core::hal::i2c::{Address, Config as I2cConfig, Device, SharedBus};
 use devkit_core::hal::{self, Error};
@@ -52,9 +52,9 @@ const BACKLIGHT: PwmConfig = PwmConfig { pin: 22, frequency_hz: 5000, bits: 12 }
 // on: below this duty, at 5 kHz, it gets no dimmer.
 const BACKLIGHT_MIN_DUTY: u32 = 1300;
 
-/// Called by `devkit::entry!` before the application's `main`.
-pub fn init() {
-    board_generic_esp32p4::init();
+/// Awaited by `devkit::entry!` before the application's `main`.
+pub async fn init() {
+    board_generic_esp32p4::init().await;
     let bus = match I2c::new(&I2C) {
         Ok(i2c) => SharedBus::new(i2c),
         Err(error) => {
@@ -62,14 +62,14 @@ pub fn init() {
             return;
         }
     };
-    let expander = match block_on(io_expanders(&bus)) {
+    let expander = match io_expanders(&bus).await {
         Ok(expander) => expander,
         Err(error) => {
             devkit_log::error!("I/O expanders: {error:?}");
             return;
         }
     };
-    if let Err(error) = block_on(display(&bus, &expander)) {
+    if let Err(error) = display(&bus, &expander).await {
         devkit_log::error!("display: {error:?}");
     }
 }
@@ -99,10 +99,9 @@ async fn io_expanders(bus: &Bus) -> hal::Result<Arc<Pi4ioe<I2c>>> {
 }
 
 async fn display(bus: &Bus, expander: &Arc<Pi4ioe<I2c>>) -> hal::Result<()> {
-    reset_panel_and_touch(expander).await?;
-    let dsi = Dsi::new(Some(Ldo::new(PHY_LDO, PHY_MILLIVOLTS)?))?;
-    let config = BrightnessConfig { min_duty: BACKLIGHT_MIN_DUTY, max_duty: None };
-    let brightness = PwmBrightness::new(Pwm::new(&BACKLIGHT)?, &config).map_err(|_| Error::InvalidArgument)?;
+    let (reset, host) = join!(reset_panel_and_touch(expander), async { dsi_and_backlight() });
+    reset?;
+    let (dsi, brightness) = host?;
     fn register(dsi: Dsi, panel: impl Panel, brightness: PwmBrightness<Pwm>) {
         Display::register(MipiDsiDisplay::new(dsi, panel).with_brightness(brightness));
     }
@@ -119,6 +118,13 @@ async fn display(bus: &Bus, expander: &Arc<Pi4ioe<I2c>>) -> hal::Result<()> {
         return Err(Error::Unsupported);
     }
     Ok(())
+}
+
+fn dsi_and_backlight() -> hal::Result<(Dsi, PwmBrightness<Pwm>)> {
+    let dsi = Dsi::new(Some(Ldo::new(PHY_LDO, PHY_MILLIVOLTS)?))?;
+    let config = BrightnessConfig { min_duty: BACKLIGHT_MIN_DUTY, max_duty: None };
+    let brightness = PwmBrightness::new(Pwm::new(&BACKLIGHT)?, &config).map_err(|_| Error::InvalidArgument)?;
+    Ok((dsi, brightness))
 }
 
 /// The touch panel of the ILI9881C's LCD takes its address from its INT pin

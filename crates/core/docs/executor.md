@@ -19,6 +19,11 @@ is up to the application which ones to make.
 `Send`. A `Spawner` can be sent to other threads. After the executor is gone, what
 it spawns does not run.
 
+`join!(a, b, ...)` awaits several futures at once, within the future that
+calls it, and returns their outputs as a tuple. Unlike tasks, they may borrow,
+and nothing is allocated. All of them are polled whenever it is woken, and each
+is dropped once it is done.
+
 The executor that a thread is polling for is recorded in the thread, rather than
 found through the waker, as futures may wrap wakers in their own. It is restored
 when the inner one is done, so `block_on` can be nested. It then blocks the

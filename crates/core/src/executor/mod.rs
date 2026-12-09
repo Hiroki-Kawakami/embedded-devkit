@@ -6,6 +6,7 @@
  * many as call `run`, to run futures on several cores at a time.
  */
 
+mod join;
 mod task;
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,9 @@ use crate::sync::critical;
 use crate::thread::{self, BLOCK_ON, EXECUTOR, ThreadId};
 use crate::time::Instant;
 
+pub use crate::__join as join;
+#[doc(hidden)]
+pub use join::MaybeDone;
 pub use task::JoinHandle;
 use task::{ABORTED, COMPLETE, HANDLE, Header, RUNNING, SCHEDULED, TaskRef};
 use timer::Timers;

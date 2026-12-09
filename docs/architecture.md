@@ -144,8 +144,9 @@ calls what `entry!` defines:
    start. Interrupts get their own stacks.
 5. The thread of the [device](../crates/core/docs/device.md) drivers starts,
    or it panics.
-6. `board::init()`: the console as a serial device, and the other devices. From
-   here on, all of the API can be used.
+6. `board::init()`, an `async fn` that `block_on` runs to its end: the console
+   as a serial device, and the other devices. From here on, all of the API can
+   be used.
 7. The application's `main`, in the first thread, with priority 5.
 
 So the log, and the report of a panic or a fault, come out from the bootloader
@@ -164,7 +165,9 @@ for the clocks and the console.
    The board usually [extends](configuration.md#boardtoml) the generic board of
    its SoC, or another board, and its crate uses that one's: it re-exports
    `init_bootloader` and `init_early`, which set up the console, and its `init()`
-   calls that one's `init()` and then registers the board's own devices.
+   awaits that one's `init()` and then registers the board's own devices. Those
+   that do not depend on each other are made with `join!`, so that one's waits
+   for its hardware do not hold up the others.
 2. Add the dependency to `crates/devkit/Cargo.toml` and the re-export to its
    `lib.rs`, both conditional on `devkit_board`.
 3. Update the [lock files](../README.md#lock-files).

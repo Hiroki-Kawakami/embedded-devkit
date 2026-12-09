@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::future::{Future, pending, poll_fn};
 use std::pin::{Pin, pin};
@@ -15,7 +15,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::{
-    Elapsed, Executor, Inner, LocalExecutor, Next, block_on, local_spawner, sleep, sleep_until, spawner, timeout,
+    Elapsed, Executor, Inner, LocalExecutor, Next, block_on, join, local_spawner, sleep, sleep_until, spawner, timeout,
 };
 use crate::heap::tests::Random;
 use crate::sync::{Signal, channel};
@@ -83,6 +83,56 @@ fn spawn_and_join() {
         a.await + b.await
     });
     assert_eq!(out, 3);
+}
+
+#[test]
+fn join_returns_the_outputs_in_order() {
+    assert_eq!(block_on(async { join!(async { 1 }) }), (1,));
+    assert_eq!(block_on(async { join!(async { 1 }, async { "b" }, async { 3.0 },) }), (1, "b", 3.0));
+}
+
+#[test]
+fn join_awaits_the_futures_at_once() {
+    let first = Flag::default();
+    let second = Flag::default();
+    let order = RefCell::new(Vec::new());
+    block_on(async {
+        join!(
+            async {
+                first.wait().await;
+                order.borrow_mut().push(2);
+                second.set();
+            },
+            async {
+                order.borrow_mut().push(1);
+                first.set();
+                second.wait().await;
+                order.borrow_mut().push(3);
+            },
+        )
+    });
+    assert_eq!(order.into_inner(), [1, 2, 3]);
+}
+
+#[test]
+fn join_drops_each_future_when_it_is_done() {
+    let drops = Arc::new(AtomicUsize::new(0));
+    let flag = Flag::default();
+    block_on(async {
+        let count = DropCount(drops.clone());
+        join!(
+            async move {
+                let _count = count;
+            },
+            async {
+                assert_eq!(drops.load(Ordering::SeqCst), 1);
+                yield_to_others().await;
+                flag.set();
+            },
+            flag.wait(),
+        )
+    });
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
 }
 
 #[test]

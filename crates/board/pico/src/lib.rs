@@ -12,9 +12,9 @@ use devkit_core::device::led::Led;
 use driver_gpio_led::GpioLed;
 use soc_rp2040::gpio::Output;
 
-/// Called by `devkit::entry!` before the application's `main`.
-pub fn init() {
-    board_generic_rp2040::init();
+/// Awaited by `devkit::entry!` before the application's `main`.
+pub async fn init() {
+    board_generic_rp2040::init().await;
     match Output::new(25, false) {
         Ok(pin) => {
             Led::register(GpioLed::sync(pin, false));
