@@ -9,12 +9,24 @@ use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use arch_armv8m::interrupt;
+use devkit_core::reg::{RW, Reg};
 
 use crate::cores::core;
 
+const ACTLR: Reg<u32, RW> = unsafe { Reg::new(0xe000_e008) };
+const ACTLR_EXTEXCLALL: u32 = 1 << 29;
+
 /// Not a spinlock of SIO, which writes to other registers of SIO can release
-/// (RP2350-E2). An atomic in SRAM, which the exclusive monitor covers.
+/// (RP2350-E2). An atomic in SRAM, which the global exclusive monitor covers.
 static LOCK: AtomicBool = AtomicBool::new(false);
+
+/// On each core, before it shares atomics with the other. Without it, the core
+/// checks exclusive accesses to SRAM, which has no MPU region marking it
+/// shareable, only against its own monitor, so both cores can win the same
+/// compare-exchange.
+pub(crate) fn init_core() {
+    ACTLR.modify(|w| *w |= ACTLR_EXTEXCLALL);
+}
 
 /// How many critical sections each core is in. Not atomic: a core only
 /// accesses its own, with interrupts off.

@@ -42,7 +42,8 @@ The linker fails if that is less than the smallest heap.
 
 All vectors of the SoC are the same function, which passes the number on to its
 crate. The vector table is with the code, so in flash for targets that run from
-there. `interrupt::move_vectors_to_ram` makes a core use a copy, which has to be
+there, at the first 512-byte boundary of the code's memory: after an image's
+header, that leaves a gap. `interrupt::move_vectors_to_ram` makes a core use a copy, which has to be
 aligned to 512 bytes; the linker fails if the table is larger than that.
 
 There are four priorities, 0 to 3, and 0 is the highest. 3 is also that of

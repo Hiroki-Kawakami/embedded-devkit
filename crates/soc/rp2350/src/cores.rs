@@ -65,6 +65,7 @@ pub(crate) unsafe fn start_core1(interrupt_stack: Range<usize>, entry: extern "C
 #[unsafe(no_mangle)]
 extern "C" fn __devkit_start_secondary() -> ! {
     interrupt::turn_off();
+    crate::sync::init_core();
     let start = started_with();
     unsafe {
         thread::guard_interrupt_stack(start.interrupt_stack.start);

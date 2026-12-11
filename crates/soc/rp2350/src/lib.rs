@@ -38,7 +38,9 @@ pub fn init_bootloader() {
 }
 
 /// Called by `devkit::entry!` first, before any code that runs from RAM.
-pub fn init_early() {}
+pub fn init_early() {
+    sync::init_core();
+}
 
 /// Called by `devkit::entry!` before the application's `main`.
 pub fn init() {

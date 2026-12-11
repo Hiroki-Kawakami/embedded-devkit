@@ -104,6 +104,11 @@ The spinlocks of SIO are not used, as writes to some other registers of SIO also
 release them (RP2350-E2). Critical sections take an atomic in SRAM instead. While a
 core waits for a critical section, its interrupts stay on if they were.
 
+Each core sets `ACTLR.EXTEXCLALL` when it starts, as `soc::init_early()` and
+the start of core 1 do. Without it, or MPU regions that mark SRAM shareable, a
+core checks its exclusive accesses only against its own monitor, not the global
+one, and atomics shared between the cores break.
+
 ## Interrupts
 
 `Interrupt::new(irq, core, handler, arg)` is unsafe: the handler must be safe to

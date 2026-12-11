@@ -22,7 +22,7 @@ EXTERN(__INTERRUPTS);
 
 SECTIONS
 {
-  .vector_table ORIGIN(CODE) : ALIGN(512)
+  .vector_table : ALIGN(512)
   {
     __vector_table = .;
     LONG(_stack_start);
