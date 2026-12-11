@@ -51,7 +51,7 @@ class EspSoc(Soc):
     BOOTLOADER = "esp"
 
     def esptool(self, *args, env=None):
-        process.run(["esptool", "--chip", self.CHIP, "--port-filter", f"vid={ESPRESSIF_VID:#x}", *args], env=env)
+        process.run([process.tool("esptool"), "--chip", self.CHIP, "--port-filter", f"vid={ESPRESSIF_VID:#x}", *args], env=env)
 
     @property
     def flash_size(self):

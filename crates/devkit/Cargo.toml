@@ -15,6 +15,9 @@ devkit-log = { path = "../log" }
 [target.'cfg(devkit_arch = "armv6m")'.dependencies]
 arch-armv6m = { path = "../arch/armv6m" }
 
+[target.'cfg(devkit_arch = "armv8m")'.dependencies]
+arch-armv8m = { path = "../arch/armv8m" }
+
 [target.'cfg(devkit_arch = "rv32imac")'.dependencies]
 arch-rv32imac = { path = "../arch/rv32imac" }
 
@@ -23,6 +26,9 @@ arch-rv32imafc = { path = "../arch/rv32imafc" }
 
 [target.'cfg(devkit_soc = "rp2040")'.dependencies]
 soc-rp2040 = { path = "../soc/rp2040" }
+
+[target.'cfg(devkit_soc = "rp2350")'.dependencies]
+soc-rp2350 = { path = "../soc/rp2350" }
 
 [target.'cfg(devkit_soc = "esp32c6")'.dependencies]
 soc-esp32c6 = { path = "../soc/esp32c6" }
@@ -33,14 +39,20 @@ soc-esp32p4 = { path = "../soc/esp32p4" }
 [target.'cfg(devkit_board = "generic_rp2040")'.dependencies]
 board-generic-rp2040 = { path = "../board/generic_rp2040" }
 
+[target.'cfg(devkit_board = "generic_rp2350")'.dependencies]
+board-generic-rp2350 = { path = "../board/generic_rp2350" }
+
 [target.'cfg(devkit_board = "generic_esp32c6")'.dependencies]
 board-generic-esp32c6 = { path = "../board/generic_esp32c6" }
 
 [target.'cfg(devkit_board = "generic_esp32p4")'.dependencies]
 board-generic-esp32p4 = { path = "../board/generic_esp32p4" }
 
-[target.'cfg(devkit_board = "pico")'.dependencies]
-board-pico = { path = "../board/pico" }
+[target.'cfg(devkit_board = "raspberrypi_pico")'.dependencies]
+board-raspberrypi-pico = { path = "../board/raspberrypi_pico" }
+
+[target.'cfg(devkit_board = "raspberrypi_pico2")'.dependencies]
+board-raspberrypi-pico2 = { path = "../board/raspberrypi_pico2" }
 
 [target.'cfg(devkit_board = "xiao_esp32c6")'.dependencies]
 board-xiao-esp32c6 = { path = "../board/xiao_esp32c6" }

@@ -1,5 +1,5 @@
 [package]
-name = "board-pico"
+name = "board-raspberrypi-pico"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"

@@ -1,5 +1,6 @@
 # mkShell for projects using embedded-devkit: the toolchains and host tools of the
-# given SoCs, the devkit CLI, and the environment it reads (DEVKIT_SRC, DEVKIT_TOOLCHAINS).
+# given SoCs, the devkit CLI, and the environment it reads (DEVKIT_SRC,
+# DEVKIT_TOOLCHAINS, DEVKIT_HOST_TOOLS).
 { nixpkgs, src }:
 
 let
@@ -46,13 +47,21 @@ rec {
         nightly = { rustc = "${nightly}/bin/rustc"; rustdoc = "${nightly}/bin/rustdoc"; };
       };
 
-      hostTools = { "esptool" = pkgs.esptool; "openocd" = pkgs.openocd; "picotool" = pkgs.picotool; };
-      tools = map (t: hostTools.${t}) (lib.unique (lib.concatMap (s: (socInfo s).host-tools or [ ]) socs));
+      # By path rather than on PATH, as some have the same name: several OpenOCDs.
+      hostTools = {
+        "esptool" = "${pkgs.esptool}/bin/esptool";
+        "openocd-raspberrypi" = "${import ./openocd-raspberrypi.nix { inherit pkgs; }}/libexec/openocd/openocd";
+        "picotool" = "${pkgs.picotool}/bin/picotool";
+      };
+      toolNames = lib.unique (lib.concatMap (s: (socInfo s).host-tools or [ ]) socs);
+      tools = (pkgs.formats.toml { }).generate "devkit-host-tools.toml"
+        (lib.genAttrs toolNames (t: hostTools.${t} or (throw "host tool `${t}` is not known")));
     in
     pkgs.mkShell {
-      packages = [ nightly (devkitCli pkgs) ] ++ tools ++ packages;
+      packages = [ nightly (devkitCli pkgs) ] ++ packages;
       DEVKIT_SRC = "${src}";
       DEVKIT_TOOLCHAINS = "${toolchains}";
+      DEVKIT_HOST_TOOLS = "${tools}";
       inherit shellHook;
     };
 }

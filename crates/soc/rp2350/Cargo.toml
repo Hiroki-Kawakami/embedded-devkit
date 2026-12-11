@@ -1,0 +1,13 @@
+[package]
+name = "soc-rp2350"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+arch-armv8m = { path = "../../arch/armv8m" }
+devkit-core = { path = "../../core" }
+devkit-log = { path = "../../log" }
+driver-arm = { path = "../../driver/ip/arm" }
+driver-synopsys = { path = "../../driver/ip/synopsys" }

@@ -23,7 +23,7 @@ partitions = [
 ]
 
 [targets.small]
-board = "pico"
+board = "raspberrypi_pico"
 partitions = [
   { name = "app", type = "app" },
 ]

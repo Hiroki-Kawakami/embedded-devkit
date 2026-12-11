@@ -15,6 +15,9 @@ pub use devkit_log::{debug, error, info, trace, warn};
 #[cfg(devkit_arch = "armv6m")]
 pub use arch_armv6m as arch;
 
+#[cfg(devkit_arch = "armv8m")]
+pub use arch_armv8m as arch;
+
 #[cfg(devkit_arch = "rv32imac")]
 pub use arch_rv32imac as arch;
 
@@ -23,6 +26,9 @@ pub use arch_rv32imafc as arch;
 
 #[cfg(devkit_soc = "rp2040")]
 pub use soc_rp2040 as soc;
+
+#[cfg(devkit_soc = "rp2350")]
+pub use soc_rp2350 as soc;
 
 #[cfg(devkit_soc = "esp32c6")]
 pub use soc_esp32c6 as soc;
@@ -33,14 +39,20 @@ pub use soc_esp32p4 as soc;
 #[cfg(devkit_board = "generic_rp2040")]
 pub use board_generic_rp2040 as board;
 
+#[cfg(devkit_board = "generic_rp2350")]
+pub use board_generic_rp2350 as board;
+
 #[cfg(devkit_board = "generic_esp32c6")]
 pub use board_generic_esp32c6 as board;
 
 #[cfg(devkit_board = "generic_esp32p4")]
 pub use board_generic_esp32p4 as board;
 
-#[cfg(devkit_board = "pico")]
-pub use board_pico as board;
+#[cfg(devkit_board = "raspberrypi_pico")]
+pub use board_raspberrypi_pico as board;
+
+#[cfg(devkit_board = "raspberrypi_pico2")]
+pub use board_raspberrypi_pico2 as board;
 
 #[cfg(devkit_board = "xiao_esp32c6")]
 pub use board_xiao_esp32c6 as board;

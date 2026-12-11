@@ -14,9 +14,12 @@ embedded-devkit itself is that of all SoCs. It also sets:
 |---|---|
 | `DEVKIT_SRC` | embedded-devkit: the flake in the Nix store, or the working tree inside this repository |
 | `DEVKIT_TOOLCHAINS` | a TOML file with the `rustc` and `rustdoc` of each toolchain |
+| `DEVKIT_HOST_TOOLS` | a TOML file with the path of each host tool |
 
 The CLI takes the toolchain of the target's arch from that file, and tells cargo
-to use it. `nightly` is the only one so far. An arch that upstream Rust does not
+to use it. Host tools are not on `PATH`, as tools of the same name can be
+different ones, such as the OpenOCDs of different vendors; the runners take
+them from their file by the name that `nix/lib.nix` gives them. `nightly` is the only one so far. An arch that upstream Rust does not
 support can have a toolchain of its own beside it, in the same devShell.
 
 The flake supports `aarch64-darwin`, `x86_64-linux` and `aarch64-linux`. Only

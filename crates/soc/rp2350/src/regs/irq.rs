@@ -1,0 +1,63 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * The interrupts, as RP2350.svd of pico-sdk 2.3.1 describes them.
+ */
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Irq {
+    Timer00 = 0,
+    Timer01 = 1,
+    Timer02 = 2,
+    Timer03 = 3,
+    Timer10 = 4,
+    Timer11 = 5,
+    Timer12 = 6,
+    Timer13 = 7,
+    PwmWrap0 = 8,
+    PwmWrap1 = 9,
+    Dma0 = 10,
+    Dma1 = 11,
+    Dma2 = 12,
+    Dma3 = 13,
+    Usbctrl = 14,
+    Pio00 = 15,
+    Pio01 = 16,
+    Pio10 = 17,
+    Pio11 = 18,
+    Pio20 = 19,
+    Pio21 = 20,
+    IoBank0 = 21,
+    IoBank0Ns = 22,
+    IoQspi = 23,
+    IoQspiNs = 24,
+    SioFifo = 25,
+    SioBell = 26,
+    SioFifoNs = 27,
+    SioBellNs = 28,
+    SioMtimecmp = 29,
+    Clocks = 30,
+    Spi0 = 31,
+    Spi1 = 32,
+    Uart0 = 33,
+    Uart1 = 34,
+    AdcFifo = 35,
+    I2c0 = 36,
+    I2c1 = 37,
+    Otp = 38,
+    Trng = 39,
+    Proc0Cti = 40,
+    Proc1Cti = 41,
+    PllSys = 42,
+    PllUsb = 43,
+    PowmanPow = 44,
+    PowmanTimer = 45,
+    Spare0 = 46,
+    Spare1 = 47,
+    Spare2 = 48,
+    Spare3 = 49,
+    Spare4 = 50,
+    Spare5 = 51,
+}

@@ -1,7 +1,7 @@
 default = "pico"
 
 [targets.pico]
-board = "pico"
+board = "raspberrypi_pico"
 runner = "swd"
 
 [targets.xiao]

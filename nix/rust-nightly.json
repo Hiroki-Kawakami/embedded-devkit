@@ -66,6 +66,10 @@
         "hash": "9b55f88265941fb8839de5e9bfa27c7c5e85c4a1493ca7fc2a045babe6303de1",
         "url": "https://static.rust-lang.org/dist/2026-11-26/rust-std-nightly-riscv32imafc-unknown-none-elf.tar.xz"
       },
+      "thumbv8m.main-none-eabihf": {
+        "hash": "51fabf6aa641287167864e20b2c62b6b9273367b15b363982ff590d7aad374d4",
+        "url": "https://static.rust-lang.org/dist/2026-11-26/rust-std-nightly-thumbv8m.main-none-eabihf.tar.xz"
+      },
       "x86_64-unknown-linux-gnu": {
         "hash": "021d140bba95bce4a7ac2e6207b88a30936005e6a5f2bea6261a1acad6650cae",
         "url": "https://static.rust-lang.org/dist/2026-11-26/rust-std-nightly-x86_64-unknown-linux-gnu.tar.xz"

@@ -5,7 +5,11 @@ partitions = [
 ]
 
 [targets.pico]
-board = "pico"
+board = "raspberrypi_pico"
+runner = "swd"
+
+[targets.pico2]
+board = "raspberrypi_pico2"
 runner = "swd"
 
 [targets.xiao]

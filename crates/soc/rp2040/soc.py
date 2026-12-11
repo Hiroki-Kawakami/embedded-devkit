@@ -66,7 +66,7 @@ def crc32(data):
 
 
 class Rp2040(Soc):
-    openocd = OpenOcd("interface/cmsis-dap.cfg", "target/rp2040.cfg", speed=5000)
+    openocd = OpenOcd("openocd-raspberrypi", "interface/cmsis-dap.cfg", "target/rp2040.cfg", speed=5000)
 
     def bootloader_image(self, elf):
         boot2 = [s for s in elf.segments if s.address == BOOT2_ADDRESS]
@@ -150,7 +150,7 @@ class Rp2040(Soc):
         for offset, path in self.write_files(self.contents(elf)):
             address = origin + offset
             try:
-                process.run(["picotool", "load", "-u", "-v", path, "-t", "bin", "-o", f"{address:#x}"])
+                process.run([process.tool("picotool"), "load", "-u", "-v", path, "-t", "bin", "-o", f"{address:#x}"])
             except Error as e:
                 raise Error(f"{e}; the board has to be in BOOTSEL mode: "
                             "hold its BOOTSEL button while connecting it to USB")
@@ -158,7 +158,7 @@ class Rp2040(Soc):
     @runner("usb", default=True)
     def run_usb(self, elf):
         self.flash_usb(elf)
-        process.run(["picotool", "reboot"])
+        process.run([process.tool("picotool"), "reboot"])
 
 
 SOC = Rp2040

@@ -8,7 +8,8 @@ Nix provides the tools.
 
 | SoC | boards |
 |---|---|
-| [RP2040](crates/soc/rp2040/README.md) | [generic](crates/board/generic_rp2040/README.md), [Raspberry Pi Pico](crates/board/pico/README.md) |
+| [RP2040](crates/soc/rp2040/README.md) | [generic](crates/board/generic_rp2040/README.md), [Raspberry Pi Pico](crates/board/raspberrypi_pico/README.md) |
+| [RP2350](crates/soc/rp2350/README.md), Arm cores | [generic](crates/board/generic_rp2350/README.md), [Raspberry Pi Pico 2](crates/board/raspberrypi_pico2/README.md) |
 | [ESP32-C6](crates/soc/esp32c6/README.md) | [generic](crates/board/generic_esp32c6/README.md), [Seeed Studio XIAO ESP32C6](crates/board/xiao_esp32c6/README.md) |
 | [ESP32-P4](crates/soc/esp32p4/README.md), revisions before 3 | [generic](crates/board/generic_esp32p4/README.md), [M5Stack Tab5](crates/board/m5stack_tab5/README.md) |
 
@@ -36,7 +37,7 @@ The project's `devkit.toml` names its targets:
 default = "pico"
 
 [targets.pico]
-board = "pico"
+board = "raspberrypi_pico"
 ```
 
 `Cargo.toml` takes the crates through `.devkit`, a link to embedded-devkit's
@@ -106,7 +107,9 @@ cargo clippy --manifest-path crates/driver/generic/gpio_button/Cargo.toml --test
 
 cd examples/hello
 devkit switch pico
-cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv6m -p driver-arm -p driver-synopsys -p soc-rp2040 -p board-generic-rp2040 -p board-pico
+cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv6m -p driver-arm -p driver-synopsys -p soc-rp2040 -p board-generic-rp2040 -p board-raspberrypi-pico
+devkit switch pico2
+cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv8m -p driver-arm -p driver-synopsys -p soc-rp2350 -p board-generic-rp2350 -p board-raspberrypi-pico2
 devkit switch xiao
 cargo clippy --release -p devkit-core -p driver-gpio-led -p driver-gpio-button -p arch-riscv -p arch-rv32imac -p driver-espressif -p soc-esp -p soc-esp32c6 -p board-generic-esp32c6 -p board-xiao-esp32c6
 devkit switch tab5
@@ -120,6 +123,7 @@ on which, or adding one, also takes an update of its `Cargo.lock`:
 
 ```sh
 cargo generate-lockfile --offline --manifest-path crates/soc/rp2040/boot/Cargo.toml
+cargo generate-lockfile --offline --manifest-path crates/soc/rp2350/boot/Cargo.toml
 cargo generate-lockfile --offline --manifest-path crates/soc/esp/boot/Cargo.toml
 ```
 
@@ -136,6 +140,7 @@ Building `examples/hello` updates its own.
 | [`devkit-boot`](crates/boot/README.md) | the part of bootloaders that is the same for all SoCs |
 | [`devkit-nvs`](crates/nvs/README.md) | keys and values kept in a partition of the flash |
 | [`arch-armv6m`](crates/arch/armv6m/README.md) | ARMv6-M: startup, interrupts, thread switching, atomics |
+| [`arch-armv8m`](crates/arch/armv8m/README.md) | ARMv8-M Mainline with the FPU: startup, interrupts, thread switching, stack limits |
 | [`arch-riscv`](crates/arch/riscv/README.md) | RISC-V: startup, traps, thread switching, for the crates of each ISA |
 | [`arch-rv32imac`](crates/arch/rv32imac/README.md) | RV32IMAC |
 | [`arch-rv32imafc`](crates/arch/rv32imafc/README.md) | RV32IMAFC |
@@ -146,14 +151,18 @@ Building `examples/hello` updates its own.
 | [`driver-gpio-button`](crates/driver/generic/gpio_button/README.md) | buttons on pins |
 | [`soc-rp2040`](crates/soc/rp2040/README.md) | RP2040: registers, clocks, peripherals, runners |
 | [`soc-rp2040-boot`](crates/soc/rp2040/boot/README.md) | boot2 and bootloader of the RP2040 |
+| [`soc-rp2350`](crates/soc/rp2350/README.md) | RP2350: registers, clocks, peripherals, runners |
+| [`soc-rp2350-boot`](crates/soc/rp2350/boot/README.md) | bootloader of the RP2350 |
 | [`soc-esp`](crates/soc/esp/README.md) | what Espressif's SoCs share beyond their peripherals: boot ROM calls, boot flash, runners |
 | [`soc-esp-boot`](crates/soc/esp/boot/README.md) | bootloader of Espressif's SoCs |
 | [`soc-esp32c6`](crates/soc/esp32c6/README.md) | ESP32-C6: registers, clocks, peripherals |
 | [`soc-esp32p4`](crates/soc/esp32p4/README.md) | ESP32-P4: registers, clocks, peripherals |
 | [`board-generic-rp2040`](crates/board/generic_rp2040/README.md) | an RP2040 with nothing else, the base of its boards |
+| [`board-generic-rp2350`](crates/board/generic_rp2350/README.md) | an RP2350 with nothing else, the base of its boards |
 | [`board-generic-esp32c6`](crates/board/generic_esp32c6/README.md) | an ESP32-C6 with nothing else, the base of its boards |
 | [`board-generic-esp32p4`](crates/board/generic_esp32p4/README.md) | an ESP32-P4 with nothing else, the base of its boards |
-| [`board-pico`](crates/board/pico/README.md) | Raspberry Pi Pico |
+| [`board-raspberrypi-pico`](crates/board/raspberrypi_pico/README.md) | Raspberry Pi Pico |
+| [`board-raspberrypi-pico2`](crates/board/raspberrypi_pico2/README.md) | Raspberry Pi Pico 2 |
 | [`board-xiao-esp32c6`](crates/board/xiao_esp32c6/README.md) | Seeed Studio XIAO ESP32C6 |
 | [`board-m5stack-tab5`](crates/board/m5stack_tab5/README.md) | M5Stack Tab5 |
 

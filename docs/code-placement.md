@@ -33,7 +33,7 @@ uart-isr = "normal"
 ```toml
 # devkit.toml
 [targets.pico]
-board = "pico"
+board = "raspberrypi_pico"
 code = { uart-isr = "ram", my-isr = "ram" }
 ```
 

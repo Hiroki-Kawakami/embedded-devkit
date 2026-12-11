@@ -1,5 +1,5 @@
 archs = ["armv6m"]
-host-tools = ["openocd", "picotool"]
+host-tools = ["openocd-raspberrypi", "picotool"]
 
 [memory]
 sram = { origin = 0x20000000, length = 0x42000 }

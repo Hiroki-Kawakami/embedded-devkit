@@ -1,0 +1,13 @@
+[package]
+name = "board-raspberrypi-pico2"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+board-generic-rp2350 = { path = "../generic_rp2350" }
+devkit-core = { path = "../../core" }
+devkit-log = { path = "../../log" }
+driver-gpio-led = { path = "../../driver/generic/gpio_led" }
+soc-rp2350 = { path = "../../soc/rp2350" }

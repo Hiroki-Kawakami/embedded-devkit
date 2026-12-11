@@ -13,10 +13,10 @@ one or the one given with `-C <dir>`.
 default = "pico"
 
 [targets.pico]
-board = "pico"
+board = "raspberrypi_pico"
 
 [targets.pico-ram]
-board = "pico"
+board = "raspberrypi_pico"
 runner = "swd"
 config = { boot-mode = "lrun" }
 ```
@@ -102,8 +102,9 @@ its own. A runner without a `@flasher` of the same name cannot be used with
 | `Soc.write_files(contents)` | writes them to `target/image/<target>/`, and returns the offset and file of each |
 | `Soc.bootloader_image(elf)` | to be implemented: makes the bootloader's image from its ELF |
 | `image.Elf` | the entry point and segments of an ELF file |
-| `openocd.OpenOcd` | runs OpenOCD commands |
+| `openocd.OpenOcd` | runs OpenOCD commands, with the OpenOCD of a host tool |
 | `process.run` | runs a command, and turns a failure into an error message |
+| `process.tool(name)` | the path of a host tool |
 
 The host tools come from the devShell. `host-tools` in `soc.toml` names them.
 

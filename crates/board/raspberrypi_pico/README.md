@@ -1,4 +1,4 @@
-# board-pico
+# board-raspberrypi-pico
 
 Raspberry Pi Pico, with an [RP2040](../../soc/rp2040/README.md), 2 MB of W25Q flash
 and a 12 MHz crystal. It extends [`generic_rp2040`](../generic_rp2040/README.md),
