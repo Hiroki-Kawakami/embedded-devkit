@@ -6,7 +6,7 @@
  * n is the alarm of core n.
  */
 
-use driver_esp::systimer::Systimer;
+use driver_espressif::systimer::Systimer;
 
 use crate::regs::HP_SYS_CLKRST;
 

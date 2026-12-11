@@ -1,8 +1,9 @@
 /*
- * SPDX-License-Identifier: Apache-2.0 OR MIT
- * Copyright (c) Espressif Systems (Shanghai) CO LTD
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
  *
- * Generated from the register headers in components/soc/esp32c6/register/soc of ESP-IDF v6.1.
+ * The registers of the ESP32-C6, as the register headers in
+ * components/soc/esp32c6/register/soc of ESP-IDF v6.1 describe them.
  */
 
 #[rustfmt::skip]

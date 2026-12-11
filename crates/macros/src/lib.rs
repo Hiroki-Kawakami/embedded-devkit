@@ -2,10 +2,10 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * Attribute macros, which devkit-core exports.
+ * Procedural macros, which devkit-core exports.
  */
 
-use proc_macro::{Delimiter, Span, TokenStream, TokenTree};
+use proc_macro::{Delimiter, Group, Ident, Span, TokenStream, TokenTree};
 
 /// Puts a function into a group of code, whose memory the target's `code`
 /// settings choose: `#[code(my_isr)]` is for `my-isr` there. `#[code(ram)]` is
@@ -65,4 +65,70 @@ fn function(item: TokenStream) -> Result<String, &'static str> {
         }
     }
     Err("`code` is only for functions")
+}
+
+/// The getter and setter of a field, for `devkit_core::reg_fields!`:
+/// `(krate, name, msb, lsb)` for a `u32`, or `(krate, name, bit)` for a `bool`.
+// A procedural macro, as `macro_rules!` can only make the setter's name with a
+// feature that every crate using it would have to enable.
+#[doc(hidden)]
+#[proc_macro]
+pub fn reg_field(input: TokenStream) -> TokenStream {
+    let mut args = vec![TokenStream::new()];
+    for token in input {
+        match token {
+            TokenTree::Punct(p) if p.as_char() == ',' => args.push(TokenStream::new()),
+            token => args.last_mut().unwrap().extend([token]),
+        }
+    }
+    let name = match args.get(1).map(|a| a.clone().into_iter().collect::<Vec<_>>()).as_deref() {
+        Some([TokenTree::Ident(name)]) => name.clone(),
+        _ => return "::core::compile_error!(\"expected the name of a field\");".parse().unwrap(),
+    };
+    let (lsb, width, kind) = match &args[..] {
+        [_, _, bit] => (bit.clone(), "1".parse().unwrap(), "bool"),
+        [_, _, msb, lsb] => {
+            let mut width = TokenStream::new();
+            width.extend([group(Delimiter::Parenthesis, msb.clone())]);
+            width.extend("-".parse::<TokenStream>().unwrap());
+            width.extend([group(Delimiter::Parenthesis, lsb.clone())]);
+            width.extend("+ 1".parse::<TokenStream>().unwrap());
+            (lsb.clone(), width, "u32")
+        }
+        _ => return "::core::compile_error!(\"expected `krate, name, msb, lsb` or `krate, name, bit`\");".parse().unwrap(),
+    };
+    let krate = &args[0];
+    let call = |function: &str, first: &str, value: TokenStream| {
+        let mut call = krate.clone();
+        call.extend(format!("::reg::{function}").parse::<TokenStream>().unwrap());
+        let mut arguments: TokenStream = first.parse().unwrap();
+        arguments.extend([group(Delimiter::Parenthesis, lsb.clone())]);
+        arguments.extend(",".parse::<TokenStream>().unwrap());
+        arguments.extend([group(Delimiter::Parenthesis, width.clone())]);
+        arguments.extend(value);
+        call.extend([group(Delimiter::Parenthesis, arguments)]);
+        call
+    };
+
+    let mut get = call("get", "self.0,", TokenStream::new());
+    if kind == "bool" {
+        get.extend("!= 0".parse::<TokenStream>().unwrap());
+    }
+    let value = if kind == "bool" { ", value as u32" } else { ", value" };
+    let set = call("set", "&mut self.0,", value.parse().unwrap());
+    let setter = Ident::new(&format!("set_{name}"), name.span());
+
+    let mut out: TokenStream = "pub const fn".parse().unwrap();
+    out.extend([TokenTree::Ident(name)]);
+    out.extend(format!("(self) -> {kind}").parse::<TokenStream>().unwrap());
+    out.extend([group(Delimiter::Brace, get)]);
+    out.extend("pub const fn".parse::<TokenStream>().unwrap());
+    out.extend([TokenTree::Ident(setter)]);
+    out.extend(format!("(&mut self, value: {kind})").parse::<TokenStream>().unwrap());
+    out.extend([group(Delimiter::Brace, set)]);
+    out
+}
+
+fn group(delimiter: Delimiter, stream: TokenStream) -> TokenTree {
+    TokenTree::Group(Group::new(delimiter, stream))
 }

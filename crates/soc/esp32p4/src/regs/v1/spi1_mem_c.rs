@@ -1,8 +1,10 @@
 /*
- * SPDX-License-Identifier: Apache-2.0 OR MIT
- * Copyright (c) Espressif Systems (Shanghai) CO LTD
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
  *
- * Generated from components/soc/esp32p4/register/hw_ver1/soc/spi1_mem_c_reg.h of ESP-IDF v6.1.
+ * The registers, as
+ * components/soc/esp32p4/register/hw_ver1/soc/spi1_mem_c_reg.h of ESP-IDF v6.1
+ * describes them.
  */
 
 use devkit_core::reg::{R, RW, W, Reg, get, set};

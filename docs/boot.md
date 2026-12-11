@@ -4,11 +4,11 @@
 boot ROM -> first stage (if the SoC needs one) -> bootloader -> application
 ```
 
-The bootloader is a program of its own, one for each SoC. `devkit-boot` has the
-common part: loading the application image. What the boot ROM needs before it,
-and how the bootloader gets into RAM, is up to the SoC, as on
+The bootloader is a program of its own, one for each SoC or family of SoCs.
+`devkit-boot` has the common part: loading the application image. What the boot
+ROM needs before it, and how the bootloader gets into RAM, is up to the SoC, as on
 [the RP2040](../crates/soc/rp2040/boot/README.md) and
-[the ESP32-C6](../crates/soc/esp32c6/boot/README.md).
+[Espressif's SoCs](../crates/soc/esp/boot/README.md).
 
 Every start goes through the bootloader. Before it loads the application, it
 sets up what a chip needs to run as usual, the same whatever the application's

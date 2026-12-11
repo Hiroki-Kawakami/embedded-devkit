@@ -9,8 +9,8 @@ use core::fmt;
 
 use devkit_core::claim::{Claim, Claims};
 use devkit_core::hal::{self, Error};
-use driver_esp::uart::{self, BufferError};
-pub use driver_esp::uart::{BufferConfig, Errors};
+use driver_espressif::uart::{self, BufferError};
+pub use driver_espressif::uart::{BufferConfig, Errors};
 
 use crate::gpio::{self, GPIO, Pin, Pull};
 use crate::interrupt::{Interrupt, Source};

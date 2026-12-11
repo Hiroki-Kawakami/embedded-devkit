@@ -1,8 +1,9 @@
 /*
- * SPDX-License-Identifier: Apache-2.0 OR MIT
- * Copyright (c) Espressif Systems (Shanghai) CO LTD
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
  *
- * Generated from components/soc/esp32p4/include/soc/interrupts.h of ESP-IDF v6.1.
+ * The interrupt sources, as components/soc/esp32p4/include/soc/interrupts.h of
+ * ESP-IDF v6.1 lists them.
  */
 
 /// The interrupt sources of the interrupt matrix.

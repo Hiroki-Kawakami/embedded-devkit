@@ -13,7 +13,7 @@ use devkit_core::executor;
 use devkit_core::hal::i2c::{self, Bus, Operation};
 use devkit_core::hal::{self, Error};
 use devkit_core::time::Duration;
-use driver_esp::i2c::{Controller, Timing, handler};
+use driver_espressif::i2c::{Controller, Timing, handler};
 
 use crate::gpio::{GPIO, Pin, Pull};
 use crate::interrupt::{Interrupt, Source};

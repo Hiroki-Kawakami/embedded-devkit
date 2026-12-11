@@ -1,7 +1,8 @@
 # devkit-macros
 
-Attribute macros, which need a crate of their own. `devkit-core` exports them, so
-other crates do not depend on this one.
+Procedural macros, which need a crate of their own. `devkit-core` exports them, so
+other crates do not depend on this one. Besides `#[code]`, it has the helper of
+`devkit_core::reg_fields!`, which is not used directly.
 
 ## `#[code(group)]`
 

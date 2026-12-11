@@ -10,7 +10,7 @@ use devkit_core::claim::{Claim, Claims};
 use devkit_core::hal::pwm;
 use devkit_core::hal::{self, Error};
 use devkit_core::sync::OnceLock;
-use driver_esp::ledc::{CHANNELS, Ledc};
+use driver_espressif::ledc::{CHANNELS, Ledc};
 
 use crate::gpio::{GPIO, Pin};
 use crate::regs::PCR;

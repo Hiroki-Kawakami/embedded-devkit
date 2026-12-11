@@ -35,6 +35,9 @@ def flasher(name):
 
 
 class Soc:
+    # The directory in crates/soc whose boot/ has the bootloader, if not the SoC's own.
+    BOOTLOADER = None
+
     def __init__(self, settings):
         self.settings = settings
         self.resolved = settings.resolved
@@ -66,11 +69,12 @@ class Soc:
         methods[name](self, elf)
 
     def build_bootloader(self):
-        """Builds crates/soc/<soc>/boot and returns its ELF."""
-        dir = self.settings.platform.crates() / "soc" / self.resolved.soc_name / "boot"
+        """Builds crates/soc/<BOOTLOADER or soc>/boot and returns its ELF."""
+        crate = self.BOOTLOADER or self.resolved.soc_name
+        dir = self.settings.platform.crates() / "soc" / crate / "boot"
         # In the crate's directory, so that the project's .cargo/config.toml does not apply.
         process.run(["cargo", "build", "--release", "--locked"], cwd=dir, env=self.settings.bootloader_env())
-        name = f"soc-{self.resolved.soc_name}-boot"
+        name = f"soc-{crate}-boot"
         return self.settings.bootloader_dir / self.settings.triple / "release" / name
 
     def contents(self, elf):

@@ -108,9 +108,9 @@ cd examples/hello
 devkit switch pico
 cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv6m -p soc-rp2040 -p board-generic-rp2040 -p board-pico
 devkit switch xiao
-cargo clippy --release -p devkit-core -p driver-gpio-led -p driver-gpio-button -p arch-riscv -p arch-rv32imac -p driver-esp -p soc-esp32c6 -p board-generic-esp32c6 -p board-xiao-esp32c6
+cargo clippy --release -p devkit-core -p driver-gpio-led -p driver-gpio-button -p arch-riscv -p arch-rv32imac -p driver-espressif -p soc-esp -p soc-esp32c6 -p board-generic-esp32c6 -p board-xiao-esp32c6
 devkit switch tab5
-cargo clippy --release -p devkit-core -p arch-riscv -p arch-rv32imafc -p driver-esp -p soc-esp32p4 -p board-generic-esp32p4 -p board-m5stack-tab5
+cargo clippy --release -p devkit-core -p arch-riscv -p arch-rv32imafc -p driver-espressif -p soc-esp -p soc-esp32p4 -p board-generic-esp32p4 -p board-m5stack-tab5
 ```
 
 ### Lock files
@@ -120,8 +120,7 @@ on which, or adding one, also takes an update of its `Cargo.lock`:
 
 ```sh
 cargo generate-lockfile --offline --manifest-path crates/soc/rp2040/boot/Cargo.toml
-cargo generate-lockfile --offline --manifest-path crates/soc/esp32c6/boot/Cargo.toml
-cargo generate-lockfile --offline --manifest-path crates/soc/esp32p4/boot/Cargo.toml
+cargo generate-lockfile --offline --manifest-path crates/soc/esp/boot/Cargo.toml
 ```
 
 Building `examples/hello` updates its own.
@@ -140,15 +139,15 @@ Building `examples/hello` updates its own.
 | [`arch-riscv`](crates/arch/riscv/README.md) | RISC-V: startup, traps, thread switching, for the crates of each ISA |
 | [`arch-rv32imac`](crates/arch/rv32imac/README.md) | RV32IMAC |
 | [`arch-rv32imafc`](crates/arch/rv32imafc/README.md) | RV32IMAFC |
-| [`driver-esp`](crates/driver/esp/README.md) | peripherals that Espressif's SoCs share |
+| [`driver-espressif`](crates/driver/ip/espressif/README.md) | peripherals that Espressif designs and its SoCs share |
 | [`driver-gpio-led`](crates/driver/generic/gpio_led/README.md) | an LED on a pin |
 | [`driver-gpio-button`](crates/driver/generic/gpio_button/README.md) | buttons on pins |
 | [`soc-rp2040`](crates/soc/rp2040/README.md) | RP2040: registers, clocks, peripherals, runners |
 | [`soc-rp2040-boot`](crates/soc/rp2040/boot/README.md) | boot2 and bootloader of the RP2040 |
-| [`soc-esp32c6`](crates/soc/esp32c6/README.md) | ESP32-C6: registers, clocks, peripherals, runners |
-| [`soc-esp32c6-boot`](crates/soc/esp32c6/boot/README.md) | bootloader of the ESP32-C6 |
-| [`soc-esp32p4`](crates/soc/esp32p4/README.md) | ESP32-P4: registers, clocks, peripherals, runners |
-| [`soc-esp32p4-boot`](crates/soc/esp32p4/boot/README.md) | bootloader of the ESP32-P4 |
+| [`soc-esp`](crates/soc/esp/README.md) | what Espressif's SoCs share beyond their peripherals: boot ROM calls, boot flash, runners |
+| [`soc-esp-boot`](crates/soc/esp/boot/README.md) | bootloader of Espressif's SoCs |
+| [`soc-esp32c6`](crates/soc/esp32c6/README.md) | ESP32-C6: registers, clocks, peripherals |
+| [`soc-esp32p4`](crates/soc/esp32p4/README.md) | ESP32-P4: registers, clocks, peripherals |
 | [`board-generic-rp2040`](crates/board/generic_rp2040/README.md) | an RP2040 with nothing else, the base of its boards |
 | [`board-generic-esp32c6`](crates/board/generic_esp32c6/README.md) | an ESP32-C6 with nothing else, the base of its boards |
 | [`board-generic-esp32p4`](crates/board/generic_esp32p4/README.md) | an ESP32-P4 with nothing else, the base of its boards |

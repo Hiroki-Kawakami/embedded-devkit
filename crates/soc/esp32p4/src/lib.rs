@@ -39,8 +39,11 @@ pub mod config {
     include!(concat!(env!("OUT_DIR"), "/config.rs"));
 }
 
-/// Called first by the bootloader: time, and the clocks.
+/// Called first by the bootloader: the L2 cache, time, and the clocks.
 pub fn init_bootloader() {
+    // The bootloader runs from SRAM below what this frees, and has not used the
+    // flash yet.
+    unsafe { flash::shrink_l2_cache() };
     time::init();
     clocks::init();
 }

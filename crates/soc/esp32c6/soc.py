@@ -3,7 +3,7 @@ from pathlib import Path
 
 from devkit_cli.soc import load_file
 
-host = load_file(Path(__file__).parents[2] / "driver" / "esp" / "host.py", "devkit_driver_esp_host")
+host = load_file(Path(__file__).parents[1] / "esp" / "host.py", "devkit_soc_esp_host")
 
 
 class Esp32c6(host.EspSoc):

@@ -8,7 +8,8 @@ let
   archInfo = name: readToml "${src}/crates/arch/${name}/arch.toml";
 in
 rec {
-  allSocs = builtins.attrNames (builtins.readDir "${src}/crates/soc");
+  allSocs = builtins.filter (name: builtins.pathExists "${src}/crates/soc/${name}/soc.toml")
+    (builtins.attrNames (builtins.readDir "${src}/crates/soc"));
 
   # Runs the CLI from $DEVKIT_SRC, so it always matches the crates it links.
   devkitCli = pkgs:

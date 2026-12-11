@@ -137,7 +137,7 @@ name = "devkit-macros"
 version = "0.1.0"
 
 [[package]]
-name = "driver-esp"
+name = "driver-espressif"
 version = "0.1.0"
 dependencies = [
  "devkit-core",
@@ -206,13 +206,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "soc-esp"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+ "devkit-log",
+]
+
+[[package]]
 name = "soc-esp32c6"
 version = "0.1.0"
 dependencies = [
  "arch-rv32imac",
  "devkit-core",
  "devkit-log",
- "driver-esp",
+ "driver-espressif",
+ "soc-esp",
 ]
 
 [[package]]
@@ -222,7 +231,8 @@ dependencies = [
  "arch-rv32imafc",
  "devkit-core",
  "devkit-log",
- "driver-esp",
+ "driver-espressif",
+ "soc-esp",
 ]
 
 [[package]]

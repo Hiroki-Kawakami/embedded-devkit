@@ -1,0 +1,24 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * The registers of the first IO MUX that the driver uses, as
+ * components/soc/esp32c6/register/soc/io_mux_reg.h of ESP-IDF v6.1 describes them.
+ */
+
+use devkit_core::reg::{reg_block, reg_fields};
+
+reg_block! {
+    pub struct IoMux {
+        0x4 gpio[31; 0x4]: RW Gpio,
+    }
+}
+
+reg_fields! {
+    pub struct Gpio {
+        fun_pd[7],
+        fun_pu[8],
+        fun_ie[9],
+        mcu_sel[14:12],
+    }
+}

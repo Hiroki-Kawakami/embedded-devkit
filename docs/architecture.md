@@ -17,9 +17,10 @@ A crate depends only on those to its left:
 devkit-log, devkit-macros <- devkit-core <- arch-*, driver-* <- soc-* <- board-* <- devkit <- application
 ```
 
-`board-*` also takes `devkit-log` directly, to register the console. `devkit-boot`
-depends on nothing; a SoC's bootloader is a separate program that depends on it
-and on `devkit`. Libraries that applications add depend on the crates they need
+`board-*` also takes `devkit-log` directly, to register the console. Within the
+arch and SoC layers, the crate of a family, as `arch-riscv` or `soc-esp`, is to
+the left of those of its members. `devkit-boot` depends on nothing; a SoC's
+bootloader is a separate program that depends on it and on `devkit`. Libraries that applications add depend on the crates they need
 rather than on the facade.
 
 A board is made for one SoC, so its crate uses that SoC's crate directly.
@@ -68,8 +69,11 @@ its output at run time.
   peripherals, except those of shared IPs, which are in their driver. A SoC
   whose revisions differ has a directory in `src/regs/` for each, which its
   setting `revision` chooses. They are generated once from what the vendor
-  publishes, and committed. The header of each file tells the source and its
-  license. The generators are not kept.
+  publishes, and committed. Only facts are taken, the names, addresses, bit
+  positions and access of the registers, so they are under the license of this
+  project. The header of each file names the source. The generators are not
+  kept. Registers of shared IPs are written by hand instead, as
+  [shared IPs](#shared-ips) tells.
 - **Clocks** are set up by the bootloader with the SoC's defaults, and
   `soc::init()` changes those that the settings want otherwise, comparing with
   the registers rather than assuming the defaults ([booting](boot.md)).
@@ -81,16 +85,30 @@ its output at run time.
 
 ## Shared IPs
 
-A peripheral that several SoCs have is in a `driver-*` crate, which has its
-registers and controls it: setting it up, its FIFOs, what its interrupt handler
-does, and its state. The SoC's crate has what is specific to the chip: the
-address, claiming it, its pins, resets, clocks and registering its interrupt. It
-gives the driver what it needs as values, and its own types keep their API while
-the driver does the work. A SoC's bus features, such as atomic set and clear
+A peripheral that several SoCs have is in the `driver-*` crate of the vendor
+that designs it, in `crates/driver/ip/`, as `driver-espressif`, whichever vendor
+makes the SoCs. It has its registers and controls it: setting it up, its FIFOs,
+what its interrupt handler does, and its state. The SoC's crate has what is
+specific to the chip: the address, claiming it, its pins, resets, clocks and
+registering its interrupt, and what its vendor added around the IP. It gives
+the driver what it needs as values, and its own types keep their API while the
+driver does the work. A SoC's bus features, such as atomic set and clear
 aliases, are not used in drivers. Where SoCs have different versions of an IP,
-the driver has a module for each, which the SoC chooses with a cargo feature.
-Host code that SoCs share, such as for their runners, is in the driver's
-directory, and their `soc.py` loads it.
+the driver has a module for each, which the SoC chooses with a cargo feature. A
+peripheral that only one SoC has stays in its crate until another has it.
+
+The registers of shared IPs are written by hand with `reg_block!` and
+`reg_fields!` of `devkit_core::reg`, from the public documents that describe
+them, and only those that the driver uses; the header of each file names the
+documents. Like the registers of a SoC, they take only facts, so they are under
+the license of this project.
+
+## SoC families
+
+What SoCs of a family share beyond their peripherals is in the crate of the
+family, in `crates/soc/`, as `soc-esp`: calls to the boot ROM, the boot flash,
+the bootloader, and the host code of their runners, which their `soc.py` loads.
+Its crate takes what differs as values from the SoC's crate, as a driver does.
 
 ## Devices
 
@@ -180,9 +198,11 @@ for the clocks and the console.
    [generated files](configuration.md#from-settings-to-code) to `OUT_DIR`.
 2. Add `soc.py`, with a class of [runners](cli.md#adding-runners).
 3. Add the bootloader as `crates/soc/<name>/boot`, a crate `soc-<name>-boot`
-   that implements `devkit_boot::Soc`. The SoC's crate has `init_bootloader()`,
-   which sets up the clocks with their defaults, and `init_early()`; a generic
-   board, `crates/board/generic_<name>`, has the console.
+   that implements `devkit_boot::Soc`, or use that of its family, which the
+   class in `soc.py` names with `BOOTLOADER`. The SoC's crate has
+   `init_bootloader()`, which sets up the clocks with their defaults, and
+   `init_early()`; a generic board, `crates/board/generic_<name>`, has the
+   console.
 4. Add host tools that are new to `hostTools` in `nix/lib.nix`.
 5. Add it to the facade as for a board, with `devkit_soc`.
 6. Mark functions with the [groups](code-placement.md) its `soc.toml` sets.

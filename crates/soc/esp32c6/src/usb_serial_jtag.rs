@@ -5,7 +5,7 @@
  * The serial port of the USB Serial/JTAG controller, on GPIO12 and GPIO13.
  */
 
-use driver_esp::usb_serial_jtag::{self as driver, SerialPort};
+use driver_espressif::usb_serial_jtag::{self as driver, SerialPort};
 
 use crate::interrupt::{Interrupt, Source};
 

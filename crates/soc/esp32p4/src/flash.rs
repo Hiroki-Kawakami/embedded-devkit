@@ -3,16 +3,10 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * The flash: mapped to the address space through the MMU and the L2 cache, and
- * erased and written with the boot ROM's functions.
+ * erased and written with the boot ROM's functions by `soc_esp::flash`.
  */
 
-use core::ptr::with_exposed_provenance;
-use core::sync::atomic::{AtomicBool, Ordering};
-
-use devkit_core::hal::flash::{self, Flash, MappedFlash, SharedFlash};
-use devkit_core::hal::{Error, Result};
-use devkit_core::partition::{Kind, Table};
-use devkit_core::platform::without_flash;
+use soc_esp::flash::{Config, Rom};
 
 use crate::config;
 use crate::interrupt::runs_from_flash;
@@ -33,7 +27,7 @@ const FLASH_CACHES: u32 = rom::CACHE_MAP_ALL;
 ///
 /// # Safety
 /// Nothing may use the flash, or that SRAM, meanwhile.
-pub unsafe fn shrink_l2_cache() {
+pub(crate) unsafe fn shrink_l2_cache() {
     unsafe {
         rom::Cache_Set_L2_Cache_Mode(L2_CACHE_128K, L2_CACHE_WAYS, L2_CACHE_LINE_64B);
         rom::Cache_Invalidate_All(rom::CACHE_MAP_L2_CACHE);
@@ -81,163 +75,23 @@ pub unsafe fn map(len: usize) -> bool {
     }
 }
 
-const SECTOR_SIZE: usize = 0x1000;
-const PAGE_SIZE: usize = 0x100;
-const BLOCK_SIZE: u32 = 0x1_0000;
+static FLASH: Config = Config {
+    flash: config::FLASH,
+    xip: config::XIP,
+    rom: Rom {
+        cache_suspend: rom::CACHE_SUSPEND_L2_CACHE,
+        cache_resume: rom::CACHE_RESUME_L2_CACHE,
+        cache_invalidate_addr: rom::CACHE_INVALIDATE_ADDR,
+        cache_map: Some(FLASH_CACHES),
+        spiflash_unlock: rom::ESP_ROM_SPIFLASH_UNLOCK,
+        spiflash_erase_sector: rom::ESP_ROM_SPIFLASH_ERASE_SECTOR,
+        spiflash_write: rom::ESP_ROM_SPIFLASH_WRITE,
+        spiflash_config_param: rom::ESP_ROM_SPIFLASH_CONFIG_PARAM,
+        spiflash_data: rom::SPIFLASH_LEGACY_DATA,
+    },
+};
 
-#[repr(C)]
-struct Operation {
-    erase: u32,
-    offset: u32,
-    data: u32,
-    len: u32,
-    unlock: u32,
-    result: u32,
-}
-
-unsafe extern "C" {
-    fn devkit_esp32p4_flash_operation(operation: *mut Operation);
-}
-
-// In assembly, as debug builds would call helpers in flash even from Rust in
-// RAM. The L2 cache is suspended while the boot ROM's functions use the flash.
-core::arch::global_asm!(
-    ".section .code.ram.devkit_esp32p4_flash_operation, \"ax\"",
-    ".globl devkit_esp32p4_flash_operation",
-    ".p2align 2",
-    "devkit_esp32p4_flash_operation:",
-    "addi sp, sp, -16",
-    "sw ra, 12(sp)",
-    "sw s0, 8(sp)",
-    "sw s1, 4(sp)",
-    "mv s0, a0",
-    "li t0, {suspend}",
-    "jalr ra, 0(t0)",
-    "mv s1, a0",
-    "lw t1, 16(s0)",
-    "beqz t1, 1f",
-    "li t0, {unlock}",
-    "jalr ra, 0(t0)",
-    "bnez a0, 3f",
-    "1:",
-    "lw t1, 0(s0)",
-    "lw a0, 4(s0)",
-    "beqz t1, 2f",
-    "srli a0, a0, 12",
-    "li t0, {erase}",
-    "jalr ra, 0(t0)",
-    "j 3f",
-    "2:",
-    "lw a1, 8(s0)",
-    "lw a2, 12(s0)",
-    "li t0, {write}",
-    "jalr ra, 0(t0)",
-    "3:",
-    "sw a0, 20(s0)",
-    "li a0, {caches}",
-    "li a1, {xip_base}",
-    "lw t1, 4(s0)",
-    "add a1, a1, t1",
-    "lw a2, 12(s0)",
-    "li t0, {invalidate}",
-    "jalr ra, 0(t0)",
-    "mv a0, s1",
-    "li t0, {resume}",
-    "jalr ra, 0(t0)",
-    "lw ra, 12(sp)",
-    "lw s0, 8(sp)",
-    "lw s1, 4(sp)",
-    "addi sp, sp, 16",
-    "ret",
-    suspend = const rom::CACHE_SUSPEND_L2_CACHE,
-    resume = const rom::CACHE_RESUME_L2_CACHE,
-    invalidate = const rom::CACHE_INVALIDATE_ADDR,
-    caches = const FLASH_CACHES,
-    unlock = const rom::ESP_ROM_SPIFLASH_UNLOCK,
-    erase = const rom::ESP_ROM_SPIFLASH_ERASE_SECTOR,
-    write = const rom::ESP_ROM_SPIFLASH_WRITE,
-    xip_base = const XIP_BASE,
-);
-
-/// The flash the program boots from, at `config::FLASH`.
-struct XipFlash {
-    /// Whether its protection has been cleared, which the first operation does.
-    unlocked: AtomicBool,
-}
-
-impl XipFlash {
-    fn run(&self, erase: bool, offset: usize, data: usize, len: usize) -> Result<()> {
-        let unlock = !self.unlocked.load(Ordering::Relaxed);
-        let mut operation =
-            Operation { erase: erase as u32, offset: offset as u32, data: data as u32, len: len as u32, unlock: unlock as u32, result: 0 };
-        without_flash(|| unsafe { devkit_esp32p4_flash_operation(&mut operation) });
-        if operation.result != 0 {
-            devkit_log::error!("the boot ROM's flash function failed with {}", operation.result);
-            return Err(Error::Bus);
-        }
-        self.unlocked.store(true, Ordering::Relaxed);
-        Ok(())
-    }
-}
-
-impl Flash for XipFlash {
-    fn size(&self) -> usize {
-        config::FLASH.len()
-    }
-
-    fn erase_size(&self) -> usize {
-        SECTOR_SIZE
-    }
-
-    fn page_size(&self) -> usize {
-        PAGE_SIZE
-    }
-
-    async fn read(&self, offset: usize, buf: &mut [u8]) -> Result<()> {
-        let src = with_exposed_provenance::<u8>(config::FLASH.start + offset);
-        unsafe { buf.as_mut_ptr().copy_from_nonoverlapping(src, buf.len()) };
-        Ok(())
-    }
-
-    async fn program(&self, offset: usize, data: &[u8]) -> Result<()> {
-        if config::XIP.iter().any(|xip| xip.contains(&data.as_ptr().addr())) || data.as_ptr().addr() % 4 != 0 {
-            return Err(Error::InvalidArgument);
-        }
-        self.run(false, offset, data.as_ptr().addr(), data.len())
-    }
-
-    async fn erase(&self, offset: usize) -> Result<()> {
-        self.run(true, offset, 0, SECTOR_SIZE)
-    }
-}
-
-impl MappedFlash for XipFlash {
-    fn map(&self, offset: usize, _len: usize) -> Result<*const u8> {
-        Ok(with_exposed_provenance(config::FLASH.start + offset))
-    }
-
-    fn unmap(&self, _offset: usize, _len: usize) {}
-}
-
-/// Makes the flash the boot flash. With code in place, the partition it runs
-/// from is kept from being written.
+/// Makes the flash the boot flash.
 pub(crate) fn init() {
-    // The boot ROM's functions reject offsets beyond the size they were told,
-    // which need not be the flash's.
-    unsafe {
-        let data = with_exposed_provenance::<*const u32>(rom::SPIFLASH_LEGACY_DATA).read_volatile();
-        let id = data.read_volatile();
-        rom::esp_rom_spiflash_config_param(id, config::FLASH.len() as u32, BLOCK_SIZE, SECTOR_SIZE as u32, PAGE_SIZE as u32, 0xffff);
-    }
-    let mut shared = SharedFlash::mapped(XipFlash { unlocked: AtomicBool::new(false) });
-    if runs_from_flash() {
-        let here = (init as fn() as usize).wrapping_sub(config::FLASH.start);
-        let running = Table::stored().and_then(|table| {
-            table.iter().find(|p| p.kind() == Kind::App && (p.offset()..p.offset() + p.size()).contains(&here))
-        });
-        if let Some(app) = running {
-            shared = shared.keep(app.offset()..app.offset() + app.size());
-        }
-    }
-    flash::set_boot(shared);
+    soc_esp::flash::init(&FLASH, runs_from_flash());
 }

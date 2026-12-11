@@ -1,8 +1,8 @@
 /*
- * SPDX-License-Identifier: BSD-3-Clause
- * Copyright (c) 2021 Raspberry Pi Ltd.
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
  *
- * Generated from RP2040.svd of pico-sdk 2.3.1.
+ * The interrupts, as RP2040.svd of pico-sdk 2.3.1 describes them.
  */
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

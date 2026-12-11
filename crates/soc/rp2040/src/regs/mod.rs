@@ -1,8 +1,8 @@
 /*
- * SPDX-License-Identifier: BSD-3-Clause
- * Copyright (c) 2021 Raspberry Pi Ltd.
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
  *
- * Generated from RP2040.svd of pico-sdk 2.3.1.
+ * The registers of the RP2040, as RP2040.svd of pico-sdk 2.3.1 describes them.
  */
 
 #[rustfmt::skip]

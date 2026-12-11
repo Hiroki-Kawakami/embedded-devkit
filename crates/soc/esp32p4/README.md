@@ -4,10 +4,10 @@ ESP32-P4: two RISC-V cores (RV32IMAFC) at 360 MHz, 768 KB of L2MEM, part of
 which is the L2 cache, 8 KB of TCM, and flash that the cache maps. Revisions
 before 3 differ from later ones in many registers, and need programs of their
 own; only those before 3 are supported so far. The LP core and the multimedia
-peripherals are not used yet. The bootloader is in
-[`boot`](boot/README.md). Peripherals that other Espressif SoCs share are in
-[`driver-esp`](../../driver/esp/README.md); this crate gives them addresses,
-clocks, pins and interrupts.
+peripherals are not used yet. The bootloader, the boot flash and the runners are
+those of [`soc-esp`](../esp/README.md). Peripherals that other Espressif SoCs
+share are in [`driver-espressif`](../../driver/ip/espressif/README.md); this crate
+gives them addresses, clocks, pins and interrupts.
 
 ## Support
 
@@ -35,7 +35,7 @@ clocks, pins and interrupts.
 
 `regs` defines the registers of the peripherals that this crate controls itself
 or does not support yet, of the revision of the target, in `regs/v1/`; those of
-`driver-esp` are there. GPIO, I2C, LEDC and MIPI DSI implement the traits of
+`driver-espressif` are there. GPIO, I2C, LEDC and MIPI DSI implement the traits of
 [the HAL](../../core/README.md#hal); the rest of the APIs here are specific to
 this SoC and may change.
 
@@ -94,7 +94,7 @@ The MMU maps the flash in pages of 64 KB, each at its own offset from
 |---|---|---|
 | `usb` (default) | writes the flash with esptool | also resets the chip; with `lrun`, loads SRAM instead |
 
-They are those of [`driver-esp`](../../driver/esp/README.md#runners), through the
+They are those of [`soc-esp`](../esp/README.md#runners), through the
 USB Serial/JTAG controller. With `lrun`, the boot ROM loads the bootloader and
 the program, which has to end before `0x4ff80000`: until the bootloader makes it
 smaller, the L2 cache is there. Programs started from the flash with `lrun`, which
@@ -104,7 +104,8 @@ the bootloader loads, may use all of `sram`.
 
 The boot ROM loads the bootloader from `0x2000` of the flash into SRAM, as an image
 of the boot ROM's format: a header for chip 18, revisions 0.0 to 1.99 and DIO at
-40 MHz, the segments, a checksum and a SHA-256 hash. The bootloader
+40 MHz, the segments, a checksum and a SHA-256 hash. The
+[bootloader](../esp/boot/README.md)
 
 1. stops the watchdogs that the boot ROM started, and makes the super watchdog,
    which cannot be stopped, feed itself,
@@ -145,7 +146,7 @@ not depend on the cores' clock.
 
 `Instant` is unit 0 of the SYSTIMER, which counts at 16 MHz, from the crystal,
 since the chip started. Comparator n is the alarm of the kernel on core n. The
-SYSTIMER is [`driver-esp`](../../driver/esp/README.md#systimer)'s.
+SYSTIMER is [`driver-espressif`](../../driver/ip/espressif/README.md#systimer)'s.
 
 ## Interrupts
 
@@ -195,7 +196,7 @@ touch.wait(Trigger::Falling).await?;
 ```
 
 As on [the ESP32-C6](../esp32c6/README.md#gpio), with pins 0 to 54 and the
-second version of the GPIO matrix of `driver-esp`. The interrupt of all pins is
+second version of the GPIO matrix of `driver-espressif`. The interrupt of all pins is
 `GpioIntr0`. GPIO24 and GPIO25 are the USB Serial/JTAG controller's, which the
 runners need.
 
@@ -317,7 +318,7 @@ mode back over the link as on and out of sleep.
 ## Registers
 
 `regs/v1` was generated from the register headers in
-`components/soc/esp32p4/register/hw_ver1/soc` of ESP-IDF v6.1, which are under
-the Apache-2.0 OR MIT license, and `regs::interrupt` from `interrupts.h`. `write`
+`components/soc/esp32p4/register/hw_ver1/soc` of ESP-IDF v6.1, and
+`regs::interrupt` from `interrupts.h`, taking only facts. `write`
 starts from 0, not from the reset value. A header without the address of its
 peripheral in ESP-IDF has no module.

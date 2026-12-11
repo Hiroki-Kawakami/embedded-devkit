@@ -142,8 +142,8 @@ such pin, and with `InUse` if something else has it. It is connected to nothing
 until `set_function`, and after it is dropped. `set_function` also ends the
 overrides of the IO bank for the pin.
 
-`regs` was generated from `RP2040.svd` of pico-sdk 2.3.1, which is under the
-BSD-3-Clause license. For the peripherals that the bus has atomic accesses for,
+`regs` was generated from `RP2040.svd` of pico-sdk 2.3.1, taking only facts. For
+the peripherals that the bus has atomic accesses for,
 `AtomicBits` changes single bits without a critical section. SIO, SSI and the
 Cortex-M0+ registers (PPB) have none. `write` starts from 0, not from the reset
 value.

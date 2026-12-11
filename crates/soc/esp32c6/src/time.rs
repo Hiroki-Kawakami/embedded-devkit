@@ -5,7 +5,7 @@
  * Time from the SYSTIMER, which counts at 16 MHz from the crystal.
  */
 
-use driver_esp::systimer::Systimer;
+use driver_espressif::systimer::Systimer;
 
 use crate::regs::PCR;
 

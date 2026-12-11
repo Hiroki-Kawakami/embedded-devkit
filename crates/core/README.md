@@ -17,7 +17,7 @@ the devices that applications use. The facade exports all of it as `devkit::*`.
 | `partition` | the [partitions](../../docs/partitions.md) of the flash |
 | `RingBuffer` | a queue of bytes |
 | `claim` | which parts of the hardware are in use |
-| `reg` | access to registers |
+| `reg` | access to registers, and `reg_block!` and `reg_fields!` to define them |
 | `platform` | what the arch and SoC crates implement |
 | `bitflags!`, `Zeroable` | sets of flags, and types that may be all zeros |
 | `raw_entry!` | the entry point of a program without the kernel, such as a bootloader |

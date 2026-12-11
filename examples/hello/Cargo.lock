@@ -64,6 +64,7 @@ dependencies = [
  "board-generic-esp32p4",
  "devkit-core",
  "devkit-log",
+ "driver-gt911",
  "driver-ili9881c",
  "driver-mipi-dsi-display",
  "driver-pi4ioe",
@@ -132,7 +133,7 @@ name = "devkit-macros"
 version = "0.1.0"
 
 [[package]]
-name = "driver-esp"
+name = "driver-espressif"
 version = "0.1.0"
 dependencies = [
  "devkit-core",
@@ -151,6 +152,14 @@ name = "driver-gpio-led"
 version = "0.1.0"
 dependencies = [
  "devkit-core",
+]
+
+[[package]]
+name = "driver-gt911"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+ "devkit-log",
 ]
 
 [[package]]
@@ -188,6 +197,7 @@ name = "driver-st712x"
 version = "0.1.0"
 dependencies = [
  "devkit-core",
+ "devkit-log",
  "driver-mipi-dsi-display",
 ]
 
@@ -199,13 +209,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "soc-esp"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+ "devkit-log",
+]
+
+[[package]]
 name = "soc-esp32c6"
 version = "0.1.0"
 dependencies = [
  "arch-rv32imac",
  "devkit-core",
  "devkit-log",
- "driver-esp",
+ "driver-espressif",
+ "soc-esp",
 ]
 
 [[package]]
@@ -215,7 +234,8 @@ dependencies = [
  "arch-rv32imafc",
  "devkit-core",
  "devkit-log",
- "driver-esp",
+ "driver-espressif",
+ "soc-esp",
 ]
 
 [[package]]

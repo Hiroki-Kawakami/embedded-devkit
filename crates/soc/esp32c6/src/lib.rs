@@ -34,6 +34,10 @@ pub fn init_bootloader() {
     time::init();
 }
 
+/// Called by the bootloader once its console is set up: the memories that
+/// need it, of which there are none.
+pub fn init_bootloader_memories() {}
+
 /// Called by `devkit::entry!` first, before any code that runs from RAM.
 pub fn init_early() {}
 

@@ -9,8 +9,8 @@ use devkit_core::claim::{Claim, Claims, InUse};
 use devkit_core::hal::gpio::{InputPin, OutputPin, SyncOutputPin, Trigger, WaitPin};
 use devkit_core::hal::{self, Error};
 use devkit_core::sync::{OnceLock, Signal};
-pub use driver_esp::gpio::Pull;
-use driver_esp::gpio::{Gpio, Instance, Interrupt as PinInterrupt};
+pub use driver_espressif::gpio::Pull;
+use driver_espressif::gpio::{Gpio, Instance, Interrupt as PinInterrupt};
 
 use crate::interrupt::{Interrupt, Source};
 
