@@ -35,7 +35,7 @@ pub struct BufferConfig {
     pub rx: usize,
     /// The core that handles the interrupt, or the calling one if `None`.
     pub core: Option<u32>,
-    /// The priority of the interrupt: 0, the highest, to 3.
+    /// The priority of the interrupt: 0, the highest, to 15.
     pub priority: u32,
 }
 

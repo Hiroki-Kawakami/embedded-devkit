@@ -109,19 +109,21 @@ pub fn clear_pending(irq: usize) {
     ICPR.write_value(bit(irq));
 }
 
-/// 0, the default, to 3. An interrupt preempts the handlers of higher numbers.
-pub fn set_priority(irq: usize, priority: u32) {
-    assert!(irq < COUNT && priority < 4);
+/// The byte of the NVIC, 0 by default. An interrupt preempts the handlers of
+/// higher values. The NVIC ignores the low bits it does not implement, and
+/// reads them as 0.
+pub fn set_priority(irq: usize, priority: u8) {
+    assert!(irq < COUNT);
     // Only accessible as words.
     let register = unsafe { Reg::<u32, RW>::new(IPR + irq / 4 * 4) };
-    let shift = irq % 4 * 8 + 6;
-    devkit_core::sync::critical(|| register.modify(|w| *w = *w & !(3 << shift) | priority << shift));
+    let shift = irq % 4 * 8;
+    devkit_core::sync::critical(|| register.modify(|w| *w = *w & !(0xff << shift) | (priority as u32) << shift));
 }
 
-pub fn priority(irq: usize) -> u32 {
+pub fn priority(irq: usize) -> u8 {
     assert!(irq < COUNT);
     let register = unsafe { Reg::<u32, RW>::new(IPR + irq / 4 * 4) };
-    register.read() >> (irq % 4 * 8 + 6) & 3
+    (register.read() >> (irq % 4 * 8)) as u8
 }
 
 /// A bit for each interrupt enabled on this core.

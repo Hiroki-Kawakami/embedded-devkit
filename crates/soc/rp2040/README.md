@@ -35,6 +35,7 @@ APIs here are specific to this SoC and may change.
 
 | `config` | values | default | |
 |---|---|---|---|
+| `arch` | `armv6m` | `armv6m` | |
 | `boot-mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
 | `cores` | 1, 2 | 2 | how many cores run threads |
 | `main-stack-size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
@@ -107,7 +108,7 @@ a core waits for a critical section, its interrupts stay on if they were.
 `Interrupt::new(irq, core, handler, arg)` is unsafe: the handler must be safe to
 call with `arg` on that core until the `Interrupt` is dropped.
 
-- It starts disabled, with priority 1. 0 is the highest, and is also handled
+- It starts disabled, with priority 1, of 0 to 3. 0 is the highest, and is also handled
   while the flash is written, if its handler is in RAM. Alarms and interrupts
   between cores use 3.
 - It is always handled on the same core, the calling one if `core` is `None`.

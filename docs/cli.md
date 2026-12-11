@@ -24,7 +24,7 @@ config = { boot-mode = "lrun" }
 | key | |
 |---|---|
 | `default` | the target to use if none is named or switched to |
-| `targets.<name>.board` | the board; its SoC and arch follow from it (required) |
+| `targets.<name>.board` | the board; its SoC follows from it, and the arch from the setting `arch` (required) |
 | `targets.<name>.runner` | the runner to use instead of the SoC's default |
 | `targets.<name>.config` | [settings](configuration.md#config) |
 | `targets.<name>.code` | [where code goes](code-placement.md) |

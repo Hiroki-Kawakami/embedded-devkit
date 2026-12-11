@@ -11,9 +11,9 @@ from .error import Error, check_keys
 
 KEYS = {
     "arch": ({"triple", "target-spec", "toolchain", "link-args"}, {"triple", "toolchain"}),
-    "soc": ({"archs", "has", "host-tools", "memory", "boot-mode", "bootloader", "partition-align", "config",
+    "soc": ({"has", "host-tools", "memory", "boot-mode", "bootloader", "partition-align", "config",
              "code-memory", "code"},
-            {"archs", "memory", "boot-mode", "bootloader", "partition-align", "config", "code-memory", "code"}),
+            {"memory", "boot-mode", "bootloader", "partition-align", "config", "code-memory", "code"}),
     "board": ({"soc", "extends", "has", "memory", "boot-mode", "config", "code"}, set()),
 }
 
@@ -210,15 +210,15 @@ class Platform:
         boards = [data for _, data in chain]
         soc_name = boards[0]["soc"]
         soc = self.load("soc", soc_name)
-        if len(soc["archs"]) != 1:
-            raise Error(f"soc `{soc_name}` has several archs; choosing one is not supported yet")
-        arch_name = soc["archs"][0]
-        has = sorted(set(soc.get("has", [])).union(*(b.get("has", []) for b in boards)))
+        if "arch" not in soc["config"]:
+            raise Error(f"soc `{soc_name}` has no config `arch`")
+        has =sorted(set(soc.get("has", [])).union(*(b.get("has", []) for b in boards)))
 
         memory = resolve_memory(merge(soc["memory"], [b.get("memory", {}) for b in boards]))
         boot_modes = merge(soc["boot-mode"], [b.get("boot-mode", {}) for b in boards])
         items, board_values = config_items(soc_name, soc, chain)
         config = resolve_config(items, boot_modes, [*board_values, ("target", target.config)])
+        arch_name = config["arch"]
 
         def find(where, name):
             if name not in memory:

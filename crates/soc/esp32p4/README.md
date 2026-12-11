@@ -45,6 +45,7 @@ this SoC and may change.
 
 | `config` | values | default | |
 |---|---|---|---|
+| `arch` | `rv32imafc` | `rv32imafc` | |
 | `revision` | `v1` | `v1` | the revision of the chip: `v1` is those before 3 |
 | `boot-mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
 | `cores` | 1, 2 | 2 | |

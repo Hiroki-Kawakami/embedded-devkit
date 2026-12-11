@@ -54,7 +54,7 @@ type Frame = [usize; FRAME_WORDS];
 /// What traps keep for each hart, which mscratch points to. The words, by
 /// index:
 const INTERRUPT_END: usize = 0;
-/// Nonzero while a trap is handled.
+/// How many traps are being handled, one in another.
 const HANDLING: usize = 1;
 /// t0 to t2 of what trapped, while they are moved.
 const SAVED_T0: usize = 2;
@@ -290,8 +290,10 @@ global_asm!(
     "addi sp, sp, -{frame}",
     "li t2, 0",
     "j 2f",
-    // A fault in a handler, which is already on the stack for interrupts.
+    // A trap in a handler, which is already on the stack for interrupts.
     "1:",
+    "addi t2, t2, 1",
+    "SX t2, ({handling}*REGBYTES)(t0)",
     "addi sp, sp, -{frame}",
     "addi t1, sp, {frame}",
     "li t2, 1",
@@ -320,8 +322,9 @@ global_asm!(
     ".endif",
     "mv a0, sp",
     "mv a1, t0",
+    "mv s1, t0",
     "call {handle}",
-    // Only traps from threads return.
+    "bnez s1, 3f",
     "LX t0, 0(sp)",
     "csrw mepc, t0",
     "li t0, {mpp_mpie}",
@@ -349,6 +352,23 @@ global_asm!(
     "LX t1, ({t1}*REGBYTES)(t0)",
     "LX t2, ({t2}*REGBYTES)(t0)",
     "LX t0, ({t0}*REGBYTES)(t0)",
+    "mret",
+    // An interrupt that preempted a handler, which goes on on the same stack,
+    // with the same limit and interrupts on.
+    "3:",
+    "csrr t0, mscratch",
+    "LX t1, ({handling}*REGBYTES)(t0)",
+    "addi t1, t1, -1",
+    "SX t1, ({handling}*REGBYTES)(t0)",
+    "LX t0, 0(sp)",
+    "csrw mepc, t0",
+    "li t0, {mpp_mpie}",
+    "csrs mstatus, t0",
+    ".irp n, 1,3,4,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31",
+    "LX x\\n, (\\n*REGBYTES)(sp)",
+    ".endr",
+    "LX t0, (5*REGBYTES)(sp)",
+    "LX sp, (2*REGBYTES)(sp)",
     "mret",
     ".if {fpu}",
     ".global __devkit_fp_save",
@@ -401,15 +421,17 @@ static mut KERNEL_SWITCH: usize = 0;
 unsafe extern "C" fn handle(frame: *mut Frame, in_handler: bool) {
     let mcause: usize;
     unsafe { asm!("csrr {}, mcause", out(reg) mcause, options(nomem, nostack, preserves_flags)) };
-    if in_handler || mcause & MCAUSE_INTERRUPT == 0 {
+    if mcause & MCAUSE_INTERRUPT == 0 {
         fault(frame, in_handler, mcause);
     }
     let hart = hart();
     unsafe {
-        INTERRUPTED_SP[hart].store((*frame)[SP], Ordering::Relaxed);
+        if !in_handler {
+            INTERRUPTED_SP[hart].store((*frame)[SP], Ordering::Relaxed);
+        }
         __devkit_stack_limit(INTERRUPT_LIMIT[hart].load(Ordering::Relaxed));
         __devkit_interrupt(mcause & MCAUSE_CODE);
-        if SWITCH[hart].swap(false, Ordering::Relaxed) {
+        if !in_handler && SWITCH[hart].swap(false, Ordering::Relaxed) {
             switch(frame, hart);
         }
     }

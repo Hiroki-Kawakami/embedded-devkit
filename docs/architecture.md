@@ -211,7 +211,8 @@ for the clocks and the console.
 5. Add it to the facade as for a board, with `devkit_soc`.
 6. Mark functions with the [groups](code-placement.md) its `soc.toml` sets.
 
-A SoC with several archs cannot be built yet: the CLI takes exactly one.
+A SoC with several archs lists them in the values of its setting `arch`, and
+depends on each arch's crate under `cfg(devkit_arch = "...")`.
 
 ### An arch
 

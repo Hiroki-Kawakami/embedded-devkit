@@ -14,7 +14,7 @@ use arch_armv6m::{interrupt, thread};
 use devkit_core::code;
 use driver_raspberrypi::fifo::Fifo;
 
-use crate::interrupt::{Interrupt, Irq};
+use crate::interrupt::{Interrupt, Irq, LOWEST_PRIORITY};
 use crate::regs::{PSM, SIO};
 use crate::{AliasBits, time};
 
@@ -76,7 +76,7 @@ pub(crate) unsafe fn leave_interrupt_stack(stack_end: usize, entry: extern "C" f
 /// For the calling core, which is `core`.
 fn init_interrupt(core: usize) {
     let interrupt = unsafe { Interrupt::new(IRQS[core], None, handler, null_mut()) }.unwrap();
-    interrupt.set_priority(3);
+    interrupt.set_priority(LOWEST_PRIORITY);
     interrupt.enable();
     core::mem::forget(interrupt);
 }

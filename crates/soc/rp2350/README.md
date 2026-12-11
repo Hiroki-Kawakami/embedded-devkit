@@ -1,8 +1,8 @@
 # soc-rp2350
 
-RP2350: two Cortex-M33 cores, in the Secure state, 520 KB of SRAM and external
-QSPI flash. The RISC-V cores are not used. The bootloader and the runners are
-those of [`soc-rp2`](../rp2/README.md).
+RP2350: two Cortex-M33 cores, in the Secure state, or two Hazard3 RISC-V cores,
+in machine mode, as `arch` selects, 520 KB of SRAM and external QSPI flash. The
+bootloader and the runners are those of [`soc-rp2`](../rp2/README.md).
 
 ## Support
 
@@ -18,6 +18,7 @@ those of [`soc-rp2`](../rp2/README.md).
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
 | PSRAM, DMA, SPI, PIO, HSTX, USB, ADC, PWM | no | |
 | Non-secure state, TrustZone, security features | no | |
+| User mode, Hazard3's bit manipulation and code size extensions | no | |
 | Low-power modes | no | idle cores wait for interrupts (WFI) |
 
 `regs` defines the registers of the peripherals, including unsupported ones,
@@ -28,7 +29,7 @@ PL011s of [`driver-arm`](../../driver/ip/arm/README.md), I2C DW_apb_i2cs of
 [`driver-synopsys`](../../driver/ip/synopsys/README.md). This crate gives them
 addresses, clocks, pins and interrupts. The SPI controllers, PL022s, the TRNG and
 the OTP controller have no registers here, and neither have the Cortex-M33
-registers (PPB). Drivers share resets, pins and interrupts through this crate.
+registers (PPB) or the CSRs of the Hazard3s. Drivers share resets, pins and interrupts through this crate.
 GPIO and I2C implement the traits of [the HAL](../../core/README.md#hal); the rest
 of the APIs here are specific to this SoC and may change.
 
@@ -36,6 +37,7 @@ of the APIs here are specific to this SoC and may change.
 
 | `config` | values | default | |
 |---|---|---|---|
+| `arch` | `armv8m`, `rv32imac` | `armv8m` | the Cortex-M33s or the Hazard3s |
 | `boot-mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
 | `package` | `qfn60`, `qfn80` | `qfn60` | 30 GPIOs (RP2350A) or 48 (RP2350B) |
 | `cores` | 1, 2 | 2 | how many cores run threads |
@@ -74,7 +76,20 @@ The rest of the flash is for the partitions, which are aligned to 4 KB. After
 | `swd` | writes the flash with OpenOCD | also resets the chip; with `lrun`, loads the bootloader and the application to SRAM instead |
 
 They are those of [`soc-rp2`](../rp2/README.md#runners), with Raspberry Pi's
-OpenOCD and `target/rp2350.cfg`.
+OpenOCD and `target/rp2350.cfg`, which is given all four cores. The runners
+reach the chip through core 0 of whichever cores it runs, and before they reset
+it, write `OTP.ARCHSEL` for the cores of `arch`. A watchdog reset keeps it, so
+the boot ROM starts those cores. Through a Hazard3, they access memory over the
+system bus of its debug module: a write through the hart that resets the chip
+leaves the debug module busy for good.
+
+The watchdog resets the chip a few milliseconds after the write that enables
+it, not during it: if the reset interrupts an access through the Cortex-M33s
+and the Hazard3s start, their access port waits for good, until the power is
+cut. Before that, the halted core is resumed in a loop in SRAM, so that OpenOCD
+writes back the registers it used while it was halted there, not into the
+program that the reset starts. After the reset, the runner points OpenOCD's
+flash driver at the cores of `arch`.
 
 ## Clocks and time
 
@@ -96,27 +111,29 @@ free.
 
 ## Cores and locks
 
-Core 1 is started with the boot ROM's protocol, at the vector table of core 0.
-Then a doorbell of SIO interrupts the other core, at the lowest priority.
+Core 1 is started with the boot ROM's protocol, at the vector table of core 0,
+or with its `mtvec` on the Hazard3s. Then a doorbell of SIO interrupts the other
+core, at the lowest priority.
 Applications must not use doorbell 0. The FIFOs are free once core 1 runs.
 
 The spinlocks of SIO are not used, as writes to some other registers of SIO also
 release them (RP2350-E2). Critical sections take an atomic in SRAM instead. While a
 core waits for a critical section, its interrupts stay on if they were.
 
-Each core sets `ACTLR.EXTEXCLALL` when it starts, as `soc::init_early()` and
-the start of core 1 do. Without it, or MPU regions that mark SRAM shareable, a
-core checks its exclusive accesses only against its own monitor, not the global
-one, and atomics shared between the cores break.
+Each Cortex-M33 sets `ACTLR.EXTEXCLALL` when it starts, as `soc::init_early()`
+and the start of core 1 do. Without it, or MPU regions that mark SRAM shareable,
+a core checks its exclusive accesses only against its own monitor, not the
+global one, and atomics shared between the cores break. The Hazard3s always use
+the global monitor.
 
 ## Interrupts
 
 `Interrupt::new(irq, core, handler, arg)` is unsafe: the handler must be safe to
 call with `arg` on that core until the `Interrupt` is dropped.
 
-- It starts disabled, with priority 1. 0 is the highest, and is also handled
-  while the flash is written, if its handler is in RAM. Alarms and interrupts
-  between cores use 3.
+- It starts disabled, with priority 1, of 0 to 15. 0 is the highest, and is
+  also handled while the flash is written, if its handler is in RAM. Alarms and
+  interrupts between cores use 15.
 - It is always handled on the same core, the calling one if `core` is `None`.
 - It can be used from any core, by threads with interrupts on. The kernel
   [does this on its core](../../core/docs/thread.md#cores), so once `disable` has
@@ -126,6 +143,12 @@ call with `arg` on that core until the `Interrupt` is dropped.
 
 Each core has its own of the interrupts of SIO, such as `SioBell`; the others
 reach both cores.
+
+On the Hazard3s, the external interrupts of Xh3irq go to the arch's trap, where
+the handler takes each with `meinext`, which lets those of higher priorities
+preempt it. `Spare0` is taken: the kernel forces it, at the lowest priority, to
+make a trap to switch threads in. PMP region 0, applied to machine mode with
+Xh3pmpm, is the guard of the stack in use.
 
 ## Registers and pins
 
@@ -186,4 +209,4 @@ are in assembly and in RAM, as nothing can run from the flash in between.
 
 Meanwhile, the other core waits in RAM, and only interrupts of priority 0 whose
 handlers are in RAM are handled, or none in debug builds. For them, `init()`
-copies the vector table to RAM with `xip`.
+copies the vector table of the Cortex-M33s to RAM with `xip`.

@@ -21,9 +21,6 @@ const IPR: usize = 0xe000_e400;
 const VTOR: Reg<usize, RW> = unsafe { Reg::new(0xe000_ed08) };
 
 const FIRST_EXCEPTION: usize = 16;
-/// Priorities are in the upper bits of their byte, of which an NVIC has at
-/// least these.
-const PRIORITY_SHIFT: u32 = 6;
 
 /// Whether interrupts are on, whatever the NVIC says about each.
 #[inline(always)]
@@ -112,17 +109,19 @@ pub fn clear_pending(irq: usize) {
     word(ICPR, irq).write_value(bit(irq));
 }
 
-/// 0, the default, to 3. An interrupt preempts the handlers of higher numbers.
-pub fn set_priority(irq: usize, priority: u32) {
-    assert!(irq < MAX && priority < 4);
-    let register = unsafe { Reg::<u8, RW>::new(IPR + irq) };
-    register.write_value((priority << PRIORITY_SHIFT) as u8);
-}
-
-pub fn priority(irq: usize) -> u32 {
+/// The byte of the NVIC, 0 by default. An interrupt preempts the handlers of
+/// higher values. The NVIC ignores the low bits it does not implement, and
+/// reads them as 0.
+pub fn set_priority(irq: usize, priority: u8) {
     assert!(irq < MAX);
     let register = unsafe { Reg::<u8, RW>::new(IPR + irq) };
-    (register.read() >> PRIORITY_SHIFT) as u32
+    register.write_value(priority);
+}
+
+pub fn priority(irq: usize) -> u8 {
+    assert!(irq < MAX);
+    let register = unsafe { Reg::<u8, RW>::new(IPR + irq) };
+    register.read()
 }
 
 /// A bit for each interrupt enabled on this core, of interrupts `32 * n` to

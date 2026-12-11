@@ -31,7 +31,7 @@ rec {
       pkgs = import nixpkgs { inherit system; };
       lib = pkgs.lib;
 
-      archs = lib.unique (lib.concatMap (s: (socInfo s).archs) socs);
+      archs = lib.unique (lib.concatMap (s: (socInfo s).config.arch.values) socs);
       nightlyArchs = builtins.filter (a: (archInfo a).toolchain == "nightly") archs;
       isCustom = a: (archInfo a) ? target-spec;
 

@@ -35,6 +35,7 @@ APIs here are specific to this SoC and may change.
 
 | `config` | values | default | |
 |---|---|---|---|
+| `arch` | `rv32imac` | `rv32imac` | |
 | `boot-mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
 | `cores` | 1 | 1 | |
 | `main-stack-size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |

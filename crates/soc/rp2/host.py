@@ -15,17 +15,48 @@ WATCHDOG_SCRATCH4 = 0x1c
 WATCHDOG_BOOT_MAGIC = 0xb007c0d3
 
 WAIT_LOOP = 0x20000000
+# `b .`, in Thumb.
 WAIT_LOOP_CODE = 0xe7fe
 
 
 class Rp2Soc(Soc):
-    """Subclasses set `openocd`, `CORE0`, OpenOCD's name of core 0, the
-    addresses of `WATCHDOG` and of `PSM_WDSEL`, the bits of the latter that
-    reset all but the oscillators, `PSM_ALL_BUT_OSCILLATORS`, and the top of
-    the stack of the wait loop, `WAIT_LOOP_STACK`. They make the image of the
-    bootloader."""
+    """Subclasses set `openocd`, `CORE0`, OpenOCD's name of core 0 for the
+    target, the addresses of `WATCHDOG` and of `PSM_WDSEL`, the bits of the
+    latter that reset all but the oscillators, `PSM_ALL_BUT_OSCILLATORS`, and
+    the top of the stack of the wait loop, `WAIT_LOOP_STACK`. They make the
+    image of the bootloader."""
 
     BOOTLOADER = "rp2"
+
+    def select_core0(self):
+        """OpenOCD commands that make core 0 the current target, as the chip
+        runs it now."""
+        return []
+
+    def before_reset(self):
+        """OpenOCD commands that make the next reset start the cores the
+        target is for."""
+        return []
+
+    def wait_loop(self):
+        """The OpenOCD command that writes a loop to `WAIT_LOOP`, and the
+        address to start it at."""
+        return f"mwh {WAIT_LOOP:#x} {WAIT_LOOP_CODE:#x}", WAIT_LOOP | 1
+
+    def after_reset(self):
+        """OpenOCD commands that make it use the cores that the reset started."""
+        return []
+
+    def trigger_watchdog(self):
+        """OpenOCD commands that make the watchdog reset the chip."""
+        return [
+            # The reset interrupts this write, so it fails even when it works.
+            "echo {Resetting the chip; a failed memory write is expected}",
+            f"catch {{mww {self.WATCHDOG:#x} {WATCHDOG_CTRL_TRIGGER:#x}}}",
+        ]
+
+    def run_openocd(self, *commands):
+        self.openocd.run(*self.select_core0(), *commands)
 
     def watchdog_reset(self, *scratch):
         """OpenOCD commands that reset the whole chip from a halted state, with
@@ -34,11 +65,17 @@ class Rp2Soc(Soc):
         them."""
         return [
             *(f"mww {self.WATCHDOG + WATCHDOG_SCRATCH4 + 4 * i:#x} {value:#x}" for i, value in enumerate(scratch)),
+            *self.before_reset(),
             f"mww {self.PSM_WDSEL:#x} {self.PSM_ALL_BUT_OSCILLATORS:#x}",
-            # The reset interrupts this write, so it fails even when it works.
-            "echo {Resetting the chip; a failed memory write is expected}",
-            f"catch {{mww {self.WATCHDOG:#x} {WATCHDOG_CTRL_TRIGGER:#x}}}",
+            "poll off",
+            *self.trigger_watchdog(),
             "sleep 100",
+            "poll on",
+            f"targets {self.CORE0}",
+            # The first examines cores that have become available.
+            "poll",
+            f"{self.CORE0} arp_poll",
+            *self.after_reset(),
             f'if {{[{self.CORE0} curstate] ne "running"}} {{error "the chip did not reset"}}',
         ]
 
@@ -46,9 +83,9 @@ class Rp2Soc(Soc):
         """OpenOCD commands that reset the whole chip and halt it before
         anything in flash runs. A vector catch would not do: the reset clears
         it."""
-        entry = WAIT_LOOP | 1
+        write, entry = self.wait_loop()
         return [
-            f"mwh {WAIT_LOOP:#x} {WAIT_LOOP_CODE:#x}",
+            write,
             *self.watchdog_reset(WATCHDOG_BOOT_MAGIC, entry ^ (-WATCHDOG_BOOT_MAGIC & 0xffffffff),
                                  self.WAIT_LOOP_STACK, entry),
             "halt",
@@ -74,7 +111,7 @@ class Rp2Soc(Soc):
         dir.mkdir(parents=True, exist_ok=True)
         partial = sorted(block for block, (_, covered) in blocks.items() if 0 in covered)
         if partial:
-            self.openocd.run("reset halt", *(f"flash read_bank 0 {{{dir / f'read-{b}.bin'}}} "
+            self.run_openocd("reset halt", *(f"flash read_bank 0 {{{dir / f'read-{b}.bin'}}} "
                                              f"{b * ERASE_BLOCK:#x} {ERASE_BLOCK:#x}" for b in partial))
             for block in partial:
                 old = (dir / f"read-{block}.bin").read_bytes()
@@ -96,7 +133,7 @@ class Rp2Soc(Soc):
 
     @flasher("swd")
     def flash_swd(self, elf):
-        self.openocd.run("reset halt", *self.swd_write(self.contents(elf)))
+        self.run_openocd("reset halt", *self.swd_write(self.contents(elf)))
 
     @runner("swd")
     def run_swd(self, elf):
@@ -112,11 +149,13 @@ class Rp2Soc(Soc):
                 path = dir / f"bootloader-{i}.bin"
                 path.write_bytes(segment.data)
                 loads.append(f"load_image {{{path}}} {segment.address:#x} bin")
-            # Reset needs only the PC. Bit 0 of the entry is the Thumb bit.
-            self.openocd.run("reset halt", *self.reset_to_wait_loop(), *write, *loads,
-                             f"load_image {{{elf}}}", f"resume {bootloader.entry & ~1:#x}")
+            # Reset needs only the PC. Bit 0 of the entry is the Thumb bit. Not
+            # `resume` with the address: it starts all cores of an SMP group
+            # there, also core 1, which waits in the boot ROM.
+            self.run_openocd("reset halt", *self.reset_to_wait_loop(), *write, *loads,
+                             f"load_image {{{elf}}}", f"reg pc {bootloader.entry & ~1:#x}", "resume")
         else:
-            self.openocd.run("reset halt", *self.swd_write(self.contents(elf)), *self.watchdog_reset(0))
+            self.run_openocd("reset halt", *self.swd_write(self.contents(elf)), *self.watchdog_reset(0))
 
     @flasher("usb")
     def flash_usb(self, elf):

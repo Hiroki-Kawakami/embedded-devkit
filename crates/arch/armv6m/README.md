@@ -39,7 +39,8 @@ All 32 vectors are the same function, which passes the number on to the SoC's
 crate. The vector table is with the code, so in flash for targets that run from
 there. Reading it is not affected by code placement.
 
-There are four priorities, 0 to 3, and 0 is the highest. 3 is for PendSV. NMI,
+Priorities are the bytes of the NVIC, of which it implements only the high bits;
+the SoC's crate knows how many. Lower values are higher. PendSV has the lowest. NMI,
 SVCall and SysTick are not used, and stop the core in a loop.
 
 ## Switching threads

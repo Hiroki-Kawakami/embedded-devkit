@@ -8,6 +8,11 @@ runner = "swd"
 board = "raspberrypi_pico2"
 runner = "swd"
 
+[targets.pico2-riscv]
+board = "raspberrypi_pico2"
+runner = "swd"
+config = { arch = "rv32imac" }
+
 [targets.xiao]
 board = "xiao_esp32c6"
 

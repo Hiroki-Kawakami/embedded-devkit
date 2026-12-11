@@ -321,6 +321,7 @@ name = "soc-rp2350"
 version = "0.1.0"
 dependencies = [
  "arch-armv8m",
+ "arch-rv32imac",
  "devkit-core",
  "devkit-log",
  "driver-arm",

@@ -37,7 +37,7 @@ class Settings:
 
         # rustc takes the spec from its sysroot, where the toolchain has it.
         rustflags = ["-Zunstable-options"] if "target-spec" in r.arch else []
-        cfgs =[("arch", r.arch_name), ("soc", r.soc_name), ("board", r.board_name)]
+        cfgs = [("soc", r.soc_name), ("board", r.board_name)]
         cfgs += [("has", value) for value in r.has]
         cfgs += [(name, r.config[name]) for name in r.choices]
         for key, value in cfgs:

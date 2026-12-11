@@ -21,7 +21,6 @@ The CLI rejects keys that it does not know, in these files and in `devkit.toml`.
 
 | key | |
 |---|---|
-| `archs` | its archs; only one is supported for now |
 | `has` | what it is capable of, as values of the `devkit_has` cfg (optional) |
 | `host-tools` | the tools its runners need, as `nix/lib.nix` names them (optional) |
 | `[memory]` | its memories |
@@ -119,9 +118,10 @@ soc.toml (default)  <-  board.toml of the base  <-  ...  <-  board.toml  <-  dev
 A setting without a `default` has to be set by the board or target. Only boards
 know some values, such as the frequency of the crystal.
 
-The README of each SoC and board lists its settings. The CLI itself uses `boot-mode`,
-`cores`, `main-stack-size` and `interrupt-stack-size`, so every SoC has to define
-these, the last three as integers.
+The README of each SoC and board lists its settings. The CLI itself uses `arch`,
+`boot-mode`, `cores`, `main-stack-size` and `interrupt-stack-size`, so every SoC
+has to define these, the last three as integers. The values of `arch` are the
+archs the SoC can be built for.
 
 `code` is combined in the same order. Its names are not defined anywhere, as
 applications have their own.

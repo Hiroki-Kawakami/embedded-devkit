@@ -12,8 +12,15 @@ use core::arch::asm;
 
 use driver_raspberrypi::fifo::Fifo;
 
+#[cfg(target_arch = "arm")]
 fn send_event() {
     unsafe { asm!("sev", options(nostack, preserves_flags)) };
+}
+
+/// Hazard3's `h3.unblock`.
+#[cfg(target_arch = "riscv32")]
+fn send_event() {
+    unsafe { asm!("slt x0, x0, x1", options(nostack, preserves_flags)) };
 }
 
 /// Has the boot ROM, which core 1 runs after a reset, start it at `entry`

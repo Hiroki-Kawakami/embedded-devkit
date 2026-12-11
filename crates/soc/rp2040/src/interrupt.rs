@@ -61,7 +61,7 @@ impl Interrupt {
         call_on(core, move || {
             nvic::disable(irq as usize);
             nvic::clear_pending(irq as usize);
-            nvic::set_priority(irq as usize, DEFAULT_PRIORITY);
+            set_nvic_priority(irq as usize, DEFAULT_PRIORITY);
             unsafe { TABLE.set(irq as usize, entry) };
         });
         Ok(Self { irq, core, _claim: claim })
@@ -85,6 +85,7 @@ impl Interrupt {
     /// numbers. Those of 0 are also handled while the flash is written, if
     /// their handlers are in RAM, with all they use; otherwise they wait.
     pub fn set_priority(&self, priority: u32) {
+        assert!(priority < PRIORITIES, "no priority {priority}");
         let irq = self.irq as usize;
         if priority == TOP_PRIORITY && runs_from_flash() {
             let handler = unsafe { *TABLE.0[irq].get() }.0.map(|(handler, _)| handler as usize);
@@ -92,7 +93,7 @@ impl Interrupt {
                 devkit_log::error!("interrupt {irq} has its handler in flash, so it waits while the flash is written");
             }
         }
-        call_on(self.core, || nvic::set_priority(irq, priority));
+        call_on(self.core, || set_nvic_priority(irq, priority));
     }
 
     /// Makes the interrupt happen, as soon as it is enabled.
@@ -111,8 +112,20 @@ impl Drop for Interrupt {
     }
 }
 
+/// How many priorities there are.
+pub const PRIORITIES: u32 = 4;
+pub(crate) const LOWEST_PRIORITY: u32 = PRIORITIES - 1;
 const TOP_PRIORITY: u32 = 0;
 const DEFAULT_PRIORITY: u32 = 1;
+const PRIORITY_SHIFT: u32 = 8 - PRIORITIES.ilog2();
+
+fn set_nvic_priority(irq: usize, priority: u32) {
+    nvic::set_priority(irq, (priority << PRIORITY_SHIFT) as u8);
+}
+
+fn nvic_priority(irq: usize) -> u32 {
+    (nvic::priority(irq) >> PRIORITY_SHIFT) as u32
+}
 
 fn in_ram(address: usize) -> bool {
     !config::XIP.iter().any(|xip| xip.contains(&address))
@@ -138,7 +151,7 @@ pub(crate) fn hold() -> usize {
     if !cfg!(debug_assertions) && entries.into_iter().all(in_ram) {
         for irq in (0..nvic::COUNT).filter(|irq| enabled & 1 << irq != 0) {
             let handler = unsafe { *TABLE.0[irq].get() }.0.map(|(handler, _)| handler as usize);
-            if nvic::priority(irq) == TOP_PRIORITY && handler.is_some_and(in_ram) {
+            if nvic_priority(irq) == TOP_PRIORITY && handler.is_some_and(in_ram) {
                 keep |= 1 << irq;
             }
         }

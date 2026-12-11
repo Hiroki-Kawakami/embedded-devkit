@@ -9,7 +9,7 @@ use it with their addresses. Their peripherals are in
 
 | | |
 |---|---|
-| `launch_core1` | the boot ROM's protocol that starts core 1 at an entry point, with a stack and a vector table, over the FIFOs |
+| `launch_core1` | the boot ROM's protocol that starts core 1 at an entry point, with a stack and a vector table, or `mtvec` on RISC-V, over the FIFOs |
 | `boot` | [the bootloader](boot/README.md) |
 | `host.py` | the base of the `soc.py` of these SoCs: their runners |
 
@@ -21,7 +21,9 @@ through its power-on state machine, and leaves both FIFOs empty.
 `host.py` is the base class of the `soc.py` of these SoCs, which set OpenOCD's
 configuration and name of core 0, the addresses of the watchdog and of the
 power-on state machine's reset selection, and the stack of the wait loop below,
-and make the image of the bootloader.
+and make the image of the bootloader. A SoC with more than one kind of cores
+also selects the current core for OpenOCD, the cores that the next reset starts,
+and the code of the wait loop.
 
 | | `devkit flash` | `devkit run` |
 |---|---|---|
@@ -42,17 +44,19 @@ erasing for one file could erase what was already written of another, or a data
 partition without an image.
 
 OpenOCD's `reset` leaves clocks and peripherals as the last program set them, so
-`devkit run` resets everything but the oscillators through the watchdog. This
-interrupts the access that starts it. OpenOCD therefore prints a failed memory
-write, which is expected. `devkit flash` leaves the cores halted until the next
-reset.
+`devkit run` resets everything but the oscillators through the watchdog. On the
+RP2040, this interrupts the access that starts it. OpenOCD therefore prints a
+failed memory write, which is expected. `devkit flash` leaves the cores halted
+until the next reset.
 
 For `lrun`, the boot ROM must not start what is in flash. It is told through the
 watchdog's scratch registers to start an endless loop in SRAM, where the runner
 halts it. A breakpoint on the reset would not work, as the reset clears it. The
 runner then loads the bootloader, with the application's entry point in
 `PRELOADED_ENTRY`, and the application, and starts the bootloader, which sets
-up the clocks and the console before it starts the application.
+up the clocks and the console before it starts the application. It sets only
+core 0's PC and resumes: resuming at an address would start core 1 there too,
+as OpenOCD resumes the cores of a group together.
 
 If a chip is locked up, resetting it this way may fail. `reset halt` in OpenOCD
 brings it back.

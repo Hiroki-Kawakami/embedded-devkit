@@ -48,12 +48,13 @@ applications run again after writing the flash.
 1. The boot ROM finds a block at the start of the flash that describes the
    bootloader, and sets up the reads of the flash.
 2. It copies the bootloader to SRAM, as the block says, and starts it with its
-   vector table.
+   vector table on the Arm cores, or at its entry point on the RISC-V cores.
 
 The CLI puts the block before the bootloader (RP2350 datasheet, chapter 5): an
-`IMAGE_DEF` for an executable for the Arm cores in the Secure state, the address
-of the vector table, and a `LOAD_MAP` with one entry, from 256 bytes into the
-flash to the bootloader's place in SRAM. It is the only block, and has no hash or
+`IMAGE_DEF` for an executable for the Arm cores in the Secure state, with the
+address of the vector table, or for the RISC-V cores, with an `ENTRY_POINT` of
+the entry and the top of the stack, then a `LOAD_MAP` with one entry, from 256
+bytes into the flash to the bootloader's place in SRAM. It is the only block, and has no hash or
 signature, which chips without secure boot do not need.
 
 ## Errors

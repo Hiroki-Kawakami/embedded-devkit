@@ -8,23 +8,27 @@
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use arch_armv8m::interrupt;
+#[cfg(devkit_arch = "armv8m")]
 use devkit_core::reg::{RW, Reg};
 
+use crate::arch::interrupt;
 use crate::cores::core;
 
+#[cfg(devkit_arch = "armv8m")]
 const ACTLR: Reg<u32, RW> = unsafe { Reg::new(0xe000_e008) };
+#[cfg(devkit_arch = "armv8m")]
 const ACTLR_EXTEXCLALL: u32 = 1 << 29;
 
 /// Not a spinlock of SIO, which writes to other registers of SIO can release
 /// (RP2350-E2). An atomic in SRAM, which the global exclusive monitor covers.
 static LOCK: AtomicBool = AtomicBool::new(false);
 
-/// On each core, before it shares atomics with the other. Without it, the core
-/// checks exclusive accesses to SRAM, which has no MPU region marking it
-/// shareable, only against its own monitor, so both cores can win the same
-/// compare-exchange.
+/// On each core, before it shares atomics with the other. Without it, a
+/// Cortex-M33 checks exclusive accesses to SRAM, which has no MPU region
+/// marking it shareable, only against its own monitor, so both cores can win
+/// the same compare-exchange. Hazard3s always use the global monitor.
 pub(crate) fn init_core() {
+    #[cfg(devkit_arch = "armv8m")]
     ACTLR.modify(|w| *w |= ACTLR_EXTEXCLALL);
 }
 

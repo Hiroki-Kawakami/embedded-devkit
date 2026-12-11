@@ -1,4 +1,3 @@
-archs = ["rv32imac"]
 host-tools = ["esptool"]
 
 [memory]
@@ -26,6 +25,7 @@ kernel = "ram"
 uart-isr = "normal"
 
 [config]
+arch = { values = ["rv32imac"], default = "rv32imac" }
 boot-mode = { default = "xip" }
 cores = { values = [1], default = 1 }
 main-stack-size = { type = "int", range = [1024, 131072], default = 8192 }

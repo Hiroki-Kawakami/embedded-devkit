@@ -22,17 +22,25 @@ const PAGE_SIZE: usize = 0x100;
 const BLOCK_SIZE: u32 = 0x1_0000;
 const BLOCK_ERASE: u32 = 0xd8;
 
-const ROM_TABLE_LOOKUP: usize = 0x16;
-const RT_FLAG_FUNC_ARM_SEC: u32 = 0x4;
-/// Where the boot ROM leaves the function that sets up the reads it found.
+/// Where the boot ROM has the address of the function that looks up the others
+/// for this arch, and how it is asked for those.
+#[cfg(devkit_arch = "armv8m")]
+const ROM_TABLE_LOOKUP: (usize, u32) = (0x16, 0x4);
+#[cfg(devkit_arch = "rv32imac")]
+const ROM_TABLE_LOOKUP: (usize, u32) = (0x7dfa, 0x1);
+/// Where the boot ROM leaves the function that sets up the reads it found, in
+/// the instructions of the arch it booted.
 const BOOT_RAM_XIP_SETUP: usize = 0x400e_0000;
 const XIP_SETUP_WORDS: usize = 64;
+/// The Thumb bit of the addresses of functions, on Arm.
+const CODE_ADDRESS: u32 = if cfg!(devkit_arch = "armv8m") { 1 } else { 0 };
 
 fn rom_function(code: [u8; 2]) -> u32 {
+    let (address, flags) = ROM_TABLE_LOOKUP;
     unsafe {
-        let lookup = with_exposed_provenance::<u16>(ROM_TABLE_LOOKUP).read_volatile();
+        let lookup = with_exposed_provenance::<u16>(address).read_volatile();
         let lookup: extern "C" fn(u32, u32) -> u32 = core::mem::transmute(lookup as usize);
-        lookup(u16::from_le_bytes(code) as u32, RT_FLAG_FUNC_ARM_SEC)
+        lookup(u16::from_le_bytes(code) as u32, flags)
     }
 }
 
@@ -46,7 +54,7 @@ fn xip_setup() -> u32 {
     if unsafe { (*copy)[0] } == 0 {
         return rom_function(*b"CX");
     }
-    copy.addr() as u32 | 1
+    copy.addr() as u32 | CODE_ADDRESS
 }
 
 /// The boot ROM's functions for one erase or write, and the arguments of that.
@@ -66,6 +74,7 @@ unsafe extern "C" {
 
 // In assembly, as debug builds would call helpers in flash even from Rust in
 // RAM.
+#[cfg(devkit_arch = "armv8m")]
 core::arch::global_asm!(
     ".section .code.ram.devkit_rp2350_flash_operation, \"ax\"",
     ".global devkit_rp2350_flash_operation",
@@ -88,6 +97,35 @@ core::arch::global_asm!(
     "ldr r5, [r4, #16]",
     "blx r5",
     "pop {{r4, r5, r6, pc}}",
+);
+
+#[cfg(devkit_arch = "rv32imac")]
+core::arch::global_asm!(
+    ".section .code.ram.devkit_rp2350_flash_operation, \"ax\"",
+    ".global devkit_rp2350_flash_operation",
+    "devkit_rp2350_flash_operation:",
+    "addi sp, sp, -16",
+    "sw ra, 12(sp)",
+    "sw s0, 8(sp)",
+    "mv s0, a0",
+    "lw t0, 0(s0)",
+    "jalr t0",
+    "lw t0, 4(s0)",
+    "jalr t0",
+    "lw a0, 20(s0)",
+    "lw a1, 24(s0)",
+    "lw a2, 28(s0)",
+    "lw a3, 32(s0)",
+    "lw t0, 8(s0)",
+    "jalr t0",
+    "lw t0, 12(s0)",
+    "jalr t0",
+    "lw t0, 16(s0)",
+    "jalr t0",
+    "lw s0, 8(sp)",
+    "lw ra, 12(sp)",
+    "addi sp, sp, 16",
+    "ret",
 );
 
 /// The flash the program boots from, at `config::FLASH`.

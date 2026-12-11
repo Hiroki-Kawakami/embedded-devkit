@@ -46,8 +46,8 @@ there, at the first 512-byte boundary of the code's memory: after an image's
 header, that leaves a gap. `interrupt::move_vectors_to_ram` makes a core use a copy, which has to be
 aligned to 512 bytes; the linker fails if the table is larger than that.
 
-There are four priorities, 0 to 3, and 0 is the highest. 3 is also that of
-PendSV. MemManage, BusFault, UsageFault and SecureFault go to HardFault. NMI,
+Priorities are the bytes of the NVIC, of which it implements only the high bits;
+the SoC's crate knows how many. Lower values are higher. PendSV has the lowest. MemManage, BusFault, UsageFault and SecureFault go to HardFault. NMI,
 SVCall, DebugMonitor and SysTick are not used, and stop the core in a loop.
 
 ## Switching threads

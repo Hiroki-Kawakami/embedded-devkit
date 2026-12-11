@@ -13,7 +13,7 @@ use driver_raspberrypi::timer::Timer;
 
 use crate::config::XOSC_HZ;
 use crate::cores::core;
-use crate::interrupt::{Interrupt, Irq};
+use crate::interrupt::{Interrupt, Irq, LOWEST_PRIORITY};
 use crate::regs::WATCHDOG;
 use crate::resets;
 
@@ -40,7 +40,7 @@ pub(crate) fn now() -> u64 {
 pub(crate) fn init_alarm(core: usize) {
     TIMER.enable_alarm(core);
     let interrupt = unsafe { Interrupt::new(IRQS[core], None, alarm, null_mut()) }.unwrap();
-    interrupt.set_priority(3);
+    interrupt.set_priority(LOWEST_PRIORITY);
     interrupt.enable();
     core::mem::forget(interrupt);
 }

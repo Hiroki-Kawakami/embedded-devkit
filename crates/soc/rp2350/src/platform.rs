@@ -7,10 +7,10 @@ use core::cell::UnsafeCell;
 use core::ops::Range;
 use core::ptr;
 
-use arch_armv8m::{interrupt, thread};
 use devkit_core::heap::{self, Caps, HeapRegion};
 use devkit_core::platform::Platform;
 
+use crate::arch::{interrupt, thread};
 use crate::cores::{self, core};
 use crate::{sync, time};
 
@@ -52,7 +52,7 @@ unsafe impl Platform for Rp2350 {
     }
 
     fn can_wait() -> bool {
-        interrupt::is_on() && !interrupt::is_handling()
+        interrupt::is_on() && !crate::interrupt::is_handling()
     }
 
     fn now() -> u64 {
@@ -85,6 +85,8 @@ unsafe impl Platform for Rp2350 {
 
     fn request_switch() {
         thread::request_switch();
+        #[cfg(devkit_arch = "rv32imac")]
+        crate::interrupt::request_switch();
     }
 
     fn set_alarm(time: u64) {
@@ -105,9 +107,16 @@ unsafe impl Platform for Rp2350 {
 
     unsafe fn start() -> Range<usize> {
         let stack = (&raw const _stack_start).addr()..(&raw const _interrupt_stack_start).addr();
+        #[cfg(devkit_arch = "armv8m")]
         unsafe {
             thread::init();
             thread::split_stack(stack.start, stack.end);
+        }
+        #[cfg(devkit_arch = "rv32imac")]
+        unsafe {
+            crate::interrupt::init_core();
+            crate::pmp::init_core();
+            thread::init(stack.clone());
         }
         time::init_alarm(0);
         stack

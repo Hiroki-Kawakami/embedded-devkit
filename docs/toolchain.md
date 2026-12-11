@@ -4,7 +4,7 @@ Nix provides everything. `lib.mkShell` of the flake (`nix/lib.nix`) makes a
 devShell for a list of SoCs:
 
 ```
-socs -> soc.toml: archs, host-tools -> arch.toml: triple, target-spec, toolchain
+socs -> soc.toml: the values of config `arch`, host-tools -> arch.toml: triple, target-spec, toolchain
 ```
 
 It only has the toolchains and host tools that these need. The devShell of

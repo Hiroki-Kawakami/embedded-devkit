@@ -16,7 +16,7 @@ use driver_synopsys::dw_apb_i2c::{Controller, Timing, handler};
 use crate::clocks::PERI_CLOCK_HZ;
 use crate::config::CORES;
 use crate::gpio::{Function, Pin, Pull};
-use crate::interrupt::{Interrupt, Irq};
+use crate::interrupt::{Interrupt, Irq, PRIORITIES};
 use crate::regs::resets::Reset;
 use crate::resets;
 
@@ -58,7 +58,7 @@ pub struct Config {
     pub timeout: Duration,
     /// The core that handles the interrupt, or the calling one if `None`.
     pub core: Option<u32>,
-    /// The priority of the interrupt: 0, the highest, to 3.
+    /// The priority of the interrupt: 0, the highest, to 15.
     pub priority: u32,
 }
 
@@ -87,7 +87,7 @@ impl I2c {
         let sda = config.sda % 2 == 0 && config.sda / 2 % 2 == index;
         let scl = config.scl % 2 == 1 && config.scl / 2 % 2 == index;
         let core = config.core.is_none_or(|core| core < CORES);
-        if !sda || !scl || !core || config.priority > 3 {
+        if !sda || !scl || !core || config.priority >= PRIORITIES {
             return Err(Error::InvalidArgument);
         }
 

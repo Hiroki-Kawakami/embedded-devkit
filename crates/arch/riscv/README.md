@@ -23,7 +23,7 @@ target's, so that 64-bit cores can use the same code.
 
 | | |
 |---|---|
-| `__devkit_interrupt(irq)` | handles CPU interrupt `irq`: the interrupt's number in `mcause` |
+| `__devkit_interrupt(irq)` | handles CPU interrupt `irq`: the interrupt's number in `mcause`. It may turn `mstatus.MIE` on to be preempted, and has to turn it off before it returns |
 | `__devkit_stack_limit(limit)` | from now on, makes the stack pointer going below `limit` interrupt |
 | `__devkit_stack_monitor_off`, `__devkit_stack_monitor_on` | stop and start watching the stack pointer, while traps move it; in assembly, called with `jal t1`, changing only t0 and t2. `_on` takes the limit in t2 |
 
@@ -51,8 +51,8 @@ Each hart has a state for traps, which `mscratch` always points to: the end of
 its stack for interrupts, whether a trap is being handled, room for three
 registers, and the limit of the stack of the thread that runs. A trap moves the
 stack pointer to the stack for interrupts, so that all registers and `mepc` are
-saved there, never on the thread's. A trap while one is handled is a fault in a
-handler, which saves them on the stack in use.
+saved there, never on the thread's. A trap while one is handled saves them on the
+stack in use.
 
 The stack pointer only moves between stacks while the SoC's monitor of it is
 off: a trap stops it first, the handler starts it with the limit of the stack for
@@ -61,9 +61,12 @@ starts it with that stack's limit. Otherwise, a stack for interrupts below the
 thread's would look like an overflow as the stack pointer moves.
 
 With `clic`, `mtvec` points to one vector, to which all traps go. Otherwise it
-points to 32 vectors, which all lead to the same code. Exceptions, and traps in
-handlers, are reported as faults, with the cause and the registers. Interrupts go
-to `__devkit_interrupt`.
+points to 32 vectors, which all lead to the same code. Exceptions are reported as
+faults, with the cause and the registers. Interrupts go to `__devkit_interrupt`.
+
+An interrupt that preempts a handler saves the registers below it, on the stack
+for interrupts, and returns to it with interrupts on. Threads switch only as the
+outermost trap returns.
 
 A switch copies the saved registers to the thread's stack, below its stack
 pointer, gives that to the kernel's `switch`, and copies those of the next

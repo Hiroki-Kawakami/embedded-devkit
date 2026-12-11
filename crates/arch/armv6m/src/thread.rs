@@ -20,6 +20,7 @@ const MPU_RBAR: Reg<u32, RW> = unsafe { Reg::new(0xe000_ed9c) };
 const MPU_RASR: Reg<u32, RW> = unsafe { Reg::new(0xe000_eda0) };
 
 const PENDSVSET: u32 = 1 << 28;
+const PENDSV_LOWEST: u32 = 0xff << 16;
 /// The MPU does not apply to HardFault and NMI, and only adds to the default
 /// memory map.
 const MPU_ENABLE_PRIVDEFENA: u32 = 1 << 0 | 1 << 2;
@@ -54,8 +55,7 @@ pub unsafe fn init(interrupt_stack: usize) {
         (&raw mut __devkit_hard_fault).write_volatile(hard_fault as *const () as usize);
         guard(MPU_INTERRUPT_STACK, interrupt_stack);
     }
-    // PendSV has the lowest priority, 3.
-    SHPR3.modify(|w| *w |= 3 << 22);
+    SHPR3.modify(|w| *w |= PENDSV_LOWEST);
     MPU_CTRL.write_value(MPU_ENABLE_PRIVDEFENA);
     sync();
 }

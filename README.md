@@ -9,7 +9,7 @@ Nix provides the tools.
 | SoC | boards |
 |---|---|
 | [RP2040](crates/soc/rp2040/README.md) | [generic](crates/board/generic_rp2040/README.md), [Raspberry Pi Pico](crates/board/raspberrypi_pico/README.md) |
-| [RP2350](crates/soc/rp2350/README.md), Arm cores | [generic](crates/board/generic_rp2350/README.md), [Raspberry Pi Pico 2](crates/board/raspberrypi_pico2/README.md) |
+| [RP2350](crates/soc/rp2350/README.md), Arm or RISC-V cores | [generic](crates/board/generic_rp2350/README.md), [Raspberry Pi Pico 2](crates/board/raspberrypi_pico2/README.md) |
 | [ESP32-C6](crates/soc/esp32c6/README.md) | [generic](crates/board/generic_esp32c6/README.md), [Seeed Studio XIAO ESP32C6](crates/board/xiao_esp32c6/README.md) |
 | [ESP32-P4](crates/soc/esp32p4/README.md), revisions before 3 | [generic](crates/board/generic_esp32p4/README.md), [M5Stack Tab5](crates/board/m5stack_tab5/README.md) |
 
@@ -110,6 +110,8 @@ devkit switch pico
 cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv6m -p driver-arm -p driver-raspberrypi -p driver-synopsys -p soc-rp2 -p soc-rp2040 -p board-generic-rp2040 -p board-raspberrypi-pico
 devkit switch pico2
 cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv8m -p driver-arm -p driver-raspberrypi -p driver-synopsys -p soc-rp2 -p soc-rp2350 -p board-generic-rp2350 -p board-raspberrypi-pico2
+devkit switch pico2-riscv
+cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-riscv -p arch-rv32imac -p driver-arm -p driver-raspberrypi -p driver-synopsys -p soc-rp2 -p soc-rp2350 -p board-generic-rp2350 -p board-raspberrypi-pico2
 devkit switch xiao
 cargo clippy --release -p devkit-core -p driver-gpio-led -p driver-gpio-button -p arch-riscv -p arch-rv32imac -p driver-espressif -p soc-esp -p soc-esp32c6 -p board-generic-esp32c6 -p board-xiao-esp32c6
 devkit switch tab5
