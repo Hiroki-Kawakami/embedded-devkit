@@ -34,6 +34,10 @@ unsafe impl Platform for Esp32c6 {
         on
     }
 
+    fn critical_try_enter() -> Option<bool> {
+        Some(Self::critical_enter())
+    }
+
     unsafe fn critical_exit(restore: bool) {
         if restore {
             unsafe { interrupt::turn_on() };

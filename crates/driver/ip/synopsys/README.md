@@ -1,0 +1,57 @@
+# driver-synopsys
+
+Peripherals of Synopsys' DesignWare that SoC vendors license: their registers and
+how to control them. The SoC's crate gives them addresses, clocks, resets, pins
+and interrupts, and owns them; see [the shared IPs](../../../../docs/architecture.md#shared-ips).
+
+| | |
+|---|---|
+| `dw_apb_i2c` | the I2C controller as a master |
+| `dw_apb_ssi` | the SSI, as an SPI master by polling |
+| `dw_axi_dmac` | the AXI DMA controller: one block from memory to a peripheral |
+| `dw_mipi_dsi` | the MIPI DSI host and its PHY: commands and video |
+
+## Layout
+
+Each peripheral is a module with its registers in `regs.rs`, written by hand
+from the SVD or the headers of the first SoC that uses it, and only those that
+the driver uses; the header of the file names it. Nothing else here names a SoC.
+
+## I2C
+
+`Controller` has the registers and a `Signal` for the interrupt, whose handler is
+`handler` with a pointer to it. `Timing` computes the counts of SCL from the
+controller's clock, up to 1 MHz. Freeing a held bus, and resetting the
+controller, are the SoC's: `settle` tells it when a dropped transaction did not
+end in time, and `transaction` fails with `Timeout` when the bus makes no
+progress.
+
+The task that awaits a transaction copies between its buffers and the FIFOs. The
+interrupt only wakes it, so nothing touches the buffers outside of its polls.
+Reads in progress are limited to the depth of the receive FIFO. If the task
+runs late, SCL is held low meanwhile, which slows the transfer but loses nothing.
+Dropping a transaction aborts it, and the next one waits until the controller is
+done, which is at the end of the byte on the bus.
+
+## SSI
+
+`Ssi` sets up standard SPI with frames of 8 bits, and `transfer` sends bytes
+that fit into the FIFOs and returns the last one received, by polling.
+
+## DMAC
+
+`Dmac` copies one block from memory to a peripheral, with the peripheral's
+handshake, through a linked list item that the SoC places where the DMAC can read
+it and the CPU can write it without the caches. `start` rewrites the item for the
+next block, `take_done` tells whether a block ended, from the channel's
+interrupt, and `abort` stops it. Channels are numbered from 1.
+
+## MIPI DSI
+
+`Host` powers up the host and its D-PHY for 1 or 2 lanes, and sets the PHY's PLL
+to the closest lane rate it makes from the reference clock. `start` waits for
+the PLL and for the lanes' stop state. Commands go at low power, as DCS writes
+and reads, and wait until they are sent; a read is not possible while video
+streams. `configure_video` sets up burst mode with sync pulses, converting the
+horizontal timing from pixels to byte clocks of the lanes, and `set_video`
+switches between video and commands. What feeds the host pixels is the SoC's.

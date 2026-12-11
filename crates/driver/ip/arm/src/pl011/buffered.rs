@@ -2,25 +2,20 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * A UART with buffers that its interrupt fills and empties (RP2040 datasheet,
- * 4.2).
+ * A UART with buffers that its interrupt fills and empties. Its owner keeps
+ * what the SoC gives it, the interrupt among them, in the halves.
  */
 
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use devkit_core::device::serial;
-use devkit_core::executor;
 use devkit_core::sync::{Signal, Spinlock};
-use devkit_core::thread;
 use devkit_core::time::{Duration, Instant};
-use devkit_core::{RingBuffer, code};
+use devkit_core::{RingBuffer, code, executor, thread};
 
-use super::{Uart, UartId};
-use crate::AtomicBits;
-use crate::interrupt::{Interrupt, Irq};
-use crate::regs::uart::Dr;
-use crate::sync::critical_within;
+use super::Uart;
+use super::regs::Dr;
 
 /// How many bytes one critical section moves between a FIFO and a buffer.
 const FIFO_BATCH: usize = 8;
@@ -39,15 +34,11 @@ pub struct BufferConfig {
     pub tx: usize,
     /// The size of the receive buffer, in bytes.
     pub rx: usize,
-    /// The core that handles the interrupt, or the calling one if `None`.
-    pub core: Option<u32>,
-    /// The priority of the interrupt: 0, the highest, to 3.
-    pub priority: u32,
 }
 
 impl Default for BufferConfig {
     fn default() -> Self {
-        Self { tx: 256, rx: 256, core: None, priority: 1 }
+        Self { tx: 256, rx: 256 }
     }
 }
 
@@ -89,7 +80,7 @@ struct State {
 }
 
 struct Shared {
-    id: UartId,
+    uart: Uart,
     state: Spinlock<State>,
     readable: Signal<()>,
     writable: Signal<()>,
@@ -101,7 +92,7 @@ impl Shared {
     /// Returns true if there may be more to do.
     #[code(uart_isr)]
     fn fill_fifo(&self) -> bool {
-        let regs = self.id.regs();
+        let regs = self.uart.regs();
         let (more, writable) = self.state.with(|state| {
             for _ in 0..FIFO_BATCH {
                 if regs.fr().read().txff() {
@@ -109,14 +100,14 @@ impl Shared {
                     // being half empty, but for becoming so.
                     if !state.tx.is_empty() && !state.transmitting {
                         state.transmitting = true;
-                        regs.imsc().set_bits(|w| w.set_txim(true));
+                        regs.imsc().modify(|w| w.set_txim(true));
                     }
                     return (false, true);
                 }
                 let Some(byte) = state.tx.pop() else {
                     if state.transmitting {
                         state.transmitting = false;
-                        regs.imsc().clear_bits(|w| w.set_txim(true));
+                        regs.imsc().modify(|w| w.set_txim(false));
                     }
                     return (false, true);
                 };
@@ -134,7 +125,7 @@ impl Shared {
     /// Returns true if there may be more to do.
     #[code(uart_isr)]
     fn empty_fifo(&self) -> bool {
-        let regs = self.id.regs();
+        let regs = self.uart.regs();
         self.state.with(|state| {
             for _ in 0..FIFO_BATCH {
                 if regs.fr().read().rxfe() {
@@ -151,9 +142,9 @@ impl Shared {
                     // Leaves the rest in the FIFO, whose interrupts would not
                     // end.
                     state.full = true;
-                    regs.imsc().clear_bits(|w| {
-                        w.set_rxim(true);
-                        w.set_rtim(true);
+                    regs.imsc().modify(|w| {
+                        w.set_rxim(false);
+                        w.set_rtim(false);
                     });
                     return false;
                 }
@@ -215,7 +206,7 @@ impl State {
 #[code(uart_isr)]
 unsafe fn handler(shared: *mut ()) {
     let shared = unsafe { &*shared.cast::<Shared>() };
-    let regs = shared.id.regs();
+    let regs = shared.uart.regs();
     let mut filling = regs.mis().read().txmis();
     loop {
         // Also between the batches for the other FIFO: all of them may take
@@ -232,87 +223,98 @@ unsafe fn handler(shared: *mut ()) {
     }
 }
 
-/// Dropped in this order, in a thread.
-struct Port {
-    _interrupt: Interrupt,
-    /// Not in a `Box`, as the interrupt handler accesses it, too.
+/// What the halves share: `keep` is dropped first, which must stop the
+/// interrupt.
+pub struct Port<K> {
+    keep: K,
     shared: Arc<Shared>,
-    uart: Uart,
+    baud_rate: u32,
 }
 
-impl Port {
+impl<K> Port<K> {
     /// For the next poll of whether everything is transmitted. There is no
     /// interrupt for that.
     fn flush_interval(&self) -> Duration {
-        Duration::from_micros((BITS * 8 * 1_000_000).div_ceil(self.uart.baud_rate.into()))
+        Duration::from_micros((BITS * 8 * 1_000_000).div_ceil(self.baud_rate.into()))
+    }
+
+    pub fn keep(&self) -> &K {
+        &self.keep
     }
 }
 
-impl Uart {
-    /// Splits it into halves with buffers, which may be used by different
-    /// threads or futures. Once both are dropped, it stops, as a `Uart` does.
-    /// What is in the transmit buffer by then is lost, so flush it before.
-    /// The last one must be dropped in a thread, with interrupts on.
-    pub fn buffered(self, config: &BufferConfig) -> Result<(UartTx, UartRx), BufferError> {
-        let state = State {
-            tx: RingBuffer::new(config.tx).map_err(|_| BufferError::NoMemory)?,
-            transmitting: false,
-            rx: RingBuffer::new(config.rx).map_err(|_| BufferError::NoMemory)?,
-            full: false,
-            errors: Errors::empty(),
-            before_errors: 0,
-            overrun_known: false,
-        };
-        let id = self.id;
-        let shared = Shared {
-            id,
-            state: Spinlock::new(state),
-            readable: Signal::new(),
-            writable: Signal::new(),
-            emptied_after_stop: AtomicBool::new(false),
-        };
-        let shared = Arc::try_new(shared).map_err(|_| BufferError::NoMemory)?;
+/// Splits `uart`, which is set up for `baud_rate`, into halves with buffers,
+/// which may be used by different threads or futures. `register` makes the
+/// UART's interrupt call the handler it is given with its argument, and
+/// returns what has to be kept until both halves are dropped. What is in the
+/// transmit buffer by then is lost, so flush it before. The last one must be
+/// dropped in a thread, with interrupts on.
+pub fn buffered<K, E>(
+    uart: Uart,
+    baud_rate: u32,
+    config: &BufferConfig,
+    register: impl FnOnce(unsafe fn(*mut ()), *mut ()) -> Result<K, E>,
+) -> Result<(UartTx<K>, UartRx<K>), BufferError> {
+    let state = State {
+        tx: RingBuffer::new(config.tx).map_err(|_| BufferError::NoMemory)?,
+        transmitting: false,
+        rx: RingBuffer::new(config.rx).map_err(|_| BufferError::NoMemory)?,
+        full: false,
+        errors: Errors::empty(),
+        before_errors: 0,
+        overrun_known: false,
+    };
+    let shared = Shared {
+        uart,
+        state: Spinlock::new(state),
+        readable: Signal::new(),
+        writable: Signal::new(),
+        emptied_after_stop: AtomicBool::new(false),
+    };
+    let shared = Arc::try_new(shared).map_err(|_| BufferError::NoMemory)?;
 
-        // Not while it transmits.
-        id.flush();
-        let regs = id.regs();
-        regs.cr().modify(|w| w.set_uarten(false));
-        regs.ifls().write(|w| {
-            w.set_txiflsel(HALF);
-            w.set_rxiflsel(HALF);
-        });
-        regs.imsc().write(|w| {
-            w.set_rxim(true);
-            w.set_rtim(true);
-        });
-        regs.cr().modify(|w| {
-            w.set_rxe(true);
-            w.set_uarten(true);
-        });
+    // Not while it transmits.
+    uart.flush();
+    let regs = uart.regs();
+    regs.cr().modify(|w| w.set_uarten(false));
+    regs.ifls().write(|w| {
+        w.set_txiflsel(HALF);
+        w.set_rxiflsel(HALF);
+    });
+    regs.imsc().write(|w| {
+        w.set_rxim(true);
+        w.set_rtim(true);
+    });
+    regs.cr().modify(|w| {
+        w.set_rxe(true);
+        w.set_uarten(true);
+    });
 
-        let irq = match id {
-            UartId::Uart0 => Irq::Uart0,
-            UartId::Uart1 => Irq::Uart1,
-        };
-        let arg = Arc::as_ptr(&shared).cast_mut().cast();
-        let interrupt = unsafe { Interrupt::new(irq, config.core, handler, arg) }.map_err(|_| BufferError::InUse)?;
-        interrupt.set_priority(config.priority);
-        interrupt.enable();
-        let port = Port { _interrupt: interrupt, shared, uart: self };
-        let port = Arc::try_new(port).map_err(|_| BufferError::NoMemory)?;
-        Ok((UartTx { port: port.clone() }, UartRx { port }))
-    }
+    let arg = Arc::as_ptr(&shared).cast_mut().cast();
+    let keep = match register(handler, arg) {
+        Ok(keep) => keep,
+        Err(_) => {
+            regs.imsc().write(|_| {});
+            return Err(BufferError::InUse);
+        }
+    };
+    let port = Arc::try_new(Port { keep, shared, baud_rate }).map_err(|_| BufferError::NoMemory)?;
+    Ok((UartTx { port: port.clone() }, UartRx { port }))
 }
 
 /// Goes on transmitting its buffer after it is dropped, until the `UartRx` is.
 /// It can be shared, but only one may wait at a time, in `write`,
 /// `write_async`, `flush` or `flush_async`. What several write at once can be
 /// mixed.
-pub struct UartTx {
-    port: Arc<Port>,
+pub struct UartTx<K> {
+    port: Arc<Port<K>>,
 }
 
-impl UartTx {
+impl<K> UartTx<K> {
+    pub fn port(&self) -> &Port<K> {
+        &self.port
+    }
+
     /// Returns how much of `data` there was space for in the buffer.
     pub fn try_write(&self, data: &[u8]) -> usize {
         let shared = &*self.port.shared;
@@ -359,18 +361,18 @@ impl UartTx {
         if !shared.emptied_after_stop.swap(true, Ordering::AcqRel) {
             self.empty_after_stop();
         }
-        shared.id.write(data);
-        shared.id.flush();
+        shared.uart.write_polled(data);
+        shared.uart.flush();
     }
 
     fn empty_after_stop(&self) {
         let shared = &*self.port.shared;
         let send = |state: &mut State| {
             while let Some(byte) = state.tx.pop() {
-                shared.id.write(&[byte]);
+                shared.uart.write_polled(&[byte]);
             }
         };
-        if critical_within(STOP_LOCK_WAIT, || shared.state.try_with(send)).flatten().is_some() {
+        if shared.state.try_with_within(STOP_LOCK_WAIT, send).is_some() {
             return;
         }
         if !thread::others_halted() {
@@ -413,7 +415,7 @@ impl UartTx {
     }
 
     fn is_flushed(&self) -> bool {
-        self.is_buffer_empty() && !self.port.shared.id.regs().fr().read().busy()
+        self.is_buffer_empty() && !self.port.shared.uart.is_transmitting()
     }
 
     /// Returns once everything is transmitted. Blocks the calling thread, and
@@ -438,7 +440,7 @@ impl UartTx {
     }
 }
 
-impl serial::Driver for UartTx {
+impl<K: Send + Sync + 'static> serial::Driver for UartTx<K> {
     fn info(&self) -> &serial::Info {
         &serial::Info {}
     }
@@ -456,13 +458,13 @@ impl serial::Driver for UartTx {
     }
 }
 
-impl serial::WritePolled for UartTx {
+impl<K> serial::WritePolled for UartTx<K> {
     fn write_polled(&self, bytes: &[u8]) {
         UartTx::write_polled(self, bytes);
     }
 }
 
-impl serial::WriteAfterStop for UartTx {
+impl<K> serial::WriteAfterStop for UartTx<K> {
     fn write_after_stop(&self, bytes: &[u8]) {
         UartTx::write_after_stop(self, bytes);
     }
@@ -470,11 +472,11 @@ impl serial::WriteAfterStop for UartTx {
 
 /// Stops at errors: what was received before one is read first, then the
 /// error, and then what came after it.
-pub struct UartRx {
-    port: Arc<Port>,
+pub struct UartRx<K> {
+    port: Arc<Port<K>>,
 }
 
-impl UartRx {
+impl<K> UartRx<K> {
     /// Reads what there is. Returns 0 if that is nothing.
     pub fn try_read(&mut self, buffer: &mut [u8]) -> Result<usize, Errors> {
         let shared = &*self.port.shared;
@@ -500,12 +502,12 @@ impl UartRx {
     /// Goes on with receiving after the buffer was full.
     fn resume(&self) {
         let shared = &*self.port.shared;
-        let regs = shared.id.regs();
+        let regs = shared.uart.regs();
         while shared.empty_fifo() {}
         shared.state.with(|state| {
             if state.full && !state.rx.is_full() {
                 state.full = false;
-                regs.imsc().set_bits(|w| {
+                regs.imsc().modify(|w| {
                     w.set_rxim(true);
                     w.set_rtim(true);
                 });

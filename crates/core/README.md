@@ -40,7 +40,7 @@ the OS. Every crate is tested on it with plain `cargo test`.
 | freeing memory | yes | yes |
 | `unpark`, `give`, `signal`, `oneshot` `send`, waking a `Waker` of an executor | yes | yes |
 | `try_*` of semaphores, channels and signals | yes | yes |
-| `critical`, `Spinlock` | yes | yes |
+| `critical`, `critical_within`, `Spinlock` | yes | yes |
 
 Waiting in a future, other than with `.await`, blocks its thread, and so all other
 futures of its executor.
@@ -159,7 +159,9 @@ is a thread. Otherwise, one critical section could go on from one to the next.
 section. `Spinlock` holds data that is accessed in one. Both can be nested, but
 the same `Spinlock` cannot: `with` panics, and `try_with` returns `None`. See
 [the rules](../../docs/architecture.md#execution) for what may be done in them.
-After a panic, `with_unlocked` lets a report reach the data without the lock.
+After a panic, `critical_within` and `try_with_within` give up once another core
+keeps them out for a while, as one stuck in a critical section would, and
+`with_unlocked` lets a report reach the data without the lock.
 
 ## Executor
 

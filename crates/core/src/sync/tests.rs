@@ -12,7 +12,9 @@ use std::thread::{self, Thread};
 use std::time::Duration;
 
 use super::raw::RawLock;
-use super::{LazyLock, Mutex, OnceLock, RwLock, Semaphore, Signal, channel, oneshot};
+use super::{
+    LazyLock, Mutex, OnceLock, RwLock, Semaphore, Signal, Spinlock, channel, critical, critical_within, oneshot,
+};
 use crate::heap::tests::Random;
 use crate::thread::{ThreadId, current_id, priority_of, set_priority};
 
@@ -46,6 +48,26 @@ fn block_on<F: Future>(future: F) -> F::Output {
         }
         thread::park();
     }
+}
+
+#[test]
+fn critical_within_gives_up_while_another_thread_is_in_one() {
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder = thread::spawn(move || {
+        critical(|| {
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        })
+    });
+    entered_rx.recv().unwrap();
+    let lock = Spinlock::new(5);
+    assert_eq!(critical_within(Duration::from_millis(20), || 1), None);
+    assert_eq!(lock.try_with_within(Duration::from_millis(20), |v| *v), None);
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+    assert_eq!(critical_within(Duration::from_millis(20), || 1), Some(1));
+    assert_eq!(lock.try_with_within(Duration::from_millis(20), |v| *v), Some(5));
 }
 
 #[test]

@@ -6,9 +6,14 @@
  * boot2_w25q080.S.
  */
 
+use driver_synopsys::dw_apb_ssi::Ssi;
+use driver_synopsys::dw_apb_ssi::regs::{Ctrlr0, SpiCtrlr0};
+
+use crate::regs::PADS_QSPI;
 use crate::regs::pads_qspi::GpioQspiSclk;
-use crate::regs::ssi::{Ctrlr0, SpiCtrlr0};
-use crate::regs::{PADS_QSPI, SSI};
+
+const XIP_SSI: Ssi = unsafe { Ssi::new(0x1800_0000) };
+const SSI: driver_synopsys::dw_apb_ssi::regs::Ssi = XIP_SSI.regs();
 
 const DRIVE_8MA: u32 = 2;
 const CLOCK_DIVIDER: u32 = 2;
@@ -153,41 +158,19 @@ core::arch::global_asm!(
     read_continuous = const READ_CONTINUOUS,
 );
 
-fn wait() {
-    loop {
-        let status = SSI.sr().read();
-        if status.tfe() && !status.busy() {
-            break;
-        }
-    }
-}
-
-/// Sends `bytes` and returns the last byte received.
-fn transfer(bytes: &[u8]) -> u8 {
-    for &byte in bytes {
-        SSI.dr0().write_value(byte.into());
-    }
-    wait();
-    bytes.iter().fold(0, |_, _| SSI.dr0().read() as u8)
-}
-
 /// Sets the quad enable bit, which is non-volatile, if it is not set yet.
 fn enable_quad() {
-    SSI.ssienr().write(|w| w.set_ssi_en(false));
-    SSI.baudr().write(|w| w.set_sckdv(CLOCK_DIVIDER));
-    SSI.rx_sample_dly().write(|w| w.set_rsd(SAMPLE_DELAY));
-    SSI.ctrlr0().write(|w| w.set_dfs_32(8 - 1));
-    SSI.ssienr().write(|w| w.set_ssi_en(true));
+    XIP_SSI.configure(CLOCK_DIVIDER, SAMPLE_DELAY);
 
-    let status2 = transfer(&[READ_STATUS2, 0]);
+    let status2 = XIP_SSI.transfer(&[READ_STATUS2, 0]);
     if status2 & STATUS2_QUAD_ENABLE != 0 {
         return;
     }
-    let status1 = transfer(&[READ_STATUS1, 0]);
-    transfer(&[WRITE_ENABLE]);
+    let status1 = XIP_SSI.transfer(&[READ_STATUS1, 0]);
+    XIP_SSI.transfer(&[WRITE_ENABLE]);
     // Both registers, because older chips have no command for the second alone.
-    transfer(&[WRITE_STATUS, status1, status2 | STATUS2_QUAD_ENABLE]);
-    while transfer(&[READ_STATUS1, 0]) & STATUS1_BUSY != 0 {}
+    XIP_SSI.transfer(&[WRITE_STATUS, status1, status2 | STATUS2_QUAD_ENABLE]);
+    while XIP_SSI.transfer(&[READ_STATUS1, 0]) & STATUS1_BUSY != 0 {}
 }
 
 /// Sets up the flash and fast reads in place, as a bootloader does once. Must

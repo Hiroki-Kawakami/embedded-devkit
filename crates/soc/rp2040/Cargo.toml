@@ -9,3 +9,5 @@ publish = false
 arch-armv6m = { path = "../../arch/armv6m" }
 devkit-core = { path = "../../core" }
 devkit-log = { path = "../../log" }
+driver-arm = { path = "../../driver/ip/arm" }
+driver-synopsys = { path = "../../driver/ip/synopsys" }

@@ -106,11 +106,11 @@ cargo clippy --manifest-path crates/driver/generic/gpio_button/Cargo.toml --test
 
 cd examples/hello
 devkit switch pico
-cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv6m -p soc-rp2040 -p board-generic-rp2040 -p board-pico
+cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv6m -p driver-arm -p driver-synopsys -p soc-rp2040 -p board-generic-rp2040 -p board-pico
 devkit switch xiao
 cargo clippy --release -p devkit-core -p driver-gpio-led -p driver-gpio-button -p arch-riscv -p arch-rv32imac -p driver-espressif -p soc-esp -p soc-esp32c6 -p board-generic-esp32c6 -p board-xiao-esp32c6
 devkit switch tab5
-cargo clippy --release -p devkit-core -p arch-riscv -p arch-rv32imafc -p driver-espressif -p soc-esp -p soc-esp32p4 -p board-generic-esp32p4 -p board-m5stack-tab5
+cargo clippy --release -p devkit-core -p arch-riscv -p arch-rv32imafc -p driver-espressif -p driver-synopsys -p soc-esp -p soc-esp32p4 -p board-generic-esp32p4 -p board-m5stack-tab5
 ```
 
 ### Lock files
@@ -140,6 +140,8 @@ Building `examples/hello` updates its own.
 | [`arch-rv32imac`](crates/arch/rv32imac/README.md) | RV32IMAC |
 | [`arch-rv32imafc`](crates/arch/rv32imafc/README.md) | RV32IMAFC |
 | [`driver-espressif`](crates/driver/ip/espressif/README.md) | peripherals that Espressif designs and its SoCs share |
+| [`driver-arm`](crates/driver/ip/arm/README.md) | peripherals that Arm designs and SoC vendors license |
+| [`driver-synopsys`](crates/driver/ip/synopsys/README.md) | peripherals of Synopsys' DesignWare that SoC vendors license |
 | [`driver-gpio-led`](crates/driver/generic/gpio_led/README.md) | an LED on a pin |
 | [`driver-gpio-button`](crates/driver/generic/gpio_button/README.md) | buttons on pins |
 | [`soc-rp2040`](crates/soc/rp2040/README.md) | RP2040: registers, clocks, peripherals, runners |

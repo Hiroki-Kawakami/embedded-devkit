@@ -6,6 +6,7 @@
 use core::cell::{Cell, UnsafeCell};
 
 use crate::platform;
+use crate::time::{Duration, Instant};
 
 /// Runs `f` with interrupts off on this core, and no other core in a critical
 /// section. May be nested. Keep `f` short, and free of anything that blocks,
@@ -24,6 +25,23 @@ pub fn critical<R>(f: impl FnOnce() -> R) -> R {
 
     let _section = Section(platform::critical_enter());
     f()
+}
+
+/// As `critical`, but `None` if other cores keep it from entering for
+/// `timeout`, as one stuck in a critical section after a panic would.
+pub fn critical_within<R>(timeout: Duration, f: impl FnOnce() -> R) -> Option<R> {
+    let start = Instant::now();
+    let restore = loop {
+        if let Some(restore) = platform::critical_try_enter() {
+            break restore;
+        }
+        if start.elapsed() >= timeout {
+            return None;
+        }
+    };
+    let out = f();
+    unsafe { platform::critical_exit(restore) };
+    Some(out)
 }
 
 /// State shared with interrupt handlers and the other cores, which is
@@ -65,6 +83,20 @@ impl<T> Spinlock<T> {
             self.busy.set(false);
             Some(out)
         })
+    }
+
+    /// As `try_with`, but `None` also if other cores keep it from entering the
+    /// critical section for `timeout`, as for `critical_within`.
+    pub fn try_with_within<R>(&self, timeout: Duration, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        critical_within(timeout, || {
+            if self.busy.replace(true) {
+                return None;
+            }
+            let out = f(unsafe { &mut *self.data.get() });
+            self.busy.set(false);
+            Some(out)
+        })
+        .flatten()
     }
 
     /// Without the lock, for what reports a panic or a fault: another core may

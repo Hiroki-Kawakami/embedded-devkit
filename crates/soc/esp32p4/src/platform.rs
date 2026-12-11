@@ -54,6 +54,10 @@ unsafe impl Platform for Esp32p4 {
         sync::critical_enter()
     }
 
+    fn critical_try_enter() -> Option<bool> {
+        sync::critical_try_enter()
+    }
+
     unsafe fn critical_exit(restore: bool) {
         unsafe { sync::critical_exit(restore) };
     }

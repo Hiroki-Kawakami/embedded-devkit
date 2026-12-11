@@ -64,7 +64,7 @@ its output at run time.
   `soc-rp2040`. Others take the prefix `devkit-` only where the name would be
   too general without it.
 - **Registers** have the same interface on all SoCs, that of
-  `devkit_core::reg`: `UART0.cr().modify(|w| w.set_uarten(true))`. The
+  `devkit_core::reg`: `RESETS.reset().modify(|w| w.set_uart0(true))`. The
   definitions are in `src/regs/` of the SoC's crate and cover all its
   peripherals, except those of shared IPs, which are in their driver. A SoC
   whose revisions differ has a directory in `src/regs/` for each, which its
@@ -85,9 +85,10 @@ its output at run time.
 
 ## Shared IPs
 
-A peripheral that several SoCs have is in the `driver-*` crate of the vendor
-that designs it, in `crates/driver/ip/`, as `driver-espressif`, whichever vendor
-makes the SoCs. It has its registers and controls it: setting it up, its FIFOs,
+A peripheral that several SoCs have, or one that a SoC vendor licenses from
+its designer, is in the `driver-*` crate of the vendor that designs it, in
+`crates/driver/ip/`, as `driver-espressif` or `driver-synopsys`, whichever
+vendor makes the SoCs. It has its registers and controls it: setting it up, its FIFOs,
 what its interrupt handler does, and its state. The SoC's crate has what is
 specific to the chip: the address, claiming it, its pins, resets, clocks and
 registering its interrupt, and what its vendor added around the IP. It gives
@@ -95,13 +96,15 @@ the driver what it needs as values, and its own types keep their API while the
 driver does the work. A SoC's bus features, such as atomic set and clear
 aliases, are not used in drivers. Where SoCs have different versions of an IP,
 the driver has a module for each, which the SoC chooses with a cargo feature. A
-peripheral that only one SoC has stays in its crate until another has it.
+peripheral that a SoC vendor designs and only one of its SoCs has stays in that
+SoC's crate until another has it.
 
 The registers of shared IPs are written by hand with `reg_block!` and
 `reg_fields!` of `devkit_core::reg`, from the public documents that describe
 them, and only those that the driver uses; the header of each file names the
 documents. Like the registers of a SoC, they take only facts, so they are under
-the license of this project.
+the license of this project. The generated registers of a SoC leave out those
+of licensed IPs, also of those that no driver uses yet.
 
 ## SoC families
 

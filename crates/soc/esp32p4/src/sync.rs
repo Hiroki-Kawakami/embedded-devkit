@@ -39,6 +39,21 @@ pub(crate) fn critical_enter() -> bool {
     }
 }
 
+#[inline(always)]
+pub(crate) fn critical_try_enter() -> Option<bool> {
+    let on = interrupt::is_on();
+    interrupt::turn_off();
+    let depth = unsafe { &mut *DEPTH.0[core()].get() };
+    if *depth > 0 || LOCK.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+        *depth += 1;
+        return Some(on);
+    }
+    if on {
+        unsafe { interrupt::turn_on() };
+    }
+    None
+}
+
 /// # Safety
 /// As for `Platform::critical_exit`.
 #[inline(always)]

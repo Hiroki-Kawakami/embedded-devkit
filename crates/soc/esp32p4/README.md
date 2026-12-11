@@ -6,8 +6,10 @@ before 3 differ from later ones in many registers, and need programs of their
 own; only those before 3 are supported so far. The LP core and the multimedia
 peripherals are not used yet. The bootloader, the boot flash and the runners are
 those of [`soc-esp`](../esp/README.md). Peripherals that other Espressif SoCs
-share are in [`driver-espressif`](../../driver/ip/espressif/README.md); this crate
-gives them addresses, clocks, pins and interrupts.
+share are in [`driver-espressif`](../../driver/ip/espressif/README.md), and those
+that Espressif licenses from Synopsys in
+[`driver-synopsys`](../../driver/ip/synopsys/README.md); this crate gives them
+addresses, clocks, pins and interrupts.
 
 ## Support
 
@@ -35,7 +37,7 @@ gives them addresses, clocks, pins and interrupts.
 
 `regs` defines the registers of the peripherals that this crate controls itself
 or does not support yet, of the revision of the target, in `regs/v1/`; those of
-`driver-espressif` are there. GPIO, I2C, LEDC and MIPI DSI implement the traits of
+`driver-espressif` are there, and those of `driver-synopsys` are not. GPIO, I2C, LEDC and MIPI DSI implement the traits of
 [the HAL](../../core/README.md#hal); the rest of the APIs here are specific to
 this SoC and may change.
 
@@ -293,8 +295,10 @@ let scanout = dsi.start_video(&video, buffer_address).await?;
 ```
 
 `mipi_dsi::Dsi` is a host of [the HAL](../../core/README.md#hal), set up as
-ESP-IDF's `esp_lcd` and `mipi_dsi_hal` do it. It keeps the LDO that powers the
-PHY, if the board gives it one.
+ESP-IDF's `esp_lcd` and `mipi_dsi_hal` do it. The host and its DMA controller
+are those of [`driver-synopsys`](../../driver/ip/synopsys/README.md#mipi-dsi);
+this crate clocks them and has the bridge that feeds the host pixels. It keeps
+the LDO that powers the PHY, if the board gives it one.
 
 - **Link.** `open` resets the host and the PHY, and sets the PHY's PLL from the
   20 MHz reference to the closest lane rate it makes, from 80 to 1500 Mb/s, on
@@ -321,4 +325,5 @@ mode back over the link as on and out of sleep.
 `components/soc/esp32p4/register/hw_ver1/soc` of ESP-IDF v6.1, and
 `regs::interrupt` from `interrupts.h`, taking only facts. `write`
 starts from 0, not from the reset value. A header without the address of its
-peripheral in ESP-IDF has no module.
+peripheral in ESP-IDF has no module, and neither has one of a peripheral of
+Synopsys.

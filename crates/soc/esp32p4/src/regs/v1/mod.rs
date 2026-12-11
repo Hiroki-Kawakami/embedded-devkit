@@ -27,15 +27,11 @@ pub mod dma_pms;
 #[rustfmt::skip]
 pub mod ds;
 #[rustfmt::skip]
-pub mod dw_gdma;
-#[rustfmt::skip]
 pub mod ecc_mult;
 #[rustfmt::skip]
 pub mod ecdsa;
 #[rustfmt::skip]
 pub mod efuse;
-#[rustfmt::skip]
-pub mod emac;
 #[rustfmt::skip]
 pub mod gpio_ext;
 #[rustfmt::skip]
@@ -121,11 +117,7 @@ pub mod mcpwm;
 #[rustfmt::skip]
 pub mod mipi_csi_bridge;
 #[rustfmt::skip]
-pub mod mipi_csi_host;
-#[rustfmt::skip]
 pub mod mipi_dsi_bridge;
-#[rustfmt::skip]
-pub mod mipi_dsi_host;
 #[rustfmt::skip]
 pub mod parl_io;
 #[rustfmt::skip]
@@ -142,8 +134,6 @@ pub mod pvt;
 pub mod rmt;
 #[rustfmt::skip]
 pub mod rsa;
-#[rustfmt::skip]
-pub mod sdmmc;
 #[rustfmt::skip]
 pub mod sha;
 #[rustfmt::skip]
@@ -185,11 +175,9 @@ pub const CACHE: cache::Cache = unsafe { cache::Cache::new(0x3ff1_0000) };
 pub const DMA2D: dma2d::Dma2d = unsafe { dma2d::Dma2d::new(0x5008_8000) };
 pub const DMA_PMS: dma_pms::DmaPms = unsafe { dma_pms::DmaPms::new(0x500a_6000) };
 pub const DS: ds::Ds = unsafe { ds::Ds::new(0x5009_4000) };
-pub const DW_GDMA: dw_gdma::DwGdma = unsafe { dw_gdma::DwGdma::new(0x5008_1000) };
 pub const ECC_MULT: ecc_mult::EccMult = unsafe { ecc_mult::EccMult::new(0x5009_3000) };
 pub const ECDSA: ecdsa::Ecdsa = unsafe { ecdsa::Ecdsa::new(0x5009_6000) };
 pub const EFUSE: efuse::Efuse = unsafe { efuse::Efuse::new(0x5012_d000) };
-pub const EMAC: emac::Emac = unsafe { emac::Emac::new(0x5009_8000) };
 pub const FLASH_SPI0: spi_mem_c::SpiMemC = unsafe { spi_mem_c::SpiMemC::new(0x5008_c000) };
 pub const FLASH_SPI1: spi1_mem_c::Spi1MemC = unsafe { spi1_mem_c::Spi1MemC::new(0x5008_d000) };
 pub const GPIO_EXT: gpio_ext::GpioExt = unsafe { gpio_ext::GpioExt::new(0x500e_0f00) };
@@ -237,9 +225,7 @@ pub const MCPWM0: mcpwm::Mcpwm = unsafe { mcpwm::Mcpwm::new(0x500c_0000) };
 pub const MCPWM1: mcpwm::Mcpwm = unsafe { mcpwm::Mcpwm::new(0x500c_1000) };
 pub const MEM_MONITOR: l2mem_monitor::L2memMonitor = unsafe { l2mem_monitor::L2memMonitor::new(0x3ff0_e000) };
 pub const MIPI_CSI_BRIDGE: mipi_csi_bridge::MipiCsiBridge = unsafe { mipi_csi_bridge::MipiCsiBridge::new(0x5009_f800) };
-pub const MIPI_CSI_HOST: mipi_csi_host::MipiCsiHost = unsafe { mipi_csi_host::MipiCsiHost::new(0x5009_f000) };
 pub const MIPI_DSI_BRIDGE: mipi_dsi_bridge::MipiDsiBridge = unsafe { mipi_dsi_bridge::MipiDsiBridge::new(0x500a_0800) };
-pub const MIPI_DSI_HOST: mipi_dsi_host::MipiDsiHost = unsafe { mipi_dsi_host::MipiDsiHost::new(0x500a_0000) };
 pub const MSPI_IOMUX: iomux_mspi_pin::IomuxMspiPin = unsafe { iomux_mspi_pin::IomuxMspiPin::new(0x500e_1200) };
 pub const PARL_IO: parl_io::ParlIo = unsafe { parl_io::ParlIo::new(0x500c_f000) };
 pub const PAU: pau::Pau = unsafe { pau::Pau::new(0x5008_2000) };
@@ -249,7 +235,6 @@ pub const PPA: ppa::Ppa = unsafe { ppa::Ppa::new(0x5008_7000) };
 pub const PVT: pvt::Pvt = unsafe { pvt::Pvt::new(0x5009_e000) };
 pub const RMT: rmt::Rmt = unsafe { rmt::Rmt::new(0x500a_2000) };
 pub const RSA: rsa::Rsa = unsafe { rsa::Rsa::new(0x5009_2000) };
-pub const SDMMC: sdmmc::Sdmmc = unsafe { sdmmc::Sdmmc::new(0x5008_3000) };
 pub const SHA: sha::Sha = unsafe { sha::Sha::new(0x5009_1000) };
 pub const SOC_ETM: soc_etm::SocEtm = unsafe { soc_etm::SocEtm::new(0x500d_5000) };
 pub const SPIMEM2: spi_mem_s::SpiMemS = unsafe { spi_mem_s::SpiMemS::new(0x5008_e000) };

@@ -23,4 +23,4 @@ pub(crate) use raw::priority_changed;
 pub use rwlock::{RwLock, RwLockRead, RwLockReadGuard, RwLockWrite, RwLockWriteGuard};
 pub use semaphore::{Semaphore, SemaphoreTake};
 pub use signal::Signal;
-pub use spinlock::{Spinlock, critical};
+pub use spinlock::{Spinlock, critical, critical_within};

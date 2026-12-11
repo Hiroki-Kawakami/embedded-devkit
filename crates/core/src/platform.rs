@@ -24,6 +24,10 @@ pub unsafe trait Platform {
     /// critical sections. Nests. Returns what `critical_exit` takes.
     fn critical_enter() -> bool;
 
+    /// As `critical_enter`, but `None`, with interrupts as they were, if
+    /// another core is in a critical section.
+    fn critical_try_enter() -> Option<bool>;
+
     /// # Safety
     /// Ends the last `critical_enter`, which returned `restore`.
     unsafe fn critical_exit(restore: bool);
@@ -147,6 +151,12 @@ macro_rules! platform {
             #[unsafe(no_mangle)]
             fn __devkit_critical_enter() -> bool {
                 <$platform as Platform>::critical_enter()
+            }
+
+            #[$crate::code(kernel)]
+            #[unsafe(no_mangle)]
+            fn __devkit_critical_try_enter() -> Option<bool> {
+                <$platform as Platform>::critical_try_enter()
             }
 
             #[$crate::code(kernel)]
@@ -285,6 +295,7 @@ macro_rules! platform {
 
 unsafe extern "Rust" {
     pub(crate) safe fn __devkit_critical_enter() -> bool;
+    pub(crate) safe fn __devkit_critical_try_enter() -> Option<bool>;
     pub(crate) fn __devkit_critical_exit(restore: bool);
     pub(crate) safe fn __devkit_can_wait() -> bool;
     pub(crate) safe fn __devkit_now() -> u64;
@@ -295,7 +306,7 @@ unsafe extern "Rust" {
 pub(crate) use {
     __devkit_cache_invalidate as cache_invalidate, __devkit_cache_writeback as cache_writeback,
     __devkit_can_wait as can_wait, __devkit_critical_enter as critical_enter, __devkit_critical_exit as critical_exit,
-    __devkit_now as now,
+    __devkit_critical_try_enter as critical_try_enter, __devkit_now as now,
 };
 
 #[cfg(target_os = "none")]
@@ -365,6 +376,15 @@ pub(crate) mod host {
         }
         DEPTH.set(DEPTH.get() + 1);
         false
+    }
+
+    #[unsafe(no_mangle)]
+    fn __devkit_critical_try_enter() -> Option<bool> {
+        if DEPTH.get() == 0 && LOCKED.swap(true, Ordering::Acquire) {
+            return None;
+        }
+        DEPTH.set(DEPTH.get() + 1);
+        Some(false)
     }
 
     #[unsafe(no_mangle)]

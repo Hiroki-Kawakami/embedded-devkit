@@ -140,6 +140,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "driver-arm"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+]
+
+[[package]]
 name = "driver-espressif"
 version = "0.1.0"
 dependencies = [
@@ -209,6 +216,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "driver-synopsys"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+]
+
+[[package]]
 name = "soc-esp"
 version = "0.1.0"
 dependencies = [
@@ -235,6 +249,7 @@ dependencies = [
  "devkit-core",
  "devkit-log",
  "driver-espressif",
+ "driver-synopsys",
  "soc-esp",
 ]
 
@@ -245,4 +260,6 @@ dependencies = [
  "arch-armv6m",
  "devkit-core",
  "devkit-log",
+ "driver-arm",
+ "driver-synopsys",
 ]

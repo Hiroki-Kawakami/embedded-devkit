@@ -65,7 +65,7 @@ also write from any context and after a stop.
 
 `BufferConfig` has the sizes of both buffers, 256 bytes each by default. Reading,
 writing, sharing, reports after a stop, a full receive buffer and dropping work
-as for [the RP2040](../../../soc/rp2040/README.md#buffered). Errors differ:
+as for [the PL011](../arm/README.md#pl011). Errors differ:
 
 | `Errors` | |
 |---|---|

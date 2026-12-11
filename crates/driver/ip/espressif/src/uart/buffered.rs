@@ -345,11 +345,8 @@ impl<K> UartTx<K> {
                 shared.uart.write_polled(&[byte]);
             }
         };
-        let start = Instant::now();
-        while start.elapsed() < STOP_LOCK_WAIT {
-            if shared.state.try_with(send).is_some() {
-                return;
-            }
+        if shared.state.try_with_within(STOP_LOCK_WAIT, send).is_some() {
+            return;
         }
         if !thread::others_halted() {
             let position = || unsafe { shared.state.with_unlocked(|state| state.tx.position()) };

@@ -1,23 +1,22 @@
 /*
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * UART0 and UART1, PL011s, from clk_peri.
  */
-
-mod buffered;
 
 use core::fmt;
 
-pub use buffered::{BufferConfig, BufferError, Errors, UartRx, UartTx};
-use devkit_core::claim::{Claim, Claims};
+use devkit_core::claim::{Claim, Claims, InUse};
 use devkit_core::hal::{self, Error};
+use driver_arm::pl011;
+pub use driver_arm::pl011::{BufferError, Errors};
 
 use crate::clocks::{self, PERI_CLOCK_HZ};
 use crate::gpio::{self, Function, Pin};
+use crate::interrupt::{Interrupt, Irq};
 use crate::regs::resets::Reset;
-use crate::regs::{self, UART0, UART1};
 use crate::resets;
-
-const WORD_LENGTH_8: u32 = 3;
 
 static CLAIMS: Claims = Claims::new();
 
@@ -27,6 +26,23 @@ pub struct Config {
     pub baud_rate: u32,
     /// Receives what is transmitted, instead of what is on the RX pin.
     pub loopback: bool,
+}
+
+pub struct BufferConfig {
+    /// The size of the transmit buffer, in bytes.
+    pub tx: usize,
+    /// The size of the receive buffer, in bytes.
+    pub rx: usize,
+    /// The core that handles the interrupt, or the calling one if `None`.
+    pub core: Option<u32>,
+    /// The priority of the interrupt: 0, the highest, to 3.
+    pub priority: u32,
+}
+
+impl Default for BufferConfig {
+    fn default() -> Self {
+        Self { tx: 256, rx: 256, core: None, priority: 1 }
+    }
 }
 
 /// A UART and its pins, 8N1. It stops when this is dropped, once what is in
@@ -46,7 +62,7 @@ impl Uart {
         if !id.tx_pins().contains(&config.tx) || !id.tx_pins().iter().any(|tx| tx + 1 == config.rx) {
             return Err(Error::InvalidArgument);
         }
-        let divider = divider(PERI_CLOCK_HZ, config.baud_rate).ok_or(Error::InvalidArgument)?;
+        let divider = pl011::Uart::divider(PERI_CLOCK_HZ, config.baud_rate).ok_or(Error::InvalidArgument)?;
 
         let claim = CLAIMS.claim(id as usize)?;
         let mut tx = Pin::new(config.tx)?;
@@ -57,6 +73,25 @@ impl Uart {
         rx.set_function(Function::Uart);
         Ok(Self { id, baud_rate: config.baud_rate, _tx: tx, _rx: rx, _claim: claim })
     }
+
+    /// Splits it into halves with buffers, which may be used by different
+    /// threads or futures. Once both are dropped, it stops, as a `Uart` does.
+    /// What is in the transmit buffer by then is lost, so flush it before.
+    /// The last one must be dropped in a thread, with interrupts on.
+    pub fn buffered(self, config: &BufferConfig) -> Result<(UartTx, UartRx), BufferError> {
+        let (uart, baud_rate) = (self.id.uart(), self.baud_rate);
+        let irq = match self.id {
+            UartId::Uart0 => Irq::Uart0,
+            UartId::Uart1 => Irq::Uart1,
+        };
+        let sizes = pl011::BufferConfig { tx: config.tx, rx: config.rx };
+        pl011::buffered(uart, baud_rate, &sizes, |handler, arg| {
+            let interrupt = unsafe { Interrupt::new(irq, config.core, handler, arg) }?;
+            interrupt.set_priority(config.priority);
+            interrupt.enable();
+            Ok::<_, InUse>(Hold { _interrupt: interrupt, _uart: self })
+        })
+    }
 }
 
 impl Drop for Uart {
@@ -65,6 +100,15 @@ impl Drop for Uart {
         resets::hold(|w| self.id.set_reset(w));
     }
 }
+
+/// What the halves keep, dropped in this order.
+pub struct Hold {
+    _interrupt: Interrupt,
+    _uart: Uart,
+}
+
+pub type UartTx = pl011::UartTx<Hold>;
+pub type UartRx = pl011::UartRx<Hold>;
 
 /// Transmits by polling, for consoles, without owning the UART: a `Uart` of
 /// it, whoever has it, or `configure` has to have started it.
@@ -75,10 +119,10 @@ pub enum UartId {
 }
 
 impl UartId {
-    const fn regs(self) -> regs::uart::Uart {
+    const fn uart(self) -> pl011::Uart {
         match self {
-            Self::Uart0 => UART0,
-            Self::Uart1 => UART1,
+            Self::Uart0 => unsafe { pl011::Uart::new(0x4003_4000) },
+            Self::Uart1 => unsafe { pl011::Uart::new(0x4003_8000) },
         }
     }
 
@@ -96,22 +140,10 @@ impl UartId {
         }
     }
 
-    /// Resets it, and starts it with `divider` from `divider()`.
-    fn start(self, (integer, fraction): (u32, u32), loopback: bool) {
+    /// Resets it, and starts it with `divider` from `pl011::Uart::divider`.
+    fn start(self, divider: (u32, u32), loopback: bool) {
         resets::cycle(|w| self.set_reset(w));
-        let regs = self.regs();
-        regs.ibrd().write(|w| w.set_baud_divint(integer));
-        regs.fbrd().write(|w| w.set_baud_divfrac(fraction));
-        // The divider takes effect with this write.
-        regs.lcr_h().write(|w| {
-            w.set_wlen(WORD_LENGTH_8);
-            w.set_fen(true);
-        });
-        regs.cr().write(|w| {
-            w.set_uarten(true);
-            w.set_txe(true);
-            w.set_lbe(loopback);
-        });
+        self.uart().configure(divider, loopback);
     }
 
     /// Starts it, 8N1, transmitting on pin `tx`, without owning either: for
@@ -123,7 +155,7 @@ impl UartId {
             return Err(Error::InvalidArgument);
         }
         let clock = clocks::peri_hz().ok_or(Error::Unsupported)?;
-        let divider = divider(clock, baud_rate).ok_or(Error::InvalidArgument)?;
+        let divider = pl011::Uart::divider(clock, baud_rate).ok_or(Error::InvalidArgument)?;
         self.start(divider, false);
         gpio::set_function_unowned(tx, Function::Uart);
         Ok(())
@@ -131,21 +163,17 @@ impl UartId {
 
     /// Whether it is out of reset and on.
     pub fn is_enabled(self) -> bool {
-        !resets::is_held(|w| self.set_reset(w)) && self.regs().cr().read().uarten()
+        !resets::is_held(|w| self.set_reset(w)) && self.uart().is_on()
     }
 
     /// Waits for room in the FIFO, but not for the end of the transmission.
     pub fn write(self, bytes: &[u8]) {
-        let regs = self.regs();
-        for &byte in bytes {
-            while regs.fr().read().txff() {}
-            regs.dr().write(|w| w.set_data(byte.into()));
-        }
+        self.uart().write_polled(bytes);
     }
 
     /// Waits until everything is transmitted.
     pub fn flush(self) {
-        while self.regs().fr().read().busy() {}
+        self.uart().flush();
     }
 }
 
@@ -169,23 +197,6 @@ pub(crate) fn flush_enabled() {
 /// those that are on.
 pub(crate) fn rescale_enabled(from_hz: u32, to_hz: u32) {
     for id in UARTS.into_iter().filter(|id| id.is_enabled()) {
-        let regs = id.regs();
-        let old = regs.ibrd().read().baud_divint() << 6 | regs.fbrd().read().baud_divfrac();
-        let new = ((old as u64 * to_hz as u64 + from_hz as u64 / 2) / from_hz as u64) as u32;
-        let new = new.clamp(1 << 6, 0xffff << 6);
-        let cr = regs.cr().read();
-        regs.cr().modify(|w| w.set_uarten(false));
-        regs.ibrd().write(|w| w.set_baud_divint(new >> 6));
-        regs.fbrd().write(|w| w.set_baud_divfrac(new & 0x3f));
-        // The divider takes effect with this write.
-        regs.lcr_h().modify(|_| {});
-        regs.cr().write_value(cr);
+        id.uart().rescale(from_hz, to_hz);
     }
-}
-
-/// The integer part and the 64ths of `clock / (16 * baud_rate)`, if the
-/// divider can be that.
-fn divider(clock: u32, baud_rate: u32) -> Option<(u32, u32)> {
-    let divider = (clock * 4 + baud_rate / 2).checked_div(baud_rate)?;
-    (1 << 6..=0xffff << 6).contains(&divider).then_some((divider >> 6, divider & 0x3f))
 }
