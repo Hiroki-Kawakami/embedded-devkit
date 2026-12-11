@@ -1,0 +1,18 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * Peripherals that Raspberry Pi designs and its SoCs share: registers and
+ * control. The SoC's crate gives them addresses, clocks, pins and interrupts.
+ */
+
+#![no_std]
+
+mod alias;
+pub mod fifo;
+pub mod gpio;
+pub mod pll;
+pub mod timer;
+pub mod xosc;
+
+pub use alias::AliasBits;

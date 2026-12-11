@@ -1,0 +1,17 @@
+[package]
+name = "driver-raspberrypi"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+# The generation of the GPIO registers, which the SoC chooses.
+gpio-v1 = []
+gpio-v2 = []
+# The generation of the timer.
+timer-v1 = []
+timer-v2 = []
+
+[dependencies]
+devkit-core = { path = "../../../core" }

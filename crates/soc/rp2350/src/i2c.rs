@@ -15,7 +15,7 @@ use driver_synopsys::dw_apb_i2c::{Controller, Timing, handler};
 
 use crate::clocks::PERI_CLOCK_HZ;
 use crate::config::CORES;
-use crate::gpio::{Function, Pin, Pull, SIO_OE_CLR, SIO_OE_SET, SIO_OUT_CLR};
+use crate::gpio::{Function, Pin, Pull};
 use crate::interrupt::{Interrupt, Irq};
 use crate::regs::resets::Reset;
 use crate::resets;
@@ -130,11 +130,11 @@ impl I2c {
     fn recover(&mut self) -> hal::Result<()> {
         resets::hold(|w| self.id.set_reset(w));
         self.current = None;
-        let low = |pin: &Pin| pin.write_sio(SIO_OE_SET);
-        let release = |pin: &Pin| pin.write_sio(SIO_OE_CLR);
+        let low = |pin: &Pin| pin.set_output_enable(true);
+        let release = |pin: &Pin| pin.set_output_enable(false);
         for pin in [&self.sda, &self.scl] {
             release(pin);
-            pin.write_sio(SIO_OUT_CLR);
+            pin.set_level(false);
         }
         self.sda.set_function(Function::Sio);
         self.scl.set_function(Function::Sio);

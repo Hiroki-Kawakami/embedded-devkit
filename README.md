@@ -107,9 +107,9 @@ cargo clippy --manifest-path crates/driver/generic/gpio_button/Cargo.toml --test
 
 cd examples/hello
 devkit switch pico
-cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv6m -p driver-arm -p driver-synopsys -p soc-rp2040 -p board-generic-rp2040 -p board-raspberrypi-pico
+cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv6m -p driver-arm -p driver-raspberrypi -p driver-synopsys -p soc-rp2 -p soc-rp2040 -p board-generic-rp2040 -p board-raspberrypi-pico
 devkit switch pico2
-cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv8m -p driver-arm -p driver-synopsys -p soc-rp2350 -p board-generic-rp2350 -p board-raspberrypi-pico2
+cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv8m -p driver-arm -p driver-raspberrypi -p driver-synopsys -p soc-rp2 -p soc-rp2350 -p board-generic-rp2350 -p board-raspberrypi-pico2
 devkit switch xiao
 cargo clippy --release -p devkit-core -p driver-gpio-led -p driver-gpio-button -p arch-riscv -p arch-rv32imac -p driver-espressif -p soc-esp -p soc-esp32c6 -p board-generic-esp32c6 -p board-xiao-esp32c6
 devkit switch tab5
@@ -122,8 +122,7 @@ The bootloader of a SoC is built with `--locked`, so changing which crates depen
 on which, or adding one, also takes an update of its `Cargo.lock`:
 
 ```sh
-cargo generate-lockfile --offline --manifest-path crates/soc/rp2040/boot/Cargo.toml
-cargo generate-lockfile --offline --manifest-path crates/soc/rp2350/boot/Cargo.toml
+cargo generate-lockfile --offline --manifest-path crates/soc/rp2/boot/Cargo.toml
 cargo generate-lockfile --offline --manifest-path crates/soc/esp/boot/Cargo.toml
 ```
 
@@ -144,15 +143,16 @@ Building `examples/hello` updates its own.
 | [`arch-riscv`](crates/arch/riscv/README.md) | RISC-V: startup, traps, thread switching, for the crates of each ISA |
 | [`arch-rv32imac`](crates/arch/rv32imac/README.md) | RV32IMAC |
 | [`arch-rv32imafc`](crates/arch/rv32imafc/README.md) | RV32IMAFC |
+| [`driver-raspberrypi`](crates/driver/ip/raspberrypi/README.md) | peripherals that Raspberry Pi designs and its SoCs share |
 | [`driver-espressif`](crates/driver/ip/espressif/README.md) | peripherals that Espressif designs and its SoCs share |
 | [`driver-arm`](crates/driver/ip/arm/README.md) | peripherals that Arm designs and SoC vendors license |
 | [`driver-synopsys`](crates/driver/ip/synopsys/README.md) | peripherals of Synopsys' DesignWare that SoC vendors license |
 | [`driver-gpio-led`](crates/driver/generic/gpio_led/README.md) | an LED on a pin |
 | [`driver-gpio-button`](crates/driver/generic/gpio_button/README.md) | buttons on pins |
-| [`soc-rp2040`](crates/soc/rp2040/README.md) | RP2040: registers, clocks, peripherals, runners |
-| [`soc-rp2040-boot`](crates/soc/rp2040/boot/README.md) | boot2 and bootloader of the RP2040 |
-| [`soc-rp2350`](crates/soc/rp2350/README.md) | RP2350: registers, clocks, peripherals, runners |
-| [`soc-rp2350-boot`](crates/soc/rp2350/boot/README.md) | bootloader of the RP2350 |
+| [`soc-rp2`](crates/soc/rp2/README.md) | what Raspberry Pi's SoCs share beyond their peripherals: starting core 1, runners |
+| [`soc-rp2-boot`](crates/soc/rp2/boot/README.md) | bootloader of Raspberry Pi's SoCs, with the RP2040's boot2 |
+| [`soc-rp2040`](crates/soc/rp2040/README.md) | RP2040: registers, clocks, peripherals |
+| [`soc-rp2350`](crates/soc/rp2350/README.md) | RP2350: registers, clocks, peripherals |
 | [`soc-esp`](crates/soc/esp/README.md) | what Espressif's SoCs share beyond their peripherals: boot ROM calls, boot flash, runners |
 | [`soc-esp-boot`](crates/soc/esp/boot/README.md) | bootloader of Espressif's SoCs |
 | [`soc-esp32c6`](crates/soc/esp32c6/README.md) | ESP32-C6: registers, clocks, peripherals |

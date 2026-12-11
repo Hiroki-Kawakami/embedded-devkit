@@ -8,21 +8,18 @@ use core::ptr::null_mut;
 use devkit_core::claim::{Claim, Claims, InUse};
 use devkit_core::hal::gpio::{InputPin, OutputPin, SyncOutputPin, Trigger, WaitPin};
 use devkit_core::hal::{self, Error};
-use devkit_core::reg::{R, RW, Reg};
 use devkit_core::sync::{OnceLock, Signal};
+pub use driver_raspberrypi::gpio::Pull;
+use driver_raspberrypi::gpio::{Gpio, Instance, Interrupt as PinInterrupt};
 
-use crate::AtomicBits;
 use crate::cores::core;
 use crate::interrupt::{Interrupt, Irq};
-use crate::regs::{IO_BANK0, PADS_BANK0, SIO};
 use crate::resets;
 
 const PIN_COUNT: usize = 30;
-const FUNCTION_NONE: u32 = 31;
-/// Of the interrupt registers, each with four bits for a pin: level low, level
-/// high, edge low and edge high.
-const PINS_PER_REGISTER: usize = 8;
-const EDGES: u32 = 0xcccc_cccc;
+
+pub(crate) const GPIO: Gpio =
+    unsafe { Gpio::new(Instance { io_bank: 0x4001_4000, pads: 0x4001_c000, sio: 0xd000_0000 }) };
 
 static CLAIMS: Claims = Claims::new();
 static BANK_INTERRUPT: OnceLock<Interrupt> = OnceLock::new();
@@ -44,13 +41,6 @@ pub enum Function {
     Usb = 9,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Pull {
-    None,
-    Up,
-    Down,
-}
-
 /// A pin, which is connected to nothing until `set_function` and after it is
 /// dropped.
 pub struct Pin {
@@ -65,13 +55,9 @@ impl Pin {
             return Err(Error::InvalidArgument);
         }
         let claim = CLAIMS.claim(number)?;
-        resets::release(|w| {
-            w.set_io_bank0(true);
-            w.set_pads_bank0(true);
-        });
-        let pin = Self { number, _claim: claim };
-        pin.connect(FUNCTION_NONE);
-        Ok(pin)
+        release_banks();
+        GPIO.disconnect(number);
+        Ok(Self { number, _claim: claim })
     }
 
     pub fn number(&self) -> usize {
@@ -79,51 +65,46 @@ impl Pin {
     }
 
     pub fn set_function(&mut self, function: Function) {
-        set_function(self.number, function);
+        GPIO.connect(self.number, function as u32);
     }
 
     pub fn set_pull(&mut self, pull: Pull) {
-        PADS_BANK0.gpio(self.number).modify(|w| {
-            w.set_pue(pull == Pull::Up);
-            w.set_pde(pull == Pull::Down);
-        });
+        GPIO.set_pull(self.number, pull);
     }
 
     /// What the pad reads, whatever drives it.
     pub fn is_high(&self) -> bool {
-        SIO.gpio_in().read().0 & self.mask() != 0
+        GPIO.level(self.number)
     }
 
-    fn mask(&self) -> u32 {
-        1 << self.number
+    /// Only while it is connected to `Function::Sio`.
+    pub(crate) fn set_level(&self, high: bool) {
+        GPIO.set_level(self.number, high);
     }
 
-    fn connect(&self, function: u32) {
-        IO_BANK0.gpio_ctrl(self.number).write(|w| w.set_funcsel(function));
+    /// Only while it is connected to `Function::Sio`.
+    pub(crate) fn set_output_enable(&self, enable: bool) {
+        GPIO.set_output_enable(self.number, enable);
     }
 }
 
 impl Drop for Pin {
     fn drop(&mut self) {
-        self.connect(FUNCTION_NONE);
+        GPIO.disconnect(self.number);
     }
 }
 
-fn set_function(number: usize, function: Function) {
-    PADS_BANK0.gpio(number).modify(|w| {
-        w.set_ie(true);
-        w.set_od(false);
-    });
-    IO_BANK0.gpio_ctrl(number).write(|w| w.set_funcsel(function as u32));
-}
-
-/// Without a `Pin`, for consoles that run before pins are owned.
-pub(crate) fn set_function_unowned(number: usize, function: Function) {
+fn release_banks() {
     resets::release(|w| {
         w.set_io_bank0(true);
         w.set_pads_bank0(true);
     });
-    set_function(number, function);
+}
+
+/// Without a `Pin`, for consoles that run before pins are owned.
+pub(crate) fn set_function_unowned(number: usize, function: Function) {
+    release_banks();
+    GPIO.connect(number, function as u32);
 }
 
 /// A pin that software drives. It stops driving when dropped.
@@ -135,21 +116,16 @@ impl Output {
     /// `InvalidArgument` if there is no such pin.
     pub fn new(number: usize, high: bool) -> hal::Result<Self> {
         let mut pin = Pin::new(number)?;
-        let mask = pin.mask();
-        if high {
-            SIO.gpio_out_set().write(|w| w.0 = mask);
-        } else {
-            SIO.gpio_out_clr().write(|w| w.0 = mask);
-        }
+        pin.set_level(high);
         pin.set_function(Function::Sio);
-        SIO.gpio_oe_set().write(|w| w.0 = mask);
+        pin.set_output_enable(true);
         Ok(Self { pin })
     }
 }
 
 impl Drop for Output {
     fn drop(&mut self) {
-        SIO.gpio_oe_clr().write(|w| w.0 = self.pin.mask());
+        self.pin.set_output_enable(false);
     }
 }
 
@@ -162,12 +138,7 @@ impl OutputPin for Output {
 
 impl SyncOutputPin for Output {
     fn set(&self, high: bool) {
-        let mask = self.pin.mask();
-        if high {
-            SIO.gpio_out_set().write(|w| w.0 = mask);
-        } else {
-            SIO.gpio_out_clr().write(|w| w.0 = mask);
-        }
+        self.pin.set_level(high);
     }
 }
 
@@ -184,7 +155,7 @@ impl Input {
         let mut pin = Pin::new(number)?;
         bank_interrupt()?;
         pin.set_pull(pull);
-        SIO.gpio_oe_clr().write(|w| w.0 = pin.mask());
+        pin.set_output_enable(false);
         pin.set_function(Function::Sio);
         Ok(Self { pin })
     }
@@ -196,9 +167,8 @@ impl Input {
 
 impl Drop for Input {
     fn drop(&mut self) {
-        let (register, shift) = interrupt_bits(self.pin.number);
         if let Some(interrupt) = BANK_INTERRUPT.get() {
-            enables(interrupt.core() as usize, register).clear_bits(|w| *w = 0xf << shift);
+            GPIO.stop_listening(interrupt.core() as usize, self.pin.number);
         }
     }
 }
@@ -211,23 +181,20 @@ impl InputPin for Input {
 
 impl WaitPin for Input {
     async fn wait(&mut self, trigger: Trigger) -> hal::Result<()> {
-        let bits = match trigger {
+        let interrupt = match trigger {
             Trigger::Low if !self.is_high() => return Ok(()),
             Trigger::High if self.is_high() => return Ok(()),
-            Trigger::Low => 0b0001,
-            Trigger::High => 0b0010,
-            Trigger::Falling => 0b0100,
-            Trigger::Rising => 0b1000,
-            Trigger::AnyEdge => 0b1100,
+            Trigger::Low => PinInterrupt::Low,
+            Trigger::High => PinInterrupt::High,
+            Trigger::Falling => PinInterrupt::Falling,
+            Trigger::Rising => PinInterrupt::Rising,
+            Trigger::AnyEdge => PinInterrupt::AnyEdge,
         };
         let number = self.pin.number;
-        let (register, shift) = interrupt_bits(number);
-        let bits = bits << shift;
-        let Some(interrupt) = BANK_INTERRUPT.get() else { unreachable!() };
-        let armed = Armed { enables: enables(interrupt.core() as usize, register), bits };
+        let Some(bank) = BANK_INTERRUPT.get() else { unreachable!() };
+        let armed = Armed { core: bank.core() as usize, pin: number };
         WAKE[number].try_take();
-        raw_interrupts(register).write_value(bits & EDGES);
-        armed.enables.set_bits(|w| *w = bits);
+        GPIO.listen(armed.core, number, interrupt);
         WAKE[number].wait_async().await;
         Ok(())
     }
@@ -235,13 +202,13 @@ impl WaitPin for Input {
 
 /// Turns the interrupt of a wait off if the handler did not.
 struct Armed {
-    enables: Reg<u32, RW>,
-    bits: u32,
+    core: usize,
+    pin: usize,
 }
 
 impl Drop for Armed {
     fn drop(&mut self) {
-        self.enables.clear_bits(|w| *w = self.bits);
+        GPIO.stop_listening(self.core, self.pin);
     }
 }
 
@@ -253,44 +220,6 @@ fn bank_interrupt() -> Result<&'static Interrupt, InUse> {
     })
 }
 
-/// The register of the pin's interrupt bits, and where they start.
-fn interrupt_bits(number: usize) -> (usize, usize) {
-    (number / PINS_PER_REGISTER, number % PINS_PER_REGISTER * 4)
-}
-
-fn raw_interrupts(register: usize) -> Reg<u32, RW> {
-    unsafe { Reg::new(IO_BANK0.intr0().address() + register * 4) }
-}
-
-fn enables(core: usize, register: usize) -> Reg<u32, RW> {
-    unsafe { Reg::new(IO_BANK0.proc_inte0(core).address() + register * 4) }
-}
-
-fn pending(core: usize, register: usize) -> Reg<u32, R> {
-    unsafe { Reg::new(IO_BANK0.proc_ints0(core).address() + register * 4) }
-}
-
-// Turns off all interrupts of a pin that fired, as a level would fire again
-// right away, and leaves the rest to the wait.
 unsafe fn handler(_: *mut ()) {
-    let core = core();
-    for register in 0..PIN_COUNT.div_ceil(PINS_PER_REGISTER) {
-        let fired = pending(core, register).read();
-        if fired == 0 {
-            continue;
-        }
-        let mut pins = 0;
-        for pin in 0..PINS_PER_REGISTER {
-            if fired >> (pin * 4) & 0xf != 0 {
-                pins |= 0xf << (pin * 4);
-            }
-        }
-        enables(core, register).clear_bits(|w| *w = pins);
-        raw_interrupts(register).write_value(fired & EDGES);
-        for pin in 0..PINS_PER_REGISTER {
-            if fired >> (pin * 4) & 0xf != 0 {
-                WAKE[register * PINS_PER_REGISTER + pin].signal(());
-            }
-        }
-    }
+    GPIO.take_fired(core(), |pin| WAKE[pin].signal(()));
 }

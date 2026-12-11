@@ -12,12 +12,14 @@ use core::ptr::null_mut;
 
 use arch_armv6m::{interrupt, thread};
 use devkit_core::code;
+use driver_raspberrypi::fifo::Fifo;
 
 use crate::interrupt::{Interrupt, Irq};
 use crate::regs::{PSM, SIO};
-use crate::{AtomicBits, time};
+use crate::{AliasBits, time};
 
 const IRQS: [Irq; 2] = [Irq::SioProc0, Irq::SioProc1];
+const FIFO: Fifo = unsafe { Fifo::new(0xd000_0000) };
 
 struct Start {
     interrupt_stack: Range<usize>,
@@ -35,16 +37,6 @@ pub(crate) fn core() -> usize {
     SIO.cpuid().read() as usize
 }
 
-fn drain() {
-    while SIO.fifo_st().read().vld() {
-        SIO.fifo_rd().read();
-    }
-}
-
-fn send_event() {
-    unsafe { asm!("sev", options(nostack, preserves_flags)) };
-}
-
 /// Called once, on core 0, before anything else uses its FIFO.
 ///
 /// # Safety
@@ -59,22 +51,7 @@ pub(crate) unsafe fn start_core1(interrupt_stack: Range<usize>, entry: extern "C
     while !PSM.frce_off().read().proc1() {}
     PSM.frce_off().clear_bits(|w| w.set_proc1(true));
 
-    // It answers each word with the same, and waits for the first again if it
-    // did not expect one.
-    let words = [0, 0, 1, interrupt::vector_table(), stack_end, main1 as *const () as usize];
-    let mut next = 0;
-    while next < words.len() {
-        let word = words[next] as u32;
-        if word == 0 {
-            drain();
-            send_event();
-        }
-        while !SIO.fifo_st().read().rdy() {}
-        SIO.fifo_wr().write_value(word);
-        send_event();
-        while !SIO.fifo_st().read().vld() {}
-        next = if SIO.fifo_rd().read() == word { next + 1 } else { 0 };
-    }
+    unsafe { soc_rp2::launch_core1(FIFO, interrupt::vector_table(), stack_end, main1 as *const () as usize) };
     // Only now, as the interrupt handler would have taken the answers.
     init_interrupt(0);
 }
@@ -107,12 +84,8 @@ fn init_interrupt(core: usize) {
 #[code(kernel)]
 unsafe fn handler(_: *mut ()) {
     // Before `interrupted`, or it may miss what it is interrupted for next.
-    drain();
-    // Clears the errors, which interrupt as well.
-    SIO.fifo_st().write(|w| {
-        w.set_wof(true);
-        w.set_roe(true);
-    });
+    FIFO.drain();
+    FIFO.clear_errors();
     devkit_core::platform::interrupted();
 }
 
@@ -120,7 +93,5 @@ unsafe fn handler(_: *mut ()) {
 pub(crate) fn interrupt_other() {
     unsafe { asm!("dmb", options(nostack, preserves_flags)) };
     // If it is full, the other core is yet to be interrupted.
-    if SIO.fifo_st().read().rdy() {
-        SIO.fifo_wr().write_value(0);
-    }
+    FIFO.try_push(0);
 }

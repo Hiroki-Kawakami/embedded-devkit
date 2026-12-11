@@ -1,8 +1,8 @@
 # soc-rp2350
 
 RP2350: two Cortex-M33 cores, in the Secure state, 520 KB of SRAM and external
-QSPI flash. The RISC-V cores are not used. The bootloader is in
-[`boot`](boot/README.md).
+QSPI flash. The RISC-V cores are not used. The bootloader and the runners are
+those of [`soc-rp2`](../rp2/README.md).
 
 ## Support
 
@@ -21,9 +21,11 @@ QSPI flash. The RISC-V cores are not used. The bootloader is in
 | Low-power modes | no | idle cores wait for interrupts (WFI) |
 
 `regs` defines the registers of the peripherals, including unsupported ones,
-but those of IPs that Raspberry Pi licenses: the UARTs are PL011s of
-[`driver-arm`](../../driver/ip/arm/README.md), I2C DW_apb_i2cs of
-[`driver-synopsys`](../../driver/ip/synopsys/README.md), which this crate gives
+but those of shared IPs: the crystal oscillator, the PLLs, the timers, the GPIO
+bank and the FIFOs between the cores are in
+[`driver-raspberrypi`](../../driver/ip/raspberrypi/README.md), the UARTs are
+PL011s of [`driver-arm`](../../driver/ip/arm/README.md), I2C DW_apb_i2cs of
+[`driver-synopsys`](../../driver/ip/synopsys/README.md). This crate gives them
 addresses, clocks, pins and interrupts. The SPI controllers, PL022s, the TRNG and
 the OTP controller have no registers here, and neither have the Cortex-M33
 registers (PPB). Drivers share resets, pins and interrupts through this crate.
@@ -71,8 +73,8 @@ The rest of the flash is for the partitions, which are aligned to 4 KB. After
 | `usb` (default) | writes the flash with picotool | also reboots the board |
 | `swd` | writes the flash with OpenOCD | also resets the chip; with `lrun`, loads the bootloader and the application to SRAM instead |
 
-They work as [those of the RP2040](../rp2040/README.md#runners), with
-Raspberry Pi's OpenOCD and `target/rp2350.cfg`.
+They are those of [`soc-rp2`](../rp2/README.md#runners), with Raspberry Pi's
+OpenOCD and `target/rp2350.cfg`.
 
 ## Clocks and time
 
@@ -128,8 +130,9 @@ nothing until `set_function`, and after it is dropped. `set_function` also ends
 the isolation of the pad, which the pads have after a reset.
 
 `regs` was generated from `RP2350.svd` of pico-sdk 2.3.1, taking only facts. For
-the peripherals that the bus has atomic accesses for,
-`AtomicBits` changes single bits without a critical section. SIO and the PPB have
+the peripherals that the bus has set and clear aliases
+for, `AliasBits`, of `driver-raspberrypi`, changes single bits through them,
+without a critical section. SIO and the PPB have
 none. `write` starts from 0, not from the reset value.
 
 ## GPIO

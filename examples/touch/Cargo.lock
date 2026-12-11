@@ -231,6 +231,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "driver-raspberrypi"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+]
+
+[[package]]
 name = "driver-st712x"
 version = "0.1.0"
 dependencies = [
@@ -278,6 +285,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "soc-rp2"
+version = "0.1.0"
+dependencies = [
+ "driver-raspberrypi",
+]
+
+[[package]]
 name = "soc-rp2040"
 version = "0.1.0"
 dependencies = [
@@ -285,7 +299,9 @@ dependencies = [
  "devkit-core",
  "devkit-log",
  "driver-arm",
+ "driver-raspberrypi",
  "driver-synopsys",
+ "soc-rp2",
 ]
 
 [[package]]
@@ -296,7 +312,9 @@ dependencies = [
  "devkit-core",
  "devkit-log",
  "driver-arm",
+ "driver-raspberrypi",
  "driver-synopsys",
+ "soc-rp2",
 ]
 
 [[package]]

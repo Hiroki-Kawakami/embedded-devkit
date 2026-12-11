@@ -1,7 +1,7 @@
 # soc-rp2040
 
 RP2040: two Cortex-M0+ cores, 264 KB of SRAM and external QSPI flash. The
-bootloader is in [`boot`](boot/README.md).
+bootloader and the runners are those of [`soc-rp2`](../rp2/README.md).
 
 ## Support
 
@@ -19,10 +19,13 @@ bootloader is in [`boot`](boot/README.md).
 | Low-power modes | no | idle cores wait for interrupts (WFI) |
 
 `regs` defines the registers of all peripherals, including unsupported ones,
-but those of IPs that Raspberry Pi licenses: the UARTs are PL011s of
-[`driver-arm`](../../driver/ip/arm/README.md), I2C and the SSI of the flash
-DW_apb_i2cs and a DW_apb_ssi of [`driver-synopsys`](../../driver/ip/synopsys/README.md),
-which this crate gives addresses, clocks, pins and interrupts. The SPI
+but those of shared IPs: the crystal oscillator, the PLLs, the timer, the GPIO
+bank and the FIFOs between the cores are in
+[`driver-raspberrypi`](../../driver/ip/raspberrypi/README.md), the UARTs are
+PL011s of [`driver-arm`](../../driver/ip/arm/README.md), I2C and the SSI of the
+flash DW_apb_i2cs and a DW_apb_ssi of
+[`driver-synopsys`](../../driver/ip/synopsys/README.md). This crate gives them
+addresses, clocks, pins and interrupts. The SPI
 controllers, PL022s, have no registers here yet. Drivers share resets, pins and
 interrupts through this crate. GPIO and I2C
 implement the traits of [the HAL](../../core/README.md#hal); the rest of the
@@ -36,7 +39,7 @@ APIs here are specific to this SoC and may change.
 | `cores` | 1, 2 | 2 | how many cores run threads |
 | `main-stack-size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
 | `interrupt-stack-size` | 512 to 65536 | 2048 | the stack for interrupts of each core, in bytes |
-| `flash-type` | `generic`, `w25q` | `generic` | how [the bootloader](boot/README.md#flash) sets up the flash |
+| `flash-type` | `generic`, `w25q` | `generic` | how [the bootloader](../rp2/boot/README.md#rp2040-flash) sets up the flash |
 | `sys-clock-hz` | 48000000 to 133000000 | 125000000 | the clock of the cores and peripherals |
 | `xosc-hz` | 1000000 to 15000000 | none | the crystal, which the board sets |
 
@@ -68,34 +71,8 @@ except for the two stacks is the heap, with `DEFAULT`, `INTERNAL` and `DMA`.
 | `usb` (default) | writes the flash with picotool | also reboots the board |
 | `swd` | writes the flash with OpenOCD | also resets the chip; with `lrun`, loads the bootloader and the application to SRAM instead |
 
-- **`usb`** needs the board in BOOTSEL mode: hold its BOOTSEL button while
-  connecting it to USB.
-- **`swd`** works with any CMSIS-DAP adapter, such as a Pico with Raspberry Pi's
-  debugprobe firmware. It uses 5 MHz. This is the only one that can run `lrun`
-  without writing the application to the flash.
-
-### How `swd` works
-
-OpenOCD erases blocks of 64 KB. The runner therefore first reads the blocks that
-it writes only partly, and writes back what it does not change. Otherwise,
-erasing for one file could erase what was already written of another, or a data
-partition without an image.
-
-OpenOCD's `reset` leaves clocks and peripherals as the last program set them, so
-`devkit run` resets everything but the oscillators through the watchdog. This
-interrupts the access that starts it. OpenOCD therefore prints a failed memory
-write, which is expected. `devkit flash` leaves the cores halted until the next
-reset.
-
-For `lrun`, the boot ROM must not start what is in flash. It is told through the
-watchdog's scratch registers to start an endless loop in SRAM, where the runner
-halts it. A breakpoint on the reset would not work, as the reset clears it. The
-runner then loads the bootloader, with the application's entry point in
-`PRELOADED_ENTRY`, and the application, and starts the bootloader, which sets
-up the clocks and the console before it starts the application.
-
-If a chip is locked up, resetting it this way may fail. `reset halt` in OpenOCD
-brings it back.
+They are those of [`soc-rp2`](../rp2/README.md#runners), with Raspberry Pi's
+OpenOCD and `target/rp2040.cfg`.
 
 ## Clocks and time
 
@@ -148,8 +125,9 @@ until `set_function`, and after it is dropped. `set_function` also ends the
 overrides of the IO bank for the pin.
 
 `regs` was generated from `RP2040.svd` of pico-sdk 2.3.1, taking only facts. For
-the peripherals that the bus has atomic accesses for,
-`AtomicBits` changes single bits without a critical section. SIO, SSI and the
+the peripherals that the bus has set and clear aliases
+for, `AliasBits`, of `driver-raspberrypi`, changes single bits through them,
+without a critical section. SIO, SSI and the
 Cortex-M0+ registers (PPB) have none. `write` starts from 0, not from the reset
 value.
 

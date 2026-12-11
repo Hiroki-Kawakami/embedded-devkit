@@ -17,7 +17,6 @@ use crate::clocks::PERI_CLOCK_HZ;
 use crate::config::CORES;
 use crate::gpio::{Function, Pin, Pull};
 use crate::interrupt::{Interrupt, Irq};
-use crate::regs::SIO;
 use crate::regs::resets::Reset;
 use crate::resets;
 
@@ -131,11 +130,12 @@ impl I2c {
     fn recover(&mut self) -> hal::Result<()> {
         resets::hold(|w| self.id.set_reset(w));
         self.current = None;
-        let (sda, scl) = (1 << self.sda.number(), 1 << self.scl.number());
-        let low = |mask: u32| SIO.gpio_oe_set().write(|w| w.0 = mask);
-        let release = |mask: u32| SIO.gpio_oe_clr().write(|w| w.0 = mask);
-        release(sda | scl);
-        SIO.gpio_out_clr().write(|w| w.0 = sda | scl);
+        let low = |pin: &Pin| pin.set_output_enable(true);
+        let release = |pin: &Pin| pin.set_output_enable(false);
+        for pin in [&self.sda, &self.scl] {
+            release(pin);
+            pin.set_level(false);
+        }
         self.sda.set_function(Function::Sio);
         self.scl.set_function(Function::Sio);
 
@@ -143,18 +143,18 @@ impl I2c {
             if self.sda.is_high() {
                 break;
             }
-            low(scl);
+            low(&self.scl);
             delay(RECOVERY_HALF_PERIOD);
-            release(scl);
+            release(&self.scl);
             delay(RECOVERY_HALF_PERIOD);
         }
-        low(scl);
+        low(&self.scl);
         delay(RECOVERY_HALF_PERIOD);
-        low(sda);
+        low(&self.sda);
         delay(RECOVERY_HALF_PERIOD);
-        release(scl);
+        release(&self.scl);
         delay(RECOVERY_HALF_PERIOD);
-        release(sda);
+        release(&self.sda);
         delay(RECOVERY_HALF_PERIOD);
         let free = self.sda.is_high() && self.scl.is_high();
 

@@ -12,11 +12,13 @@ use core::ptr::null_mut;
 
 use arch_armv8m::{interrupt, thread};
 use devkit_core::code;
+use driver_raspberrypi::fifo::Fifo;
 
 use crate::interrupt::{Interrupt, Irq, enable_here_too};
 use crate::regs::{PSM, SIO};
-use crate::{AtomicBits, time};
+use crate::{AliasBits, time};
 
+const FIFO: Fifo = unsafe { Fifo::new(0xd000_0000) };
 const BELL: u32 = 1;
 const BELL_PRIORITY: u32 = 3;
 
@@ -35,16 +37,6 @@ fn started_with() -> &'static Start {
 #[inline(always)]
 pub(crate) fn core() -> usize {
     SIO.cpuid().read() as usize
-}
-
-fn drain() {
-    while SIO.fifo_st().read().vld() {
-        SIO.fifo_rd().read();
-    }
-}
-
-fn send_event() {
-    unsafe { asm!("sev", options(nostack, preserves_flags)) };
 }
 
 /// Called once, on core 0.
@@ -66,22 +58,8 @@ pub(crate) unsafe fn start_core1(interrupt_stack: Range<usize>, entry: extern "C
     while !PSM.frce_off().read().proc1() {}
     PSM.frce_off().clear_bits(|w| w.set_proc1(true));
 
-    // It answers each word with the same, and waits for the first again if it
-    // did not expect one.
-    let words = [0, 0, 1, interrupt::vector_table(), stack_end, arch_armv8m::start_core_entry()];
-    let mut next = 0;
-    while next < words.len() {
-        let word = words[next] as u32;
-        if word == 0 {
-            drain();
-            send_event();
-        }
-        while !SIO.fifo_st().read().rdy() {}
-        SIO.fifo_wr().write_value(word);
-        send_event();
-        while !SIO.fifo_st().read().vld() {}
-        next = if SIO.fifo_rd().read() == word { next + 1 } else { 0 };
-    }
+    let entry = arch_armv8m::start_core_entry();
+    unsafe { soc_rp2::launch_core1(FIFO, interrupt::vector_table(), stack_end, entry) };
 }
 
 #[unsafe(no_mangle)]

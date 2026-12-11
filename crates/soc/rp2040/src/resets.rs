@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use crate::AtomicBits;
+use crate::AliasBits;
 use crate::regs::RESETS;
 use crate::regs::resets::Reset;
 

@@ -1,0 +1,58 @@
+# soc-rp2
+
+What Raspberry Pi's SoCs share beyond their peripherals: how the boot ROM
+starts core 1, the bootloader and the runners. The crates of each SoC,
+[`soc-rp2040`](../rp2040/README.md) and [`soc-rp2350`](../rp2350/README.md),
+use it with their addresses. Their peripherals are in
+[`driver-raspberrypi`](../../driver/ip/raspberrypi/README.md); see
+[the shared IPs](../../../docs/architecture.md#shared-ips).
+
+| | |
+|---|---|
+| `launch_core1` | the boot ROM's protocol that starts core 1 at an entry point, with a stack and a vector table, over the FIFOs |
+| `boot` | [the bootloader](boot/README.md) |
+| `host.py` | the base of the `soc.py` of these SoCs: their runners |
+
+`launch_core1` expects core 1 to have just been reset, which the SoC does
+through its power-on state machine, and leaves both FIFOs empty.
+
+## Runners
+
+`host.py` is the base class of the `soc.py` of these SoCs, which set OpenOCD's
+configuration and name of core 0, the addresses of the watchdog and of the
+power-on state machine's reset selection, and the stack of the wait loop below,
+and make the image of the bootloader.
+
+| | `devkit flash` | `devkit run` |
+|---|---|---|
+| `usb` (default) | writes the flash with picotool | also reboots the board |
+| `swd` | writes the flash with OpenOCD | also resets the chip; with `lrun`, loads the bootloader and the application to SRAM instead |
+
+- **`usb`** needs the board in BOOTSEL mode: hold its BOOTSEL button while
+  connecting it to USB.
+- **`swd`** works with any CMSIS-DAP adapter, such as a Pico with Raspberry Pi's
+  debugprobe firmware. It uses 5 MHz. This is the only one that can run `lrun`
+  without writing the application to the flash.
+
+### How `swd` works
+
+OpenOCD erases blocks of 64 KB. The runner therefore first reads the blocks that
+it writes only partly, and writes back what it does not change. Otherwise,
+erasing for one file could erase what was already written of another, or a data
+partition without an image.
+
+OpenOCD's `reset` leaves clocks and peripherals as the last program set them, so
+`devkit run` resets everything but the oscillators through the watchdog. This
+interrupts the access that starts it. OpenOCD therefore prints a failed memory
+write, which is expected. `devkit flash` leaves the cores halted until the next
+reset.
+
+For `lrun`, the boot ROM must not start what is in flash. It is told through the
+watchdog's scratch registers to start an endless loop in SRAM, where the runner
+halts it. A breakpoint on the reset would not work, as the reset clears it. The
+runner then loads the bootloader, with the application's entry point in
+`PRELOADED_ENTRY`, and the application, and starts the bootloader, which sets
+up the clocks and the console before it starts the application.
+
+If a chip is locked up, resetting it this way may fail. `reset halt` in OpenOCD
+brings it back.

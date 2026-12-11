@@ -93,8 +93,9 @@ what its interrupt handler does, and its state. The SoC's crate has what is
 specific to the chip: the address, claiming it, its pins, resets, clocks and
 registering its interrupt, and what its vendor added around the IP. It gives
 the driver what it needs as values, and its own types keep their API while the
-driver does the work. A SoC's bus features, such as atomic set and clear
-aliases, are not used in drivers. Where SoCs have different versions of an IP,
+driver does the work. A driver of another vendor's IP uses a feature of a SoC's
+bus, such as aliases that set and clear bits, only under a cargo feature that
+the SoC chooses. Where SoCs have different versions of an IP,
 the driver has a module for each, which the SoC chooses with a cargo feature. A
 peripheral that a SoC vendor designs and only one of its SoCs has stays in that
 SoC's crate until another has it.
@@ -109,7 +110,7 @@ of licensed IPs, also of those that no driver uses yet.
 ## SoC families
 
 What SoCs of a family share beyond their peripherals is in the crate of the
-family, in `crates/soc/`, as `soc-esp`: calls to the boot ROM, the boot flash,
+family, in `crates/soc/`, as `soc-esp` and `soc-rp2`: calls to the boot ROM, the boot flash,
 the bootloader, and the host code of their runners, which their `soc.py` loads.
 Its crate takes what differs as values from the SoC's crate, as a driver does.
 

@@ -9,7 +9,6 @@
 
 extern crate alloc;
 
-mod atomic;
 pub mod clocks;
 mod cores;
 pub mod flash;
@@ -23,7 +22,7 @@ mod sync;
 mod time;
 pub mod uart;
 
-pub use atomic::AtomicBits;
+pub use driver_raspberrypi::AliasBits;
 
 /// Where things are in memory on the target, and its integer config items.
 pub mod config {
