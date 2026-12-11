@@ -10,6 +10,7 @@ by which driver or how many there are.
 | `input` | keys and buttons, and the gestures made with them |
 | `serial` | ports that send bytes, such as UARTs and USB serial ports |
 | `display` | screens that show layers of pixels from buffers in memory |
+| `touch` | touch panels and pads, which report where fingers are |
 
 ## Devices
 
@@ -174,7 +175,49 @@ them. `wait_frame` has to return only once the display reads what `configure`
 and `present` gave before, and no longer what they replaced. `set_brightness`
 is `Unsupported` unless the driver has a way.
 
+## Touch
+
+A touch device reports samples: the fingers on it at a time, each a `Contact`
+with where the chip saw it and an `id` that stays the same while it touches.
+A sample with none tells that they all left; none again after none is not
+reported.
+
+```rust
+let subscription = Touch::subscribe(
+    touch::on_display(),
+    |sample| { /* sample.contacts, on the drivers' thread */ },
+);
+```
+
+`subscribe` takes the devices whose `Info` its first argument is true for, such
+as `on_display()` for those on a display, also those registered later, and calls the callback with each of their samples, as
+`Input::subscribe` does. `contacts(out)` gives the fingers of the latest sample.
+
+Points are where the chip saw them, not turned or scaled for a display. `Info`
+has what it takes to place them, for what draws on the display to use:
+
+- **`size`**: the chip reports `0..width` and `0..height`, which may reach past
+  the display.
+- **`max_contacts`**: how many fingers it tells apart.
+- **`display`**: for a panel on a display, a `Mapping` with the display's ID and
+  where each of its axes is on the chip. An `Axis` takes the chip's X or Y
+  (`from`), and has the chip's coordinates of the display's edge at 0 and of its
+  far edge (`edges`): greater first if the axis is mirrored, and as far apart as
+  the display's length if it is not scaled. The display's length is in its own
+  `Info`. Its picture is that before it is turned.
+
+`register` returns `InvalidArgument` for a mapping that takes both axes from one
+of the chip, or has edges that are the same or past the chip's size, and for no
+contacts.
+
+### Drivers
+
+A driver has `info` and `run`, which reads the chip and reports each sample with
+`Samples::emit`, with the time it was read. When it reads is up to the driver,
+as its chip tells of new samples, and how it learns of them, by an interrupt or
+by polling, is the driver's type.
+
 ## Tests
 
 Devices registered by one unit test stay for the others, so each test uses keys
-of its own.
+or sizes of its own.

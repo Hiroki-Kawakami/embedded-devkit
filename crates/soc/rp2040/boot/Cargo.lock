@@ -64,6 +64,7 @@ dependencies = [
  "board-generic-esp32p4",
  "devkit-core",
  "devkit-log",
+ "driver-gt911",
  "driver-ili9881c",
  "driver-mipi-dsi-display",
  "driver-pi4ioe",
@@ -158,6 +159,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "driver-gt911"
+version = "0.1.0"
+dependencies = [
+ "devkit-core",
+ "devkit-log",
+]
+
+[[package]]
 name = "driver-ili9881c"
 version = "0.1.0"
 dependencies = [
@@ -192,6 +201,7 @@ name = "driver-st712x"
 version = "0.1.0"
 dependencies = [
  "devkit-core",
+ "devkit-log",
  "driver-mipi-dsi-display",
 ]
 

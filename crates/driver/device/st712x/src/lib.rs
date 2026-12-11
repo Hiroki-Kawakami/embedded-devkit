@@ -6,10 +6,11 @@
  * setup and timing of the 720x1280 modules of the M5Stack Tab5.
  */
 
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 
 mod st7121;
 mod st7123;
+mod touch;
 
 use devkit_core::device::Result;
 use devkit_core::device::display::{Format, Formats, Size};
@@ -17,6 +18,7 @@ use devkit_core::executor::sleep;
 use devkit_core::hal::mipi_dsi::{self, Host, Link, Timing};
 use devkit_core::time::Duration;
 use driver_mipi_dsi_display::Panel;
+pub use touch::{ADDRESS, Int, MAX_FREQUENCY_HZ, NoInt, POLL_PERIOD, St712xTouch};
 
 const SWRESET: u8 = 0x01;
 const AFTER_RESET: Duration = Duration::from_millis(120);

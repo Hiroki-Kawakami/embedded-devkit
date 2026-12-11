@@ -35,7 +35,8 @@ The other pins are inputs.
 ## Devices
 
 `init` moves the console to a [device](../../core/docs/device.md), sets up the
-IO expanders, resets the LCD and the touch panel, and registers the display.
+IO expanders, resets the LCD and the touch panel, and registers the display and
+the touch panel.
 
 The LCD is one of three, told apart by the touch panel that comes with it:
 
@@ -52,3 +53,9 @@ on the SoC's DSI host, 720x1280 at 294 ppi, with the backlight on GPIO22 at
 until the application sets a brightness.
 
 The display streams with all three, after power-on and after resets.
+
+The touch panel is [`driver-gt911`](../../driver/device/gt911/README.md) or the
+touch of [`driver-st712x`](../../driver/device/st712x/README.md), read when its
+interrupt on GPIO23, pulled up, signals. Both report 720x1280 and cover the
+screen as it is: X and Y of the chip are those of the display, from 0 to 720
+and to 1280.

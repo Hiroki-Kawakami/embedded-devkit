@@ -12,17 +12,20 @@ extern crate alloc;
 use alloc::sync::Arc;
 
 pub use board_generic_esp32p4::{init_bootloader, init_early};
+use devkit_core::device;
 use devkit_core::device::display::{Display, Size};
+use devkit_core::device::touch::{Axis, ChipAxis, Mapping, Touch};
 use devkit_core::executor::{join, sleep};
 use devkit_core::hal::gpio::OutputPin;
 use devkit_core::hal::i2c::{Address, Config as I2cConfig, Device, SharedBus};
 use devkit_core::hal::{self, Error};
 use devkit_core::time::Duration;
+use driver_gt911::Gt911;
 use driver_ili9881c::Ili9881c;
 use driver_mipi_dsi_display::{MipiDsiDisplay, Panel};
 use driver_pi4ioe::{ADDRESS_HIGH, ADDRESS_LOW, MAX_FREQUENCY_HZ, Mode, Pi4ioe};
 use driver_pwm_brightness::{Config as BrightnessConfig, PwmBrightness};
-use driver_st712x::{St7121, St7123};
+use driver_st712x::{St712xTouch, St7121, St7123};
 use soc_esp32p4::gpio::{Input, Output, Pull};
 use soc_esp32p4::i2c::{Config as BusConfig, I2c};
 use soc_esp32p4::ldo::Ldo;
@@ -37,11 +40,7 @@ const LCD_RESET: u8 = 4;
 const TOUCH_RESET: u8 = 5;
 const TOUCH_INT: usize = 23;
 
-const ST712X: Address = Address::seven(0x55);
-const ST712X_HZ: u32 = 100_000;
 const ST7121_VERSION: u8 = 1;
-const GT911: Address = Address::seven(0x14);
-const GT911_HZ: u32 = 400_000;
 
 const SCREEN: Size = Size::new(720, 1280);
 const PPI: u16 = 294;
@@ -69,9 +68,23 @@ pub async fn init() {
             return;
         }
     };
-    if let Err(error) = display(&bus, &expander).await {
-        devkit_log::error!("display: {error:?}");
+    let (display, lcd) = match display(&bus, &expander).await {
+        Ok(display) => display,
+        Err(error) => {
+            devkit_log::error!("display: {error:?}");
+            return;
+        }
+    };
+    if let Err(error) = touch(&bus, lcd, &display).await {
+        devkit_log::error!("touch: {error:?}");
     }
+}
+
+#[derive(Clone, Copy)]
+enum Lcd {
+    St7121,
+    St7123,
+    Ili9881c,
 }
 
 /// The first has the resets of the LCD, the touch panel and the camera, the
@@ -98,24 +111,47 @@ async fn io_expanders(bus: &Bus) -> hal::Result<Arc<Pi4ioe<I2c>>> {
     Ok(first)
 }
 
-async fn display(bus: &Bus, expander: &Arc<Pi4ioe<I2c>>) -> hal::Result<()> {
+async fn display(bus: &Bus, expander: &Arc<Pi4ioe<I2c>>) -> hal::Result<(Display, Lcd)> {
     let (reset, host) = join!(reset_panel_and_touch(expander), async { dsi_and_backlight() });
     reset?;
     let (dsi, brightness) = host?;
-    fn register(dsi: Dsi, panel: impl Panel, brightness: PwmBrightness<Pwm>) {
-        Display::register(MipiDsiDisplay::new(dsi, panel).with_brightness(brightness));
+    fn register(dsi: Dsi, panel: impl Panel, brightness: PwmBrightness<Pwm>) -> Display {
+        Display::register(MipiDsiDisplay::new(dsi, panel).with_brightness(brightness))
     }
     if let Some(version) = st712x_version(bus).await {
         if version == ST7121_VERSION {
-            register(dsi, St7121 { size: SCREEN, ppi: PPI }, brightness);
+            Ok((register(dsi, St7121 { size: SCREEN, ppi: PPI }, brightness), Lcd::St7121))
         } else {
-            register(dsi, St7123 { size: SCREEN, ppi: PPI }, brightness);
+            Ok((register(dsi, St7123 { size: SCREEN, ppi: PPI }, brightness), Lcd::St7123))
         }
-    } else if Device::new(bus.clone(), I2cConfig { address: GT911, frequency_hz: GT911_HZ }).read(&mut [0]).await.is_ok() {
-        register(dsi, Ili9881c { size: SCREEN, ppi: PPI }, brightness);
+    } else if device(bus, driver_gt911::ADDRESS_HIGH, driver_gt911::MAX_FREQUENCY_HZ).read(&mut [0]).await.is_ok() {
+        Ok((register(dsi, Ili9881c { size: SCREEN, ppi: PPI }, brightness), Lcd::Ili9881c))
     } else {
         devkit_log::error!("display: no known touch panel tells which LCD this is");
-        return Err(Error::Unsupported);
+        Err(Error::Unsupported)
+    }
+}
+
+fn device(bus: &Bus, address: Address, frequency_hz: u32) -> Device<I2c> {
+    Device::new(bus.clone(), I2cConfig { address, frequency_hz })
+}
+
+async fn touch(bus: &Bus, lcd: Lcd, display: &Display) -> device::Result<()> {
+    let int = Input::new(TOUCH_INT, Pull::Up)?;
+    let mapping = Some(Mapping {
+        display: display.id(),
+        x: Axis { from: ChipAxis::X, edges: (0, SCREEN.width) },
+        y: Axis { from: ChipAxis::Y, edges: (0, SCREEN.height) },
+    });
+    match lcd {
+        Lcd::St7121 | Lcd::St7123 => {
+            let device = device(bus, driver_st712x::ADDRESS, driver_st712x::MAX_FREQUENCY_HZ);
+            Touch::register(St712xTouch::new(device, mapping).await?.with_interrupt(int))?;
+        }
+        Lcd::Ili9881c => {
+            let device = device(bus, driver_gt911::ADDRESS_HIGH, driver_gt911::MAX_FREQUENCY_HZ);
+            Touch::register(Gt911::new(device, mapping).await?.with_interrupt(int))?;
+        }
     }
     Ok(())
 }
@@ -148,7 +184,7 @@ async fn reset_panel_and_touch(expander: &Arc<Pi4ioe<I2c>>) -> hal::Result<()> {
 }
 
 async fn st712x_version(bus: &Bus) -> Option<u8> {
-    let touch = Device::new(bus.clone(), I2cConfig { address: ST712X, frequency_hz: ST712X_HZ });
+    let touch = device(bus, driver_st712x::ADDRESS, driver_st712x::MAX_FREQUENCY_HZ);
     let mut version = [0];
     touch.write_read(&[0x00, 0x00], &mut version).await.ok()?;
     Some(version[0])

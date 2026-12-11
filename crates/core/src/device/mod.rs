@@ -13,6 +13,7 @@ pub mod led;
 mod registry;
 pub mod serial;
 mod service;
+pub mod touch;
 
 pub use error::{Error, Result};
 pub use grid::{Grid, Position};
