@@ -8,9 +8,9 @@
 
 pub mod regs;
 
-use devkit_core::hal::i2c::{Address, Operation};
-use devkit_core::hal::{Error, Result};
-use devkit_core::sync::Signal;
+use devkit::hal::i2c::{Address, Operation};
+use devkit::hal::{Error, Result};
+use devkit::sync::Signal;
 
 const COMMANDS: usize = 8;
 const FIFO_LEN: usize = 32;

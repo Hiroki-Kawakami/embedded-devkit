@@ -4,8 +4,10 @@
 boot ROM -> first stage (if the SoC needs one) -> bootloader -> application
 ```
 
-The bootloader is a program of its own, one for each SoC or family of SoCs.
-`devkit-boot` has the common part: loading the application image. What the boot
+The bootloader is a program of its own, one for each SoC or family of SoCs: the
+crate that the SoC's `bootloader.crate` names, which the CLI builds for the
+target with the same settings as the application. `devkit_boot` has the common
+part: loading the application image. What the boot
 ROM needs before it, and how the bootloader gets into RAM, is up to the SoC, as on
 [Raspberry Pi's SoCs](../crates/soc/rp2/boot/README.md) and
 [Espressif's SoCs](../crates/soc/esp/boot/README.md).
@@ -20,7 +22,7 @@ settings, so that an application can be updated without it:
   loads anything. The application changes their clocks in the same way.
 - **The console** of the board, which sends by polling. The bootloader logs to
   it, and the application goes on with it from its first line until the board
-  moves it to a [serial device](../crates/core/docs/device.md#serial).
+  moves it to a [serial device](../crates/devkit/docs/device.md#serial).
 
 The bootloader only depends on what is the board's, such as its crystal and its
 flash, and never on the settings of an application.
@@ -33,7 +35,7 @@ flash, and never on the settings of an application.
 | `lrun` | the bootloader loads code and data into SRAM and runs them there |
 
 These are the modes of the SoCs so far. SoCs and boards define their own by naming
-the [memories](configuration.md#memories-and-boot-modes) for code and data, so
+the [memories](configuration.md#the-target) for code and data, so
 that another mode could load into external RAM.
 
 The mode only decides where the application is linked to, and how runners start
@@ -50,7 +52,7 @@ the flash has 0, so a later reset starts from the flash again. Runners that load
 ## Application image
 
 `tools/devkit_cli/image.py` makes the image from the segments of the ELF, and
-`devkit-boot` reads it. It is stored at the start of the `app`
+`devkit_boot` reads it. It is stored at the start of the `app`
 [partition](partitions.md), which the bootloader finds in the partition table.
 It starts with a header of 256 bytes. All numbers are 32-bit and little-endian:
 

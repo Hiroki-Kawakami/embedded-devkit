@@ -1,7 +1,7 @@
-# soc-rp2040
+# soc_rp2040
 
 RP2040: two Cortex-M0+ cores, 264 KB of SRAM and external QSPI flash. The
-bootloader and the runners are those of [`soc-rp2`](../rp2/README.md).
+bootloader and the runners are those of [`soc_rp2`](../rp2/README.md).
 
 ## Support
 
@@ -21,36 +21,42 @@ bootloader and the runners are those of [`soc-rp2`](../rp2/README.md).
 `regs` defines the registers of all peripherals, including unsupported ones,
 but those of shared IPs: the crystal oscillator, the PLLs, the timer, the GPIO
 bank and the FIFOs between the cores are in
-[`driver-raspberrypi`](../../driver/ip/raspberrypi/README.md), the UARTs are
-PL011s of [`driver-arm`](../../driver/ip/arm/README.md), I2C and the SSI of the
+[`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md), the UARTs are
+PL011s of [`driver_arm`](../../driver/ip/arm/README.md), I2C and the SSI of the
 flash DW_apb_i2cs and a DW_apb_ssi of
-[`driver-synopsys`](../../driver/ip/synopsys/README.md). This crate gives them
+[`driver_synopsys`](../../driver/ip/synopsys/README.md). This crate gives them
 addresses, clocks, pins and interrupts. The SPI
 controllers, PL022s, have no registers here yet. Drivers share resets, pins and
 interrupts through this crate. GPIO and I2C
-implement the traits of [the HAL](../../core/README.md#hal); the rest of the
+implement the traits of [the HAL](../../devkit/README.md#hal); the rest of the
 APIs here are specific to this SoC and may change.
 
 ## Settings
 
-| `config` | values | default | |
+Boards and applications choose them in their `devkit.ncl`
+([configuration](../../../docs/configuration.md)).
+
+| target | values | default | |
 |---|---|---|---|
 | `arch` | `armv6m` | `armv6m` | |
-| `boot-mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
+| `boot_mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
 | `cores` | 1, 2 | 2 | how many cores run threads |
-| `main-stack-size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
-| `interrupt-stack-size` | 512 to 65536 | 2048 | the stack for interrupts of each core, in bytes |
-| `flash-type` | `generic`, `w25q` | `generic` | how [the bootloader](../rp2/boot/README.md#rp2040-flash) sets up the flash |
-| `sys-clock-hz` | 48000000 to 133000000 | 125000000 | the clock of the cores and peripherals |
-| `xosc-hz` | 1000000 to 15000000 | none | the crystal, which the board sets |
+| `main_stack_size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
+| `interrupt_stack_size` | 512 to 65536 | 2048 | the stack for interrupts of each core, in bytes |
 
-The build fails if the PLL cannot make `sys-clock-hz` exactly. `xosc-hz` has to be
+| setting | values | default | |
+|---|---|---|---|
+| `soc_rp2040.flash_type` | `generic`, `w25q` | `generic` | how [the bootloader](../rp2/boot/README.md#rp2040-flash) sets up the flash; cfg `rp2040_flash_type` |
+| `soc_rp2040.sys_clock_hz` | 48000000 to 133000000 | 125000000 | the clock of the cores and peripherals |
+| `soc_rp2040.xosc_hz` | 1000000 to 15000000 | none | the crystal, which the board sets |
+
+The build fails if the PLL cannot make `sys_clock_hz` exactly. `xosc_hz` has to be
 a whole number of MHz, and at least 5 MHz for the PLL.
 
 | `code` | default | |
 |---|---|---|
 | `kernel` | `ram` | see [code placement](../../../docs/code-placement.md) |
-| `uart-isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
+| `uart_isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
 
 ## Memory
 
@@ -72,7 +78,7 @@ except for the two stacks is the heap, with `DEFAULT`, `INTERNAL` and `DMA`.
 | `usb` (default) | writes the flash with picotool | also reboots the board |
 | `swd` | writes the flash with OpenOCD | also resets the chip; with `lrun`, loads the bootloader and the application to SRAM instead |
 
-They are those of [`soc-rp2`](../rp2/README.md#runners), with Raspberry Pi's
+They are those of [`soc_rp2`](../rp2/README.md#runners), with Raspberry Pi's
 OpenOCD and `target/rp2040.cfg`.
 
 ## Clocks and time
@@ -82,7 +88,7 @@ that have the fastest VCO, for the least jitter. They are found at build time.
 clk_peri, for UARTs, is clk_sys.
 
 The bootloader sets clk_sys to 125 MHz (`clocks::DEFAULT_SYS_CLOCK_HZ`), whatever
-`sys-clock-hz` is. `soc::init()` changes it to `sys-clock-hz` if the registers
+`sys_clock_hz` is. `soc::init()` changes it to `sys_clock_hz` if the registers
 have something else, and leaves it otherwise. UARTs that are on, such as the
 bootloader's console, first finish what they transmit, and keep their baud rate.
 From then on, clk_peri is `clocks::PERI_CLOCK_HZ`.
@@ -113,7 +119,7 @@ call with `arg` on that core until the `Interrupt` is dropped.
   between cores use 3.
 - It is always handled on the same core, the calling one if `core` is `None`.
 - It can be used from any core, by threads with interrupts on. The kernel
-  [does this on its core](../../core/docs/thread.md#cores), so once `disable` has
+  [does this on its core](../../devkit/docs/thread.md#cores), so once `disable` has
   returned or the `Interrupt` is dropped, the handler is not running any more.
 - Handlers, and code with interrupts off, can only use those of their own core.
   Handlers must not drop any.
@@ -127,7 +133,7 @@ overrides of the IO bank for the pin.
 
 `regs` was generated from `RP2040.svd` of pico-sdk 2.3.1, taking only facts. For
 the peripherals that the bus has set and clear aliases
-for, `AliasBits`, of `driver-raspberrypi`, changes single bits through them,
+for, `AliasBits`, of `driver_raspberrypi`, changes single bits through them,
 without a critical section. SIO, SSI and the
 Cortex-M0+ registers (PPB) have none. `write` starts from 0, not from the reset
 value.
@@ -183,7 +189,7 @@ controller, without DMA; there is no target mode.
   is done, which is at the end of the byte on the bus.
 
 The controller is that of
-[`driver-synopsys`](../../driver/ip/synopsys/README.md#i2c), whose receive FIFO
+[`driver_synopsys`](../../driver/ip/synopsys/README.md#i2c), whose receive FIFO
 has 16 bytes here.
 
 Transfers to a target that answers have not been tested on hardware yet.
@@ -209,12 +215,12 @@ something is taken. It always uses 8N1. `loopback` receives what is transmitted 
 be a `Uart`, or `configure` has started it and its TX pin without owning them,
 for the console of a bootloader. A `Uart` made later takes them over.
 `is_enabled` tells whether it is on. Receiving needs `buffered`, whose halves are
-those of [`driver-arm`](../../driver/ip/arm/README.md#pl011), keeping the `Uart`
+those of [`driver_arm`](../../driver/ip/arm/README.md#pl011), keeping the `Uart`
 and its interrupt. `BufferConfig` has the sizes of both buffers (256 bytes), the
 core that handles the interrupt (the calling one), and its priority (1).
 
 Fast transfers can lose data while **the other core reads a lot of flash**. The
-handler's code then has to wait for the flash. At 1 Mbaud, `uart-isr = "ram"`
+handler's code then has to wait for the flash. At 1 Mbaud, `uart_isr = "ram"`
 together with `kernel = "ram"` prevented this in the
 [measurements](#measurements). Interrupt handlers that take long, and critical
 sections, can still delay the handler.
@@ -222,13 +228,13 @@ sections, can still delay the handler.
 ## Flash
 
 `init()` makes the flash the one the program boots from, a
-[`SharedFlash`](../../core/README.md#hal) that can be mapped, for its partitions.
+[`SharedFlash`](../../devkit/README.md#hal) that can be mapped, for its partitions.
 It is read where it runs in place. With `xip`, the partition that the program
 runs from cannot be written.
 
 Erasing takes sectors of 4 KB, and writing pages of 256 bytes, with the boot
 ROM's functions. These leave the flash with slow 03h reads, so the routine of
-the `flash-type` (`flash/<flash-type>.rs`) then sets up fast reads again, as
+the `flash_type` (`flash/<flash_type>.rs`) then sets up fast reads again, as
 the bootloader does with it. Both are in assembly and in RAM, as nothing can
 run from the flash in between, and debug builds would call helpers in flash
 even from Rust in RAM.
@@ -247,8 +253,8 @@ decides what shares the cache.
 
 ### Code in RAM
 
-`kernel` took about 10.8 KB, and about 12.2 KB together with `uart-isr` (about
-13.0 KB with `sched-stats`). What a program does not use is left out, so this
+`kernel` took about 10.8 KB, and about 12.2 KB together with `uart_isr` (about
+13.0 KB with `devkit.sched_stats`). What a program does not use is left out, so this
 varies.
 
 ### Channels
@@ -276,11 +282,11 @@ it matters. "Kernel in RAM" is the default.
 
 ### UART
 
-1 Mbaud with `loopback` and `sched-stats`, with the interrupt on core 0. There were
+1 Mbaud with `loopback` and `devkit.sched_stats`, with the interrupt on core 0. There were
 180 runs for each case and placement. With futures on core 0 and core 1 reading
 a lot of flash, the number of runs that lost data was:
 
-| all in flash | kernel in RAM | kernel and `uart-isr` in RAM |
+| all in flash | kernel in RAM | kernel and `uart_isr` in RAM |
 |---|---|---|
 | 180 of 180 | 180 of 180 | 0 of 180 |
 
@@ -300,7 +306,7 @@ With the kernel in RAM and the rest in flash:
 
 ### Flash
 
-On a Raspberry Pi Pico, whose flash is a W25Q16JV, with `flash-type = "w25q"`:
+On a Raspberry Pi Pico, whose flash is a W25Q16JV, with `flash_type = "w25q"`:
 
 | | |
 |---|---|
@@ -310,7 +316,7 @@ On a Raspberry Pi Pico, whose flash is a W25Q16JV, with `flash-type = "w25q"`:
 | the same at priority 1 | 20 handled |
 | stack that writing with `block_on` adds to a thread | 0.6 KB, and 2.6 KB in a debug build |
 
-[`devkit-nvs`](../../nvs/README.md) in a partition of 6 blocks of 4 KB, committing
+[`devkit_nvs`](../../nvs/README.md) in a partition of 6 blocks of 4 KB, committing
 three keys of 4, 4 and 200 bytes each time:
 
 | | |

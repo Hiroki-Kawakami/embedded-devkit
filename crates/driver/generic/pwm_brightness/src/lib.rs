@@ -7,10 +7,10 @@
 
 #![cfg_attr(not(test), no_std)]
 
-use devkit_core::device::display::Brightness;
-use devkit_core::device::{Error, Result};
-use devkit_core::hal::pwm::Pwm;
-use devkit_core::sync::Mutex;
+use devkit::device::display::Brightness;
+use devkit::device::{Error, Result};
+use devkit::hal::pwm::Pwm;
+use devkit::sync::Mutex;
 
 const TOP: u64 = 99;
 
@@ -64,8 +64,8 @@ impl<P: Pwm> Brightness for PwmBrightness<P> {
 mod tests {
     use std::sync::{Arc, Mutex as StdMutex};
 
-    use devkit_core::executor::block_on;
-    use devkit_core::hal;
+    use devkit::executor::block_on;
+    use devkit::hal;
 
     use super::*;
 

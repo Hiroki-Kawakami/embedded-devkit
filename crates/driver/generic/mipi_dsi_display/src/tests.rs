@@ -5,8 +5,8 @@
 
 use std::sync::{Arc, Mutex as StdMutex};
 
-use devkit_core::executor::block_on;
-use devkit_core::hal;
+use devkit::executor::block_on;
+use devkit::hal;
 
 use super::*;
 

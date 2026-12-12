@@ -1,16 +1,16 @@
-# soc-rp2-boot
+# soc_rp2_boot
 
 The bootloader of Raspberry Pi's SoCs, in the first 12 KB of the flash, before
-the [partition table](../../../../docs/partitions.md). The CLI builds it for
-each target, in release mode and with `--locked`, and writes it with the
-application. [Booting](../../../../docs/boot.md) describes the image it loads.
+the [partition table](../../../../docs/partitions.md). The SoCs name it in their
+`bootloader.crate`, and the CLI builds it for each target, in release mode, and
+writes it with the application. [Booting](../../../../docs/boot.md) describes the image it loads.
 
 1. The boot ROM starts it in SRAM, as the SoC's section below tells.
 2. The bootloader sets up the clocks with their defaults and the board's
    console. It starts the application if the runner loaded it along with the
    bootloader. Otherwise, it sets up faster reads on the RP2040, finds the
    application's partition in the partition table, loads the application with
-   [`devkit-boot`](../../../boot/README.md) and starts it.
+   [`devkit_boot`](../../../boot/README.md) and starts it.
 
 The bootloader itself is in Rust. It runs from SRAM, as the flash cannot be read
 while its interface is set up. It uses `raw_entry!`, so it has neither the kernel
@@ -33,7 +33,7 @@ Only the RP2040's bootloader has it.
 
 ## RP2040: flash
 
-| `flash-type` | |
+| `soc_rp2040.flash_type` | |
 |---|---|
 | `generic` | keeps the slow 03h reads, for any chip |
 | `w25q` | quad reads with continuous read mode (EBh), at half of clk_sys |

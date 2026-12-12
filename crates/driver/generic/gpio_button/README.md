@@ -1,4 +1,4 @@
-# driver-gpio-button
+# driver_gpio_button
 
 Buttons on input pins of the HAL, as one `input` device. Each `Button` has its
 pin, its `Key` and whether it is active low; the board sets the pulls when it

@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::vec;
 use std::vec::Vec;
 
-use devkit_core::executor::block_on;
-use devkit_core::hal::flash::{Flash, MappedFlash, SharedFlash};
+use devkit::executor::block_on;
+use devkit::hal::flash::{Flash, MappedFlash, SharedFlash};
 
 use super::*;
 

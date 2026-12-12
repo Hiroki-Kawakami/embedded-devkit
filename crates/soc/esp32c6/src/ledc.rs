@@ -6,10 +6,10 @@
  * on any pins through the GPIO matrix.
  */
 
-use devkit_core::claim::{Claim, Claims};
-use devkit_core::hal::pwm;
-use devkit_core::hal::{self, Error};
-use devkit_core::sync::OnceLock;
+use devkit::claim::{Claim, Claims};
+use devkit::hal::pwm;
+use devkit::hal::{self, Error};
+use devkit::sync::OnceLock;
 use driver_espressif::ledc::{CHANNELS, Ledc};
 
 use crate::gpio::{GPIO, Pin};

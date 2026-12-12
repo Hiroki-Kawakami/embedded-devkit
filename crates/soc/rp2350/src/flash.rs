@@ -8,12 +8,12 @@
 
 use core::ptr::with_exposed_provenance;
 
-use devkit_core::hal::flash::{self, Flash, MappedFlash, SharedFlash};
-use devkit_core::hal::{Error, Result};
-use devkit_core::partition::{Kind, Table};
-use devkit_core::platform::without_flash;
+use devkit::hal::flash::{self, Flash, MappedFlash, SharedFlash};
+use devkit::hal::{Error, Result};
+use devkit::partition::{Kind, Table};
+use devkit::platform::without_flash;
+use devkit_config::target;
 
-use crate::config;
 use crate::interrupt::runs_from_flash;
 
 const SECTOR_SIZE: usize = 0x1000;
@@ -128,7 +128,7 @@ core::arch::global_asm!(
     "ret",
 );
 
-/// The flash the program boots from, at `config::FLASH`.
+/// The flash the program boots from, at `target::FLASH`.
 struct XipFlash;
 
 impl XipFlash {
@@ -149,7 +149,7 @@ impl XipFlash {
 
 impl Flash for XipFlash {
     fn size(&self) -> usize {
-        config::FLASH.len()
+        target::FLASH.len()
     }
 
     fn erase_size(&self) -> usize {
@@ -161,13 +161,13 @@ impl Flash for XipFlash {
     }
 
     async fn read(&self, offset: usize, buf: &mut [u8]) -> Result<()> {
-        let src = with_exposed_provenance::<u8>(config::FLASH.start + offset);
+        let src = with_exposed_provenance::<u8>(target::FLASH.start + offset);
         unsafe { buf.as_mut_ptr().copy_from_nonoverlapping(src, buf.len()) };
         Ok(())
     }
 
     async fn program(&self, offset: usize, data: &[u8]) -> Result<()> {
-        if config::XIP.iter().any(|xip| xip.contains(&data.as_ptr().addr())) {
+        if target::XIP.iter().any(|xip| xip.contains(&data.as_ptr().addr())) {
             return Err(Error::InvalidArgument);
         }
         self.run(*b"RP", [offset as u32, data.as_ptr().addr() as u32, data.len() as u32, 0]);
@@ -182,7 +182,7 @@ impl Flash for XipFlash {
 
 impl MappedFlash for XipFlash {
     fn map(&self, offset: usize, _len: usize) -> Result<*const u8> {
-        Ok(with_exposed_provenance(config::FLASH.start + offset))
+        Ok(with_exposed_provenance(target::FLASH.start + offset))
     }
 
     fn unmap(&self, _offset: usize, _len: usize) {}
@@ -200,7 +200,7 @@ pub(crate) fn init() {
     }
     let mut shared = SharedFlash::mapped(XipFlash);
     if runs_from_flash() {
-        let here = (init as fn() as usize).wrapping_sub(config::FLASH.start);
+        let here = (init as fn() as usize).wrapping_sub(target::FLASH.start);
         let running = Table::stored().and_then(|table| {
             table.iter().find(|p| p.kind() == Kind::App && (p.offset()..p.offset() + p.size()).contains(&here))
         });

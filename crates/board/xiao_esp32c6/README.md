@@ -1,4 +1,4 @@
-# board-xiao-esp32c6
+# board_xiao_esp32c6
 
 Seeed Studio XIAO ESP32C6, with an [ESP32-C6](../../soc/esp32c6/README.md) that
 has 4 MB of flash in its package, and a 40 MHz crystal. Its USB port is the SoC's
@@ -22,7 +22,7 @@ TX is on D6 (GPIO16) and RX on D7 (GPIO17).
 
 ## Devices
 
-`init` moves the console to a [device](../../core/docs/device.md) and registers:
+`init` moves the console to a [device](../../devkit/docs/device.md) and registers:
 
 | device | |
 |---|---|

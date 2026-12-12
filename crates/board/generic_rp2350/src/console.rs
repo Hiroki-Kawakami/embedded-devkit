@@ -5,8 +5,8 @@
 
 use core::fmt::{Arguments, Write};
 
-use devkit_core::device::serial::Serial;
-use devkit_core::sync::OnceLock;
+use devkit::device::serial::Serial;
+use devkit::sync::OnceLock;
 use soc_rp2350::uart::{BufferConfig, Config, Uart, UartId};
 
 const UART: UartId = UartId::Uart0;
@@ -18,14 +18,14 @@ static SERIAL: OnceLock<Serial> = OnceLock::new();
 
 pub(crate) fn init_bootloader() {
     if UART.configure(CONFIG.tx, CONFIG.baud_rate).is_ok() {
-        devkit_log::set_output(write_polled);
+        devkit::log::set_output(write_polled);
     }
 }
 
 /// Goes on with what the bootloader set up.
 pub(crate) fn init_early() {
     if UART.is_enabled() {
-        devkit_log::set_output(write_polled);
+        devkit::log::set_output(write_polled);
     }
 }
 
@@ -44,7 +44,7 @@ pub(crate) fn start() {
     if SERIAL.set(Serial::register(tx)).is_err() {
         panic!("the console was set up twice");
     }
-    devkit_log::set_output(write);
+    devkit::log::set_output(write);
 }
 
 fn write(text: Arguments) {

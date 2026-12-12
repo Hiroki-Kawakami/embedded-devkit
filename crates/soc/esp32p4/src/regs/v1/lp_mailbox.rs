@@ -7,7 +7,7 @@
  * describes them.
  */
 
-use devkit_core::reg::{R, RW, W, Reg, get, set};
+use devkit::reg::{R, RW, W, Reg, get, set};
 
 #[derive(Clone, Copy)]
 pub struct LpMailbox {

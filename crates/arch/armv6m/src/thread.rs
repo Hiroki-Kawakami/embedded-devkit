@@ -9,8 +9,8 @@
 use core::arch::{asm, global_asm};
 use core::ptr::with_exposed_provenance_mut;
 
-use devkit_core::platform::STACK_GUARD;
-use devkit_core::reg::{RW, Reg, W};
+use devkit::platform::STACK_GUARD;
+use devkit::reg::{RW, Reg, W};
 
 const ICSR: Reg<u32, W> = unsafe { Reg::new(0xe000_ed04) };
 const SHPR3: Reg<u32, RW> = unsafe { Reg::new(0xe000_ed20) };
@@ -51,7 +51,7 @@ static mut __devkit_hard_fault: usize = 0;
 /// Called once on each core, with interrupts off.
 pub unsafe fn init(interrupt_stack: usize) {
     unsafe {
-        (&raw mut __devkit_switch).write_volatile(devkit_core::platform::switch as *const () as usize);
+        (&raw mut __devkit_switch).write_volatile(devkit::platform::switch as *const () as usize);
         (&raw mut __devkit_hard_fault).write_volatile(hard_fault as *const () as usize);
         guard(MPU_INTERRUPT_STACK, interrupt_stack);
     }
@@ -227,7 +227,7 @@ unsafe extern "C" fn hard_fault(frame: *const u32, exc_return: usize) -> ! {
     let guard = guarded(if in_handler { MPU_INTERRUPT_STACK } else { MPU_THREAD_STACK });
     if frame.addr() < guard + STACK_GUARD && frame.addr() + FRAME > guard {
         let sp = frame.addr() + FRAME;
-        devkit_core::platform::fault(
+        devkit::platform::fault(
             sp,
             in_handler,
             format_args!("HardFault: SP {sp:08x}, the other registers could not be saved\n"),
@@ -236,7 +236,7 @@ unsafe extern "C" fn hard_fault(frame: *const u32, exc_return: usize) -> ! {
     let [r0, r1, r2, r3, r12, lr, pc, xpsr] = unsafe { frame.cast::<[u32; 8]>().read_volatile() };
     // Bit 9 is set if a word was skipped to align the frame.
     let sp = frame.addr() + FRAME + (xpsr >> 9 & 1) as usize * 4;
-    devkit_core::platform::fault(
+    devkit::platform::fault(
         sp,
         in_handler,
         format_args!(

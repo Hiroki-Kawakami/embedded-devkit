@@ -6,7 +6,7 @@
  * of pico-sdk 2.3.1 describe them.
  */
 
-use devkit_core::reg::{reg_block, reg_fields};
+use devkit::reg::{reg_block, reg_fields};
 
 reg_block! {
     pub struct Pll {

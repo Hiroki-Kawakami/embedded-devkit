@@ -7,8 +7,8 @@
 
 use core::fmt;
 
-use devkit_core::claim::{Claim, Claims, InUse};
-use devkit_core::hal::{self, Error};
+use devkit::claim::{Claim, Claims, InUse};
+use devkit::hal::{self, Error};
 use driver_arm::pl011;
 pub use driver_arm::pl011::{BufferError, Errors};
 

@@ -1,7 +1,7 @@
-# driver-gt911
+# driver_gt911
 
 GT911, a touch controller of up to 5 fingers on I2C, as a
-[touch device](../../../core/docs/device.md#touch). It is at `ADDRESS_HIGH`
+[touch device](../../../devkit/docs/device.md#touch). It is at `ADDRESS_HIGH`
 (0x14) or `ADDRESS_LOW` (0x5D) by the level of its INT pin as its reset ends,
 which the board sees to, up to 400 kHz.
 

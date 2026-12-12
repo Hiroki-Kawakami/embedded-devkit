@@ -12,11 +12,11 @@ mod st7121;
 mod st7123;
 mod touch;
 
-use devkit_core::device::Result;
-use devkit_core::device::display::{Format, Formats, Size};
-use devkit_core::executor::sleep;
-use devkit_core::hal::mipi_dsi::{self, Host, Link, Timing};
-use devkit_core::time::Duration;
+use devkit::device::Result;
+use devkit::device::display::{Format, Formats, Size};
+use devkit::executor::sleep;
+use devkit::hal::mipi_dsi::{self, Host, Link, Timing};
+use devkit::time::Duration;
 use driver_mipi_dsi_display::Panel;
 pub use touch::{ADDRESS, Int, MAX_FREQUENCY_HZ, NoInt, POLL_PERIOD, St712xTouch};
 

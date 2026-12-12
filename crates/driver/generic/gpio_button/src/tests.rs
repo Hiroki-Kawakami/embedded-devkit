@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Once};
 use std::thread;
 
-use devkit_core::hal;
-use devkit_core::sync::Signal;
-use devkit_core::device;
-use devkit_core::device::input::{Action, Input, Subscription, Usage, gestures};
+use devkit::hal;
+use devkit::sync::Signal;
+use devkit::device;
+use devkit::device::input::{Action, Input, Subscription, Usage, gestures};
 
 use super::*;
 

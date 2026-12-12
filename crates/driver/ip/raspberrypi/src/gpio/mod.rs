@@ -3,20 +3,20 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * The user GPIO bank (IO_BANK0, its pads, and its pins in SIO), of the
- * generation that the SoC chooses with a feature.
+ * generation that the SoC chooses with the setting `gpio`.
  */
 
 mod regs;
-#[cfg(feature = "gpio-v1")]
+#[cfg(raspberrypi_gpio = "v1")]
 pub mod v1;
-#[cfg(feature = "gpio-v1")]
+#[cfg(raspberrypi_gpio = "v1")]
 use v1 as generation;
-#[cfg(feature = "gpio-v2")]
+#[cfg(raspberrypi_gpio = "v2")]
 pub mod v2;
-#[cfg(feature = "gpio-v2")]
+#[cfg(raspberrypi_gpio = "v2")]
 use v2 as generation;
 
-use devkit_core::reg::{RW, Reg};
+use devkit::reg::{RW, Reg};
 
 use crate::AliasBits;
 pub use generation::MAX_PINS;
@@ -82,7 +82,7 @@ impl Gpio {
         });
         self.io_bank.gpio_ctrl(pin).write(|w| w.set_funcsel(function));
         // Pads keep their state until this is cleared.
-        #[cfg(feature = "gpio-v2")]
+        #[cfg(raspberrypi_gpio = "v2")]
         self.pads.gpio(pin).clear_bits(|w| w.set_iso(true));
     }
 

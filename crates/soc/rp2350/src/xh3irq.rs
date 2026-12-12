@@ -8,7 +8,7 @@
 
 use core::arch::asm;
 
-use devkit_core::code;
+use devkit::code;
 
 use crate::interrupt::PRIORITIES;
 
@@ -107,7 +107,7 @@ pub(crate) fn disable_mask(n: usize, mask: u32) {
 }
 
 pub(crate) fn is_handling() -> bool {
-    arch_rv32imac::thread::is_handling()
+    arch::thread::is_handling()
 }
 
 /// The interrupt to handle next, which then preempts only those of higher

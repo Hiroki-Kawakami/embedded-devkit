@@ -1,6 +1,6 @@
 # Format
 
-How `devkit-nvs` stores keys and values in a partition of a NOR flash, which
+How `devkit_nvs` stores keys and values in a partition of a NOR flash, which
 can clear bits but only set them by erasing whole sectors. It is not the format
 of ESP-IDF's NVS.
 

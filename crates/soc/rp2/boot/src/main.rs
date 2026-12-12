@@ -15,8 +15,8 @@ mod boot2;
 use core::ptr::with_exposed_provenance;
 
 use devkit::partition::{Kind, Table};
-use devkit::soc::config;
 use devkit_boot::{Error, Layout, Segment, Soc};
+use devkit_config::target;
 
 devkit::raw_entry!(main);
 
@@ -42,17 +42,17 @@ impl Soc for Rp2 {
 }
 
 fn main() -> ! {
-    devkit::soc::init_bootloader();
-    devkit::board::init_bootloader();
+    soc::init_bootloader();
+    board::init_bootloader();
     if let Some(entry) = devkit_boot::preloaded() {
         start(entry);
     }
     #[cfg(devkit_soc = "rp2040")]
-    devkit::soc::flash::init_fast_reads();
+    soc::flash::init_fast_reads();
     let app = Table::stored().and_then(|table| table.iter().find(|p| p.kind() == Kind::App));
     let Some(app) = app else { fail(Error::PartitionTable) };
-    let mut soc = Rp2 { app: config::FLASH.start + app.offset() };
-    let layout = Layout { xip: config::XIP, ram: config::RAM, bootloader: config::BOOTLOADER_SRAM };
+    let mut soc = Rp2 { app: target::FLASH.start + app.offset() };
+    let layout = Layout { xip: target::XIP, ram: target::RAM, bootloader: target::BOOTLOADER_SRAM };
     match unsafe { devkit_boot::load(&mut soc, &layout) } {
         Ok(entry) => start(entry),
         Err(error) => fail(error),

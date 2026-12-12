@@ -1,4 +1,4 @@
-# driver-raspberrypi
+# driver_raspberrypi
 
 Peripherals that Raspberry Pi designs and its SoCs share: their registers and how
 to control them. The SoC's crate gives them addresses, clocks, pins and
@@ -18,15 +18,17 @@ interrupts, and owns them; see [the shared IPs](../../../../docs/architecture.md
 Each peripheral is a module with its registers in `regs.rs`, written by hand
 from the SVD files of pico-sdk, and only those that the driver uses; the header
 of the file names them. Nothing else here names a SoC. Where the registers of a
-peripheral differ between SoCs, the SoC chooses its version with a cargo
-feature, and enables exactly one of each.
+peripheral differ between SoCs, the SoC chooses its version with a setting,
+which it fixes in its `devkit.ncl` ([configuration](../../../../docs/configuration.md)).
+The setting `gpio` becomes the cfg `raspberrypi_gpio`, and `timer` becomes
+`raspberrypi_timer`.
 
-| feature | version | |
+| setting | value | |
 |---|---|---|
-| `gpio-v1` | `v1` | up to 30 pins, from `RP2040.svd` |
-| `gpio-v2` | `v2` | up to 48 pins, with SIO's registers for pins from 32 on, and pads that stay isolated until they are connected, from `RP2350.svd` |
-| `timer-v1` | | from `RP2040.svd` |
-| `timer-v2` | | with the interrupt registers 8 bytes later, from `RP2350.svd` |
+| `gpio` | `v1` | up to 30 pins, from `RP2040.svd` |
+| `gpio` | `v2` | up to 48 pins, with SIO's registers for pins from 32 on, and pads that stay isolated until they are connected, from `RP2350.svd` |
+| `timer` | `v1` | from `RP2040.svd` |
+| `timer` | `v2` | with the interrupt registers 8 bytes later, from `RP2350.svd` |
 
 `AliasBits` writes to the register's address plus `0x2000` to set bits, or plus
 `0x3000` to clear them, and leaves the other bits alone. It is for registers on

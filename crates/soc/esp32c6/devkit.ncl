@@ -1,0 +1,38 @@
+fun devkit => devkit.soc {
+  name = "soc_esp32c6",
+  dependencies = ["driver_espressif", "soc_esp"],
+
+  archs = ["rv32imac"],
+  arch = "rv32imac",
+  max_cores = 1,
+  cores = 1,
+  main_stack_size = 8192,
+  interrupt_stack_size = 2048,
+  memory = {
+    sram = { origin = 0x40800000, length = 0x7e610 },
+    flash = { origin = 0x42000000, xip = true },
+  },
+  boot_modes = {
+    xip = { code = "flash", data = "sram" },
+    lrun = { code = "sram", data = "sram" },
+  },
+  boot_mode = "xip",
+  bootloader = {
+    crate = "soc_esp_boot",
+    flash = { offset = 0x0, length = 0x10000 },
+    sram = { offset = 0x66d08, length = 0x4000 },
+    partition_table = 0xf000,
+  },
+  partition_align = { app = 0x10000, data = 0x1000 },
+  code_memory = { ram = "sram" },
+  code = { kernel = "ram", uart_isr = "normal" },
+
+  options = {
+    flash_type = devkit.choice ["generic"] { default = "generic" },
+    cpu_clock_hz = devkit.choice [80000000, 160000000] { default = 160000000 },
+  },
+  config.driver_espressif = {
+    gpio = devkit.fixed "v1",
+    ledc = devkit.fixed "v1",
+  },
+}

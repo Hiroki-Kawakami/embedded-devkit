@@ -8,7 +8,7 @@
 
 use core::ops::Range;
 
-use devkit_core::sync::critical;
+use devkit::sync::critical;
 
 use crate::rom;
 

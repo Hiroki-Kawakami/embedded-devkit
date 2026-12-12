@@ -1,3 +1,0 @@
-triple = "riscv32imafc-unknown-none-elf"
-toolchain = "nightly"
-link-args = ["--nmagic", "-Tlink.x"]

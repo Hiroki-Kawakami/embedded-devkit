@@ -5,10 +5,10 @@
  * The LDOs of the PMU, for pins VO1 to VO4, whose voltage software sets.
  */
 
-use devkit_core::claim::{Claim, Claims};
-use devkit_core::hal::{self, Error};
-use devkit_core::reg::{RW, Reg};
-use devkit_core::time::{Duration, Instant};
+use devkit::claim::{Claim, Claims};
+use devkit::hal::{self, Error};
+use devkit::reg::{RW, Reg};
+use devkit::time::{Duration, Instant};
 
 use crate::regs::pmu::{ExtLdoP00pa, ExtLdoP00paAna};
 use crate::regs::{EFUSE, PMU};

@@ -9,10 +9,10 @@
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use devkit_core::device::serial;
-use devkit_core::sync::{Signal, Spinlock};
-use devkit_core::time::{Duration, Instant};
-use devkit_core::{RingBuffer, code, executor, thread};
+use devkit::device::serial;
+use devkit::sync::{Signal, Spinlock};
+use devkit::time::{Duration, Instant};
+use devkit::{RingBuffer, code, executor, thread};
 
 use super::Uart;
 use super::regs::Dr;
@@ -49,7 +49,7 @@ pub enum BufferError {
     InUse,
 }
 
-devkit_core::bitflags! {
+devkit::bitflags! {
     /// What went wrong at a certain place in what was received. Several errors
     /// that occur before the first one is read are reported in its place.
     pub struct Errors: u8 {

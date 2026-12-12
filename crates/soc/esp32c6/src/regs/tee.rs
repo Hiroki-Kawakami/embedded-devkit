@@ -6,7 +6,7 @@
  * v6.1 describes them.
  */
 
-use devkit_core::reg::{RW, Reg, get, set};
+use devkit::reg::{RW, Reg, get, set};
 
 #[derive(Clone, Copy)]
 pub struct Tee {

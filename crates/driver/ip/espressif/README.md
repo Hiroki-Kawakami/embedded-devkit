@@ -1,4 +1,4 @@
-# driver-espressif
+# driver_espressif
 
 Peripherals that Espressif designs and its SoCs share: their registers and how to
 control them. The SoC's crate gives them addresses, clocks, pins and interrupts,
@@ -21,8 +21,10 @@ the driver uses; the header of the file names it. Nothing else here names a SoC.
 such as an address or a signal number, comes from the SoC's crate.
 
 When a SoC comes whose peripheral has other registers, or behaves otherwise, the
-module gets a directory for each version, which SoCs choose with a cargo feature,
-as `gpio` and `ledc` have.
+module gets a directory for each version, which SoCs choose with a setting fixed
+in their `devkit.ncl` ([configuration](../../../../docs/configuration.md)), as
+`gpio` and `ledc` have. The settings become the cfgs `espressif_gpio` and
+`espressif_ledc`.
 
 ## GPIO
 
@@ -33,12 +35,12 @@ matrix or to a function of the IO MUX, routing peripheral signals, pulls,
 open-drain outputs, levels and interrupts. Pins from 32 are in the second bank
 of the registers that have a bit for each pin.
 
-| feature | version | |
-|---|---|---|
-| `gpio-v1` | `v1` | up to 35 pins and 125 input signals, from the headers of the ESP32-C6 |
-| `gpio-v2` | `v2` | up to 57 pins and 256 input signals, whose registers start 4 bytes later, from those of the ESP32-P4 |
+| `gpio` | |
+|---|---|
+| `v1` | up to 35 pins and 125 input signals, from the headers of the ESP32-C6 |
+| `v2` | up to 57 pins and 256 input signals, whose registers start 4 bytes later, from those of the ESP32-P4 |
 
-The SoC enables exactly one.
+The SoC fixes one.
 
 ## UART
 
@@ -60,7 +62,7 @@ Those are dropped first, so the interrupt has stopped before the buffers go.
 | `write_polled` | | from any context: moves the buffer to the FIFO itself while it is full |
 | `write_after_stop` | | for reports after a panic or a fault |
 
-`UartTx` is a [serial device](../../../core/docs/device.md#serial) driver, which can
+`UartTx` is a [serial device](../../../devkit/docs/device.md#serial) driver, which can
 also write from any context and after a stop.
 
 `BufferConfig` has the sizes of both buffers, 256 bytes each by default. Reading,
@@ -138,10 +140,10 @@ can be 1 to just under 1024. `start`, `set_duty` and `stop` drive a channel,
 whose output the SoC routes to a pin. A duty takes effect from the next period,
 as a fade of one step; the other steps of the channel are cleared when it starts.
 
-| feature | version | |
-|---|---|---|
-| `ledc-v1` | `v1` | 6 channels, which take their steps through registers of their own, from the headers of the ESP32-C6 |
-| `ledc-v2` | `v2` | 8 channels, whose steps are in a RAM 0x400 after the registers, from those of the ESP32-P4 |
+| `ledc` | |
+|---|---|
+| `v1` | 6 channels, which take their steps through registers of their own, from the headers of the ESP32-C6 |
+| `v2` | 8 channels, whose steps are in a RAM 0x400 after the registers, from those of the ESP32-P4 |
 
 ## SYSTIMER
 

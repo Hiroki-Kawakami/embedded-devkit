@@ -1,6 +1,5 @@
 target/
-.devkit
-examples/*/.cargo/
+examples/*/rust-project.json
 .direnv
 .DS_Store
 __pycache__

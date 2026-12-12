@@ -7,7 +7,7 @@
  * describes them.
  */
 
-use devkit_core::reg::{RW, Reg, get, set};
+use devkit::reg::{RW, Reg, get, set};
 
 #[derive(Clone, Copy)]
 pub struct LpPeriPms {

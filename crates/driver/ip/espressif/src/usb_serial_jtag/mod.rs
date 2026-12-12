@@ -11,10 +11,10 @@ pub mod regs;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use devkit_core::device::serial;
-use devkit_core::sync::{Signal, Spinlock};
-use devkit_core::time::{Duration, Instant};
-use devkit_core::{RingBuffer, code, thread};
+use devkit::device::serial;
+use devkit::sync::{Signal, Spinlock};
+use devkit::time::{Duration, Instant};
+use devkit::{RingBuffer, code, thread};
 
 /// The size of the FIFO, which the host reads in packets of up to this.
 const PACKET: usize = 64;

@@ -1,4 +1,4 @@
-# driver-synopsys
+# driver_synopsys
 
 Peripherals of Synopsys' DesignWare that SoC vendors license: their registers and
 how to control them. The SoC's crate gives them addresses, clocks, resets, pins

@@ -3,20 +3,20 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * The LED PWM controller (LEDC): the timers and channels of its low-speed
- * group, of the generation that the SoC chooses with a feature.
+ * group, of the generation that the SoC chooses with the setting `ledc`.
  */
 
-#[cfg(feature = "ledc-v1")]
+#[cfg(espressif_ledc = "v1")]
 pub mod v1;
-#[cfg(feature = "ledc-v1")]
+#[cfg(espressif_ledc = "v1")]
 use v1 as generation;
-#[cfg(feature = "ledc-v2")]
+#[cfg(espressif_ledc = "v2")]
 pub mod v2;
-#[cfg(feature = "ledc-v2")]
+#[cfg(espressif_ledc = "v2")]
 use v2 as generation;
 
-use devkit_core::hal::{Error, Result};
-use devkit_core::sync::Spinlock;
+use devkit::hal::{Error, Result};
+use devkit::sync::Spinlock;
 pub use generation::CHANNELS;
 use generation::{regs, set_steps, write_step};
 

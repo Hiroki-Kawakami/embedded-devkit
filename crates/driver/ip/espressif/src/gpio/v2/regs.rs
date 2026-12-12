@@ -7,7 +7,7 @@
  * describes them.
  */
 
-use devkit_core::reg::{reg_block, reg_fields};
+use devkit::reg::{reg_block, reg_fields};
 
 reg_block! {
     pub struct Gpio {

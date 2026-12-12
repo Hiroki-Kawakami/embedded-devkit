@@ -8,7 +8,7 @@
 
 use core::cell::UnsafeCell;
 
-use devkit_core::cache;
+use devkit::cache;
 pub(crate) use driver_synopsys::dw_axi_dmac::Transfer;
 use driver_synopsys::dw_axi_dmac::{Dmac, ITEM_WORDS};
 

@@ -1,13 +1,14 @@
-# arch-riscv
+# arch_riscv
 
 What all RISC-V cores have in common, in machine mode. The arch crates of each
-ISA, such as [`arch-rv32imac`](../rv32imac/README.md), re-export it and name the
+ISA, such as [`arch_rv32imac`](../rv32imac/README.md), re-export it and name the
 target. What the ISA has, such as the F extension, comes from the target's
-features. What a SoC chooses beyond its ISA is a cargo feature:
+features. What a SoC chooses beyond its ISA is a setting, which the SoC fixes in
+its `devkit.ncl` ([configuration](../../../docs/configuration.md)):
 
-| feature | |
-|---|---|
-| `clic` | traps in the mode of the CLIC rather than of the core's own interrupts |
+| setting | default | cfg | |
+|---|---|---|---|
+| `clic` | `false` | `riscv_clic` | traps in the mode of the CLIC rather than of the core's own interrupts |
 
 Nothing here is specific to a vendor. Registers are saved with the width of the
 target's, so that 64-bit cores can use the same code.
@@ -17,7 +18,7 @@ target's, so that 64-bit cores can use the same code.
 | `lib.rs` | `Reset` |
 | `interrupt` | `mstatus.MIE` |
 | `thread` | traps, switching threads, the FPU's registers and reporting faults |
-| `link.x` | the layout of sections, with `memory.x`, `code.x`, `places.x` and `copy.x` [of the target](../../../docs/configuration.md#from-settings-to-code) |
+| `link.x` | the layout of sections, with `memory.x`, `code.x`, `places.x` and `copy.x` [of the target](../../../docs/configuration.md#generated-files) |
 
 ## What the SoC's crate defines
 
@@ -28,7 +29,7 @@ target's, so that 64-bit cores can use the same code.
 | `__devkit_stack_monitor_off`, `__devkit_stack_monitor_on` | stop and start watching the stack pointer, while traps move it; in assembly, called with `jal t1`, changing only t0 and t2. `_on` takes the limit in t2 |
 
 It calls `thread::init` on each hart when it starts, and the rest of `thread` to
-implement [`Platform`](../../core/README.md#platform). The interrupt controller is
+implement [`Platform`](../../devkit/README.md#platform). The interrupt controller is
 the SoC's: it has to make an interrupt for a switch whenever
 `thread::request_switch` is called outside of a trap.
 

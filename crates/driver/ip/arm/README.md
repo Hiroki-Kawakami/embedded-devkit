@@ -1,4 +1,4 @@
-# driver-arm
+# driver_arm
 
 Peripherals that Arm designs and SoC vendors license: their registers and how to
 control them. The SoC's crate gives them addresses, clocks, pins and interrupts,
@@ -34,7 +34,7 @@ interrupt has stopped before the buffers go.
 | `write_polled` | | from any context: moves the buffer to the FIFO itself while it is full |
 | `write_after_stop` | | for reports after a panic or a fault |
 
-`UartTx` is a [serial device](../../../core/docs/device.md#serial) driver, which can
+`UartTx` is a [serial device](../../../devkit/docs/device.md#serial) driver, which can
 also write from any context and after a stop. `BufferConfig` has the sizes of
 both buffers, 256 bytes each by default.
 
@@ -69,7 +69,7 @@ both buffers, 256 bytes each by default.
   The last half has to be dropped in a thread with interrupts on.
 
 The interrupt handler, and what fills and empties the FIFOs, are placed by the
-`uart-isr` region of the SoC.
+`uart_isr` region of the SoC.
 
 ### Design
 

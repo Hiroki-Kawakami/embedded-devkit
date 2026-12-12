@@ -1,20 +1,20 @@
-# board-generic-esp32c6
+# board_generic_esp32c6
 
 An [ESP32-C6](../../soc/esp32c6/README.md) with 2 MB of flash and a 40 MHz
 crystal, and nothing else, with the defaults of ESP-IDF. Boards with an ESP32-C6
-[extend](../../../docs/configuration.md#boardtoml) it and use its crate.
+[extend](../../../docs/configuration.md) it and use its crate.
 
 | | |
 |---|---|
 | `init_bootloader` | for the bootloader: starts the console |
 | `init_early` | for `entry!`, before the SoC: logs to the bootloader's console |
-| `init` | for `entry!`, once the [device](../../core/docs/device.md) thread runs: moves the console to a serial device |
+| `init` | for `entry!`, once the [device](../../devkit/docs/device.md) thread runs: moves the console to a serial device |
 
 ## Settings
 
-| `config` | values | default | |
+| setting | values | default | |
 |---|---|---|---|
-| `console` | `usb`, `uart0` | `uart0` | where logs and panics go |
+| `console` | `usb`, `uart0` | `uart0` | where logs and panics go; cfg `generic_esp32c6_console` |
 
 ## Console
 

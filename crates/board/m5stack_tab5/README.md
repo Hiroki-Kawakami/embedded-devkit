@@ -1,10 +1,10 @@
-# board-m5stack-tab5
+# board_m5stack_tab5
 
 M5Stack Tab5, with an [ESP32-P4](../../soc/esp32p4/README.md) of revision 1.x,
 16 MB of flash, 32 MB of PSRAM in the SoC's package and a 40 MHz crystal. Its
 USB-C port is the SoC's USB Serial/JTAG controller. It extends
 [`generic_esp32p4`](../generic_esp32p4/README.md), with the size of the flash,
-`psram-type` set to `ap-hex` for the PSRAM, and `console` set to `usb`.
+`psram_type` set to `ap-hex` for the PSRAM, and `console` set to `usb`.
 
 ## Console
 
@@ -34,7 +34,7 @@ The other pins are inputs.
 
 ## Devices
 
-`init` moves the console to a [device](../../core/docs/device.md), sets up the
+`init` moves the console to a [device](../../devkit/docs/device.md), sets up the
 IO expanders, resets the LCD and the touch panel, and registers the display and
 the touch panel.
 
@@ -47,15 +47,15 @@ The LCD is one of three, told apart by the touch panel that comes with it:
 | GT911 at 0x14 | ILI9881C |
 
 The GT911 takes 0x14 from its interrupt pin, held high as its reset ends, which
-`init` does. The display is [`driver-mipi-dsi-display`](../../driver/generic/mipi_dsi_display/README.md)
+`init` does. The display is [`driver_mipi_dsi_display`](../../driver/generic/mipi_dsi_display/README.md)
 on the SoC's DSI host, 720x1280 at 294 ppi, with the backlight on GPIO22 at
 5 kHz and 12 bits, from a duty of 1300, below which it gets no dimmer. It is off
 until the application sets a brightness.
 
 The display streams with all three, after power-on and after resets.
 
-The touch panel is [`driver-gt911`](../../driver/device/gt911/README.md) or the
-touch of [`driver-st712x`](../../driver/device/st712x/README.md), read when its
+The touch panel is [`driver_gt911`](../../driver/device/gt911/README.md) or the
+touch of [`driver_st712x`](../../driver/device/st712x/README.md), read when its
 interrupt on GPIO23, pulled up, signals. Both report 720x1280 and cover the
 screen as it is: X and Y of the chip are those of the display, from 0 to 720
 and to 1280.

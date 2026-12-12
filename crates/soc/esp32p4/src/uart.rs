@@ -7,8 +7,8 @@
 
 use core::fmt;
 
-use devkit_core::claim::{Claim, Claims};
-use devkit_core::hal::{self, Error};
+use devkit::claim::{Claim, Claims};
+use devkit::hal::{self, Error};
 use driver_espressif::uart::{self, BufferError};
 pub use driver_espressif::uart::{BufferConfig, Errors};
 
@@ -70,7 +70,7 @@ impl Uart {
         uart::buffered(uart, baud_rate, config, |handler, arg| {
             let interrupt = unsafe { Interrupt::new(source, None, handler, arg) }?;
             interrupt.enable();
-            Ok::<_, devkit_core::claim::InUse>(Hold { _interrupt: interrupt, _uart: self })
+            Ok::<_, devkit::claim::InUse>(Hold { _interrupt: interrupt, _uart: self })
         })
     }
 }

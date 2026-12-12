@@ -5,12 +5,12 @@
 
 use core::cell::UnsafeCell;
 
-use arch_armv6m::interrupt as nvic;
-use devkit_core::claim::{Claim, Claims, InUse};
-use devkit_core::code;
-use devkit_core::platform::call_on;
+use arch::interrupt as nvic;
+use devkit::claim::{Claim, Claims, InUse};
+use devkit::code;
+use devkit::platform::call_on;
+use devkit_config::target;
 
-use crate::config;
 use crate::cores::core;
 pub use crate::regs::irq::Irq;
 
@@ -90,7 +90,7 @@ impl Interrupt {
         if priority == TOP_PRIORITY && runs_from_flash() {
             let handler = unsafe { *TABLE.0[irq].get() }.0.map(|(handler, _)| handler as usize);
             if !handler.is_some_and(in_ram) {
-                devkit_log::error!("interrupt {irq} has its handler in flash, so it waits while the flash is written");
+                devkit::error!("interrupt {irq} has its handler in flash, so it waits while the flash is written");
             }
         }
         call_on(self.core, || set_nvic_priority(irq, priority));
@@ -128,7 +128,7 @@ fn nvic_priority(irq: usize) -> u32 {
 }
 
 fn in_ram(address: usize) -> bool {
-    !config::XIP.iter().any(|xip| xip.contains(&address))
+    !target::XIP.iter().any(|xip| xip.contains(&address))
 }
 
 /// Whether code runs in place from the flash, as it does with `xip`.
@@ -146,7 +146,7 @@ pub(crate) fn hold() -> usize {
     let mut keep = 0;
     let entries = [
         __devkit_interrupt as fn(usize) as usize,
-        devkit_core::platform::switch as unsafe extern "C" fn(usize) -> usize as usize,
+        devkit::platform::switch as unsafe extern "C" fn(usize) -> usize as usize,
     ];
     if !cfg!(debug_assertions) && entries.into_iter().all(in_ram) {
         for irq in (0..nvic::COUNT).filter(|irq| enabled & 1 << irq != 0) {

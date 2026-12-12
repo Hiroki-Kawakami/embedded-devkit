@@ -17,12 +17,12 @@ use core::pin::Pin;
 use core::task::Poll;
 use core::time::Duration;
 
-use devkit_core::executor::{sleep, sleep_aligned, sleep_until};
-use devkit_core::hal::gpio::{InputPin, Trigger, WaitPin};
-use devkit_core::sync::Mutex;
-use devkit_core::time::Instant;
-use devkit_core::device::input::{Action, Driver, Events, Info, Key, Report, Timing};
-use devkit_log::warn;
+use devkit::executor::{sleep, sleep_aligned, sleep_until};
+use devkit::hal::gpio::{InputPin, Trigger, WaitPin};
+use devkit::sync::Mutex;
+use devkit::time::Instant;
+use devkit::device::input::{Action, Driver, Events, Info, Key, Report, Timing};
+use devkit::warn;
 
 pub const DEBOUNCE: Duration = Duration::from_millis(20);
 pub const TIMING: Timing = Timing { double_click: Duration::from_millis(300), long_press: Duration::from_millis(800) };

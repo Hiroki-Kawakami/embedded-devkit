@@ -6,7 +6,7 @@
  * ESP-IDF v6.1 describes them.
  */
 
-use devkit_core::reg::{RW, Reg};
+use devkit::reg::{RW, Reg};
 
 #[derive(Clone, Copy)]
 pub struct SpiMem {

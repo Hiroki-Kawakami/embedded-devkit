@@ -11,8 +11,8 @@ use core::ops::Range;
 use core::ptr::{null_mut, with_exposed_provenance, with_exposed_provenance_mut};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 
-use devkit_core::code;
-use devkit_core::platform::STACK_GUARD;
+use devkit::code;
+use devkit::platform::STACK_GUARD;
 
 /// The most harts that the state of traps is kept for.
 const HARTS: usize = 8;
@@ -37,10 +37,10 @@ pub const SWITCH_FRAME: usize = FRAME + FP_AREA_SIZE;
 const MCAUSE_INTERRUPT: usize = 1 << (usize::BITS - 1);
 /// The interrupt's number: the exception code of the CLIC's mcause, or all the
 /// rest of the core's own.
-const MCAUSE_CODE: usize = if cfg!(feature = "clic") { 0xfff } else { !MCAUSE_INTERRUPT };
+const MCAUSE_CODE: usize = if cfg!(riscv_clic) { 0xfff } else { !MCAUSE_INTERRUPT };
 /// Vectored for the core's own interrupts, which needs 32 vectors, or the
 /// CLIC's mode, where all traps that are not vectored go to the base.
-const MTVEC_MODE: usize = if cfg!(feature = "clic") { 3 } else { 1 };
+const MTVEC_MODE: usize = if cfg!(riscv_clic) { 3 } else { 1 };
 const MSTATUS_MPP_MACHINE: usize = 3 << 11;
 const MSTATUS_MPIE: usize = 1 << 7;
 const FS_MASK: usize = 3 << 13;
@@ -124,7 +124,7 @@ pub unsafe fn init(interrupt_stack: Range<usize>) {
     state.0[INTERRUPT_END].store(interrupt_stack.end, Ordering::Relaxed);
     state.0[HANDLING].store(0, Ordering::Relaxed);
     unsafe {
-        (&raw mut KERNEL_SWITCH).write_volatile(devkit_core::platform::switch as *const () as usize);
+        (&raw mut KERNEL_SWITCH).write_volatile(devkit::platform::switch as *const () as usize);
         asm!(
             "csrw mtvec, {vectors}",
             "csrw mscratch, {state}",
@@ -397,7 +397,7 @@ global_asm!(
     "ret",
     ".endif",
     regbytes = const REGBYTES,
-    clic = const cfg!(feature = "clic") as usize,
+    clic = const cfg!(riscv_clic) as usize,
     fpu = const HAS_FPU as usize,
     frame = const FRAME,
     fs = const FS,
@@ -451,13 +451,13 @@ unsafe fn switch(frame: *mut Frame, hart: usize) {
     unsafe {
         let sp = (*frame)[SP] - FRAME;
         if sp < state().0[THREAD_LIMIT].load(Ordering::Relaxed) {
-            devkit_core::platform::fault(sp, false, format_args!("no room on the stack to switch threads\n"));
+            devkit::platform::fault(sp, false, format_args!("no room on the stack to switch threads\n"));
         }
         if HAS_FPU {
             let area = FP_AREA_OF[hart].load(Ordering::Relaxed);
             if (*frame)[FS] == FS_DIRTY {
                 if area.is_null() {
-                    devkit_core::platform::fault(sp, false, format_args!("a thread that has no room for them used the FPU\n"));
+                    devkit::platform::fault(sp, false, format_args!("a thread that has no room for them used the FPU\n"));
                 }
                 __devkit_fp_save(area);
                 (*frame)[FS] = FS_CLEAN;
@@ -482,7 +482,7 @@ fn fault(frame: *mut Frame, in_handler: bool, mcause: usize) -> ! {
     unsafe { asm!("csrr {}, mtval", out(reg) mtval, options(nomem, nostack, preserves_flags)) };
     let f = unsafe { frame.read() };
     let sp = f[SP];
-    devkit_core::platform::fault(
+    devkit::platform::fault(
         sp,
         in_handler,
         format_args!(

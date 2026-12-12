@@ -5,7 +5,8 @@
  * The CPU clock, from the 480 MHz PLL.
  */
 
-use crate::config::CPU_CLOCK_HZ;
+use devkit_config::soc_esp32c6::CPU_CLOCK_HZ;
+
 use crate::regs::PCR;
 
 /// What bootloaders set up, whatever `cpu-clock-hz` is.

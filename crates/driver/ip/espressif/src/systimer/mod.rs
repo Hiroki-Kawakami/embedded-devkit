@@ -8,7 +8,7 @@
 
 pub mod regs;
 
-use devkit_core::code;
+use devkit::code;
 
 const TICKS_PER_US_SHIFT: u32 = 4;
 const MIN_DELAY_TICKS: u64 = 16;

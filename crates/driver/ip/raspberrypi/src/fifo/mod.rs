@@ -8,7 +8,7 @@
 
 pub mod regs;
 
-use devkit_core::code;
+use devkit::code;
 
 #[derive(Clone, Copy)]
 pub struct Fifo {

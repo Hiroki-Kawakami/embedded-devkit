@@ -1,7 +1,0 @@
-soc = "rp2350"
-
-[memory]
-flash = { length = 0x400000 }
-
-[config]
-xosc-hz = 12000000

@@ -8,7 +8,7 @@
 
 pub mod regs;
 
-use devkit_core::reg::{RW, Reg};
+use devkit::reg::{RW, Reg};
 
 pub const CHANNELS: usize = 8;
 const STEP_RAM: usize = 0x400;

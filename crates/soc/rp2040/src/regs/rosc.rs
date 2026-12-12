@@ -5,7 +5,7 @@
  * The registers, as RP2040.svd of pico-sdk 2.3.1 describes them.
  */
 
-use devkit_core::reg::{R, RW, Reg, get, set};
+use devkit::reg::{R, RW, Reg, get, set};
 
 #[derive(Clone, Copy)]
 pub struct Rosc {

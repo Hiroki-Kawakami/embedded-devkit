@@ -23,11 +23,6 @@ pub mod uart;
 pub mod usb_serial_jtag;
 pub mod wdt;
 
-/// Where things are in memory on the target, and its integer config items.
-pub mod config {
-    include!(concat!(env!("OUT_DIR"), "/config.rs"));
-}
-
 /// Called first by the bootloader: the default clocks, and time.
 pub fn init_bootloader() {
     clocks::init_defaults();
@@ -53,12 +48,12 @@ pub fn init() {
     #[cfg(devkit_boot_mode = "lrun")]
     unsafe {
         flash::attach();
-        if !flash::map(config::FLASH.len()) {
+        if !flash::map(devkit_config::target::FLASH.len()) {
             panic!("cannot map the flash");
         }
     }
     // No source is routed yet. The kernel expects them on, as they are after
     // a reset on other archs.
-    unsafe { arch_rv32imac::interrupt::turn_on() };
+    unsafe { arch::interrupt::turn_on() };
     flash::init();
 }

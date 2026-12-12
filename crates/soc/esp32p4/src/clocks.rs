@@ -5,9 +5,9 @@
  * The cores at 360 MHz from CPLL, MEM and SYS at 180 MHz, APB at 90 MHz.
  */
 
-use devkit_core::time::{Duration, Instant};
+use devkit::time::{Duration, Instant};
+use devkit_config::soc_esp32p4::CPU_CLOCK_HZ;
 
-use crate::config::CPU_CLOCK_HZ;
 use crate::regi2c::{self, CPLL};
 use crate::regs::{HP_SYS_CLKRST, LP_AON_CLKRST, PMU};
 use crate::rom;

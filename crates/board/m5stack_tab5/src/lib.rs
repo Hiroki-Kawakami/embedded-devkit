@@ -12,14 +12,14 @@ extern crate alloc;
 use alloc::sync::Arc;
 
 pub use board_generic_esp32p4::{init_bootloader, init_early};
-use devkit_core::device;
-use devkit_core::device::display::{Display, Size};
-use devkit_core::device::touch::{Axis, ChipAxis, Mapping, Touch};
-use devkit_core::executor::{join, sleep};
-use devkit_core::hal::gpio::OutputPin;
-use devkit_core::hal::i2c::{Address, Config as I2cConfig, Device, SharedBus};
-use devkit_core::hal::{self, Error};
-use devkit_core::time::Duration;
+use devkit::device;
+use devkit::device::display::{Display, Size};
+use devkit::device::touch::{Axis, ChipAxis, Mapping, Touch};
+use devkit::executor::{join, sleep};
+use devkit::hal::gpio::OutputPin;
+use devkit::hal::i2c::{Address, Config as I2cConfig, Device, SharedBus};
+use devkit::hal::{self, Error};
+use devkit::time::Duration;
 use driver_gt911::Gt911;
 use driver_ili9881c::Ili9881c;
 use driver_mipi_dsi_display::{MipiDsiDisplay, Panel};
@@ -57,26 +57,26 @@ pub async fn init() {
     let bus = match I2c::new(&I2C) {
         Ok(i2c) => SharedBus::new(i2c),
         Err(error) => {
-            devkit_log::error!("I2C: {error:?}");
+            devkit::error!("I2C: {error:?}");
             return;
         }
     };
     let expander = match io_expanders(&bus).await {
         Ok(expander) => expander,
         Err(error) => {
-            devkit_log::error!("I/O expanders: {error:?}");
+            devkit::error!("I/O expanders: {error:?}");
             return;
         }
     };
     let (display, lcd) = match display(&bus, &expander).await {
         Ok(display) => display,
         Err(error) => {
-            devkit_log::error!("display: {error:?}");
+            devkit::error!("display: {error:?}");
             return;
         }
     };
     if let Err(error) = touch(&bus, lcd, &display).await {
-        devkit_log::error!("touch: {error:?}");
+        devkit::error!("touch: {error:?}");
     }
 }
 
@@ -127,7 +127,7 @@ async fn display(bus: &Bus, expander: &Arc<Pi4ioe<I2c>>) -> hal::Result<(Display
     } else if device(bus, driver_gt911::ADDRESS_HIGH, driver_gt911::MAX_FREQUENCY_HZ).read(&mut [0]).await.is_ok() {
         Ok((register(dsi, Ili9881c { size: SCREEN, ppi: PPI }, brightness), Lcd::Ili9881c))
     } else {
-        devkit_log::error!("display: no known touch panel tells which LCD this is");
+        devkit::error!("display: no known touch panel tells which LCD this is");
         Err(Error::Unsupported)
     }
 }

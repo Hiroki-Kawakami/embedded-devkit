@@ -26,7 +26,7 @@
           # Inside this repository, crates come from the working tree rather than the flake's store copy.
           shellHook = ''
             root="$(git rev-parse --show-toplevel 2>/dev/null)"
-            if [ -f "$root/crates/devkit/Cargo.toml" ]; then export DEVKIT_SRC="$root"; fi
+            if [ -f "$root/crates/devkit/devkit.ncl" ]; then export DEVKIT_SRC="$root"; fi
           '';
         };
       });

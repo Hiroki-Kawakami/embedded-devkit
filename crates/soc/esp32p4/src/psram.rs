@@ -9,13 +9,14 @@
 use core::ops::Range;
 use core::ptr::with_exposed_provenance_mut;
 
-use devkit_core::heap::{self, Caps, HeapRegion};
-use devkit_core::reg::{RW, Reg, get, set};
+use devkit::heap::{self, Caps, HeapRegion};
+use devkit::reg::{RW, Reg, get, set};
+use devkit_config::soc_esp32p4::PSRAM_CLOCK_HZ;
 
 use crate::flash::MMU_PAGE_SIZE;
 use crate::regs::iomux_mspi_pin::PsramDPin0;
 use crate::regs::{EFUSE, HP_SYS_CLKRST, MSPI_IOMUX, SPIMEM2, SPIMEM3};
-use crate::{config, ldo, mpll, rom};
+use crate::{ldo, mpll, rom};
 
 /// Where the MMU maps it.
 const BASE: usize = 0x4800_0000;
@@ -32,7 +33,7 @@ const MPLL_HZ: u32 = 400_000_000;
 const DEFAULT_HZ: u32 = 200_000_000;
 /// Needs no tuning.
 const LOW_HZ: u32 = 20_000_000;
-const _: () = assert!(MPLL_HZ / config::PSRAM_CLOCK_HZ >= 2 && MPLL_HZ.is_multiple_of(config::PSRAM_CLOCK_HZ));
+const _: () = assert!(MPLL_HZ / PSRAM_CLOCK_HZ >= 2 && MPLL_HZ.is_multiple_of(PSRAM_CLOCK_HZ));
 
 struct Timing {
     hz: u32,
@@ -117,7 +118,7 @@ pub(crate) fn init_bootloader() {
 /// the heap. Sets it up if the bootloader did not.
 pub(crate) fn init() {
     ldo::keep(LDO);
-    let timing = Timing::of(config::PSRAM_CLOCK_HZ);
+    let timing = Timing::of(PSRAM_CLOCK_HZ);
     let size = if !is_set_up() {
         set_up(&timing)
     } else {
@@ -396,7 +397,7 @@ fn tune(timing: &Timing) {
     let phase = match passing(PHASES, 1, reads_pattern, |phase| set_timing(phase, 0, 0)) {
         Some(run) => run.start,
         None => {
-            devkit_log::warn!("no phase of the PSRAM's DQS reads correctly");
+            devkit::warn!("no phase of the PSRAM's DQS reads correctly");
             0
         }
     };

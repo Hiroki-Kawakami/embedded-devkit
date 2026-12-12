@@ -1,0 +1,223 @@
+# Devices
+
+`device` has the devices of a board, whatever drives them. Boards make the
+drivers and register them; applications find devices by what they can do, not
+by which driver or how many there are.
+
+| module | |
+|---|---|
+| `led` | LEDs that are on and off, have levels or colors, alone, in a row or in a grid |
+| `input` | keys and buttons, and the gestures made with them |
+| `serial` | ports that send bytes, such as UARTs and USB serial ports |
+| `display` | screens that show layers of pixels from buffers in memory |
+| `touch` | touch panels and pads, which report where fingers are |
+
+## Devices
+
+Each kind of device has a module, with what its drivers implement, its `Info`,
+and a handle type such as `Led`, which is a `Device` of the kind. These are the
+same for all kinds:
+
+| | |
+|---|---|
+| `register(driver)` | adds a device; boards call it |
+| `find(cond)` | the devices whose `Info` `cond` is true for, in the order of registration |
+| `first()` | the first one registered |
+| `id()` | a `DeviceId`, not given to another device after |
+
+Handles are clones of one entry, which holds the driver itself. Registered
+devices stay for good. Errors are `InvalidArgument`, `Unsupported`, `NoMemory`,
+and `Hardware` with the HAL's error.
+
+`start(Config)` starts a thread for the drivers, with priority 5 and 4 KB of
+stack by default; on the host, too. `devkit::entry!` calls it with the defaults
+before the board registers devices, and panics if it fails. A
+driver's `run`, if it has one, runs there for as long as the device is
+registered: the device owns what the driver does in the background. `spawn`
+runs other futures there.
+
+## LEDs
+
+A device is the LEDs of one driver that show the same kind of thing (`Color`):
+`OnOff`, `Level` or `Rgb`. Their indices start at 0 for each device; with a
+`grid`, they go row by row, and `Grid::index` turns a row and a column into one.
+
+`write_levels` and `write_rgb` write LEDs from an index in one go, `set_on` one
+LED, and `clear` all. On is the brightest, white for colors. Levels on a device
+with colors are white; colors on one without are `Unsupported`. Drivers
+implement `write` alone, which only gets what the device has.
+
+How bright the LEDs are overall is up to the board, which sets it on the driver.
+
+## Input
+
+A key has a HID usage (`Usage`, a page and an ID), a `Position` in a grid, or
+both. Buttons without a meaning are the button page's `Usage::button(n)`.
+
+```rust
+let subscription = Input::subscribe(
+    |info, key| match key.button() {
+        Some(1) => gestures![Click, DoubleClick(None)],
+        Some(2) => gestures![LongPress(None)],
+        _ => None,
+    },
+    |event| { /* on the drivers' thread */ },
+);
+```
+
+`subscribe` asks for each key of each device, also of those registered later,
+which `Gesture`s it wants. `input::gestures!` makes them at compile time, and a
+gesture twice fails the build; `Gestures::from` makes them at run time, a later one
+replacing an earlier one of a kind. A duration of `None` is the driver's.
+
+The callback runs on the drivers' thread, so it has to be short and must not
+wait, subscribe or drop a subscription. A queue for a task or a thread is the
+subscriber's: the callback sends to it. Dropping the `Subscription` ends it,
+once a callback that runs has returned.
+
+Each subscription gets the gestures it wants: a click comes on release, or once
+the double click's interval has passed for one that wants double clicks too. A
+long press is not a click.
+
+`is_pressed(usage)` and `is_pressed_at(position)` tell whether a key is held.
+
+### Drivers
+
+A driver has `info`, and may have `run` and `configure`. Its `Info::report`
+says what it emits through the `Events` that `run` gets:
+
+- **`Levels(timing)`**: `Down` and `Up`, after debouncing, with the time the
+  change began. A `Recognizer` for each subscription and key tells the gestures
+  apart, with `timing` for what the subscription leaves open, and the device
+  thread gives those that fall due. Drivers need nothing more.
+- **`Gestures`**: what a chip told apart. `configure` gets what each
+  subscription wants of each key whenever that changes, to set up the chip.
+
+`Recognizer` is a part of its own, which drivers may also use.
+
+## Serial
+
+A serial port sends bytes as they are, with no change of line endings. Only
+sending is supported yet.
+
+`write(bytes)` is for threads, and waits for room. `write_text(text)` takes text
+from anywhere, as a log does, and does what the context allows:
+
+| context | |
+|---|---|
+| a thread with interrupts on | waits for room; the text of one thread is not mixed with that of others |
+| an interrupt handler, or interrupts off | written if the driver can do it without waiting for interrupts, else dropped |
+| after a panic or a fault (`thread::is_stopped`) | written if the driver can report then, else dropped |
+
+A driver implements `info` and `write`, which threads call one at a time. What
+it can do beyond that, it tells with `polled` and `after_stop`, which return
+itself as a `WritePolled` or a `WriteAfterStop`, or `None` by default.
+
+Boards register their console as a serial device and make `devkit::log` write to
+it with `write_text`.
+
+## Display
+
+A display shows layers, from the bottom one up, each of a buffer in memory that
+the display reads past the CPU's caches. `Info` has the size of the screen, its
+pixels per inch, and of each layer the formats it shows (`Formats`), whether it
+may be smaller than the screen and placed anywhere on it (`placement`), and
+whether it may let those below show through (`alpha`). The screen is not turned
+here; what turns the picture is above the device.
+
+```rust
+let display = Display::first().unwrap();
+let layout = display.layout(0, Format::Rgb565, display.info().size)?;
+let mut front = layout.allocate(Caps::empty())?;
+let mut back = layout.allocate(Caps::empty())?;
+draw(&mut front);
+front.writeback_all();
+display.configure(&LayerConfig::default(), front).await?;
+display.start().await?;
+loop {
+    draw(&mut back);
+    back.writeback_all();
+    back = display.present(back).await?;
+}
+```
+
+- **Formats.** Those of bytes are named in memory order, as `Bgr888`; those of
+  words by the bits of a native word, as `Rgb565`. There are YUV formats, which
+  are laid out as the others.
+- **Buffers.** `layout(layer, format, size)` tells what a buffer has to be: its
+  pitch, length, alignment and `Caps`. The application allocates buffers from it,
+  with more `Caps` if it wants, as `INTERNAL`, and decides how many. A `Buffer`
+  shares no cache line with other memory. What the CPU drew is written back with
+  `writeback(rect)` or `writeback_all`, and what hardware drew is read after
+  `invalidate(rect)`. `present` does neither, since only what drew knows what
+  changed.
+- **Ownership.** `configure` and `present` hand a buffer to the display, which
+  returns the one it replaces once a frame has started without it. While the
+  display shows a buffer, nothing else has it. `stop` returns all of them; to
+  start again, layer 0 needs a buffer.
+- **Layers.** `layer(i).configure(config, buffer)` shows a buffer placed and
+  blended by `LayerConfig`, of any format the layer shows; `present(buffer)`
+  replaces the buffer with one of the same layout, as for each frame.
+  `Display::configure` and `present` are those of layer 0. A display that cannot
+  change formats as it runs sets itself up again in `configure`.
+- **Brightness.** `set_brightness` takes 0, off, to 100, the brightest, by how
+  bright it looks; the driver passes it to a `Brightness`, which maps it to what
+  its hardware takes.
+
+`wait_frame` returns once a frame has started, at once while stopped.
+
+### Drivers
+
+A driver has `info`, `layout` and the operations above, which handles call one
+at a time once they checked them against `info` and `layout`. It gets buffers as
+`Scanout`s, with an address, a format, a size and a pitch, and does not own
+them. `wait_frame` has to return only once the display reads what `configure`
+and `present` gave before, and no longer what they replaced. `set_brightness`
+is `Unsupported` unless the driver has a way.
+
+## Touch
+
+A touch device reports samples: the fingers on it at a time, each a `Contact`
+with where the chip saw it and an `id` that stays the same while it touches.
+A sample with none tells that they all left; none again after none is not
+reported.
+
+```rust
+let subscription = Touch::subscribe(
+    touch::on_display(),
+    |sample| { /* sample.contacts, on the drivers' thread */ },
+);
+```
+
+`subscribe` takes the devices whose `Info` its first argument is true for, such
+as `on_display()` for those on a display, also those registered later, and calls the callback with each of their samples, as
+`Input::subscribe` does. `contacts(out)` gives the fingers of the latest sample.
+
+Points are where the chip saw them, not turned or scaled for a display. `Info`
+has what it takes to place them, for what draws on the display to use:
+
+- **`size`**: the chip reports `0..width` and `0..height`, which may reach past
+  the display.
+- **`max_contacts`**: how many fingers it tells apart.
+- **`display`**: for a panel on a display, a `Mapping` with the display's ID and
+  where each of its axes is on the chip. An `Axis` takes the chip's X or Y
+  (`from`), and has the chip's coordinates of the display's edge at 0 and of its
+  far edge (`edges`): greater first if the axis is mirrored, and as far apart as
+  the display's length if it is not scaled. The display's length is in its own
+  `Info`. Its picture is that before it is turned.
+
+`register` returns `InvalidArgument` for a mapping that takes both axes from one
+of the chip, or has edges that are the same or past the chip's size, and for no
+contacts.
+
+### Drivers
+
+A driver has `info` and `run`, which reads the chip and reports each sample with
+`Samples::emit`, with the time it was read. When it reads is up to the driver,
+as its chip tells of new samples, and how it learns of them, by an interrupt or
+by polling, is the driver's type.
+
+## Tests
+
+Devices registered by one unit test stay for the others, so each test uses keys
+or sizes of its own.

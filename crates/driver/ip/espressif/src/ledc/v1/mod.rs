@@ -8,7 +8,7 @@
 
 pub mod regs;
 
-use devkit_core::time::{Duration, Instant};
+use devkit::time::{Duration, Instant};
 
 pub const CHANNELS: usize = 6;
 const STEP_SETTLE: Duration = Duration::from_micros(5);

@@ -7,16 +7,16 @@ use core::cell::UnsafeCell;
 use core::ops::Range;
 use core::ptr;
 
-use arch_armv6m::{interrupt, thread};
-use devkit_core::heap::{self, Caps, HeapRegion};
-use devkit_core::platform::Platform;
+use arch::{interrupt, thread};
+use devkit::heap::{self, Caps, HeapRegion};
+use devkit::platform::Platform;
 
 use crate::cores::{self, core};
 use crate::{sync, time};
 
 struct Rp2040;
 
-devkit_core::platform!(Rp2040);
+devkit::platform!(Rp2040);
 
 /// Not atomic, as each core only accesses its own, with interrupts off.
 struct Current([UnsafeCell<*mut ()>; 2]);

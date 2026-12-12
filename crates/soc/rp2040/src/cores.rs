@@ -10,8 +10,8 @@ use core::arch::asm;
 use core::ops::Range;
 use core::ptr::null_mut;
 
-use arch_armv6m::{interrupt, thread};
-use devkit_core::code;
+use arch::{interrupt, thread};
+use devkit::code;
 use driver_raspberrypi::fifo::Fifo;
 
 use crate::interrupt::{Interrupt, Irq, LOWEST_PRIORITY};
@@ -86,7 +86,7 @@ unsafe fn handler(_: *mut ()) {
     // Before `interrupted`, or it may miss what it is interrupted for next.
     FIFO.drain();
     FIFO.clear_errors();
-    devkit_core::platform::interrupted();
+    devkit::platform::interrupted();
 }
 
 #[inline(always)]

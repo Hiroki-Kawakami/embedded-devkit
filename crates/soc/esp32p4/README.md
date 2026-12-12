@@ -1,14 +1,14 @@
-# soc-esp32p4
+# soc_esp32p4
 
 ESP32-P4: two RISC-V cores (RV32IMAFC) at 360 MHz, 768 KB of L2MEM, part of
 which is the L2 cache, 8 KB of TCM, and flash that the cache maps. Revisions
 before 3 differ from later ones in many registers, and need programs of their
 own; only those before 3 are supported so far. The LP core and the multimedia
 peripherals are not used yet. The bootloader, the boot flash and the runners are
-those of [`soc-esp`](../esp/README.md). Peripherals that other Espressif SoCs
-share are in [`driver-espressif`](../../driver/ip/espressif/README.md), and those
+those of [`soc_esp`](../esp/README.md). Peripherals that other Espressif SoCs
+share are in [`driver_espressif`](../../driver/ip/espressif/README.md), and those
 that Espressif licenses from Synopsys in
-[`driver-synopsys`](../../driver/ip/synopsys/README.md); this crate gives them
+[`driver_synopsys`](../../driver/ip/synopsys/README.md); this crate gives them
 addresses, clocks, pins and interrupts.
 
 ## Support
@@ -37,36 +37,44 @@ addresses, clocks, pins and interrupts.
 
 `regs` defines the registers of the peripherals that this crate controls itself
 or does not support yet, of the revision of the target, in `regs/v1/`; those of
-`driver-espressif` are there, and those of `driver-synopsys` are not. GPIO, I2C, LEDC and MIPI DSI implement the traits of
-[the HAL](../../core/README.md#hal); the rest of the APIs here are specific to
+`driver_espressif` are there, and those of `driver_synopsys` are not. GPIO, I2C, LEDC and MIPI DSI implement the traits of
+[the HAL](../../devkit/README.md#hal); the rest of the APIs here are specific to
 this SoC and may change.
 
 ## Settings
 
-| `config` | values | default | |
+Boards and applications choose them in their `devkit.ncl`
+([configuration](../../../docs/configuration.md)).
+
+| target | values | default | |
 |---|---|---|---|
 | `arch` | `rv32imafc` | `rv32imafc` | |
-| `revision` | `v1` | `v1` | the revision of the chip: `v1` is those before 3 |
-| `boot-mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
+| `boot_mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
 | `cores` | 1, 2 | 2 | |
-| `main-stack-size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
-| `interrupt-stack-size` | 512 to 65536 | 2048 | the stack for interrupts of each core, in bytes |
-| `flash-type` | `generic` | `generic` | the flash is read as the boot ROM set it up |
-| `cpu-clock-hz` | 360000000 | 360000000 | the clock of the cores |
-| `psram-type` | `none`, `ap-hex` | `none` | the PSRAM in the package: `ap-hex` is AP Memory's, or compatible, with 16 data lines |
-| `psram-clock-hz` | 20000000, 200000000 | 200000000 | the clock of the PSRAM |
+| `main_stack_size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
+| `interrupt_stack_size` | 512 to 65536 | 2048 | the stack for interrupts of each core, in bytes |
+
+| setting | values | default | |
+|---|---|---|---|
+| `soc_esp32p4.revision` | `v1` | `v1` | the revision of the chip: `v1` is those before 3; cfg `esp32p4_revision` |
+| `soc_esp32p4.flash_type` | `generic` | `generic` | the flash is read as the boot ROM set it up |
+| `soc_esp32p4.cpu_clock_hz` | 360000000 | 360000000 | the clock of the cores |
+| `soc_esp32p4.psram_type` | `none`, `ap-hex` | `none` | the PSRAM in the package: `ap-hex` is AP Memory's, or compatible, with 16 data lines; cfg `esp32p4_psram_type` |
+| `soc_esp32p4.psram_clock_hz` | 20000000, 200000000 | 200000000 | the clock of the PSRAM |
+
+It fixes `arch_riscv.clic` to `true`.
 
 | `code` | default | |
 |---|---|---|
 | `kernel` | `ram` | see [code placement](../../../docs/code-placement.md) |
-| `uart-isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
+| `uart_isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
 
 ## Memory
 
 | | address | size |
 |---|---|---|
 | SRAM (`sram`) | `0x4ff40000` | 384 KB, up to `0x4ffa0000` |
-| SRAM (`sram-low`) | `0x4ff00000` | 254.9 KB, up to `0x4ff3fba4` |
+| SRAM (`sram_low`) | `0x4ff00000` | 254.9 KB, up to `0x4ff3fba4` |
 | TCM (`tcm`) | `0x30100000` | 8 KB |
 | Flash | `0x40000000` | set by the board |
 | PSRAM | `0x48000000` | read from the chip |
@@ -82,10 +90,10 @@ need, from `0x4ff3fba4`, so nothing else uses it. Below that, from
 loaded there.
 
 Programs are linked to `sram`. After `.bss`, the rest of it except for the two
-stacks is the heap, and `sram-low` is added to it, where the bootloader was. Both
+stacks is the heap, and `sram_low` is added to it, where the bootloader was. Both
 have `DEFAULT`, `INTERNAL` and `DMA`, with cache lines of 64 bytes, as L2MEM is
 read and written through the L1 data cache. Core 1 starts on the boot ROM's stack
-at the end of `sram-low`, so that part is only added once it runs on its own.
+at the end of `sram_low`, so that part is only added once it runs on its own.
 
 The MMU maps the flash in pages of 64 KB, each at its own offset from
 `0x40000000`. Code and data read the same addresses. Partitions start at
@@ -97,7 +105,7 @@ The MMU maps the flash in pages of 64 KB, each at its own offset from
 |---|---|---|
 | `usb` (default) | writes the flash with esptool | also resets the chip; with `lrun`, loads SRAM instead |
 
-They are those of [`soc-esp`](../esp/README.md#runners), through the
+They are those of [`soc_esp`](../esp/README.md#runners), through the
 USB Serial/JTAG controller. With `lrun`, the boot ROM loads the bootloader and
 the program, which has to end before `0x4ff80000`: until the bootloader makes it
 smaller, the L2 cache is there. Programs started from the flash with `lrun`, which
@@ -114,10 +122,10 @@ of the boot ROM's format: a header for chip 18, revisions 0.0 to 1.99 and DIO at
    which cannot be stopped, feed itself,
 2. makes the L2 cache 128 KB,
 3. starts the SYSTIMER, [the clocks](#clocks-and-time) and the board's console,
-4. sets up the [PSRAM](#psram) at its default clock, with `psram-type` set,
+4. sets up the [PSRAM](#psram) at its default clock, with `psram_type` set,
 5. starts the application if the runner loaded it along with the bootloader,
 6. maps all of the flash with the boot ROM's cache functions,
-7. loads the application with [`devkit-boot`](../../boot/README.md), writes back
+7. loads the application with [`devkit_boot`](../../boot/README.md), writes back
    the L1 data cache and invalidates the instruction caches, so that the cores
    run what was copied.
 
@@ -149,7 +157,7 @@ not depend on the cores' clock.
 
 `Instant` is unit 0 of the SYSTIMER, which counts at 16 MHz, from the crystal,
 since the chip started. Comparator n is the alarm of the kernel on core n. The
-SYSTIMER is [`driver-espressif`](../../driver/ip/espressif/README.md#systimer)'s.
+SYSTIMER is [`driver_espressif`](../../driver/ip/espressif/README.md#systimer)'s.
 
 ## Interrupts
 
@@ -199,7 +207,7 @@ touch.wait(Trigger::Falling).await?;
 ```
 
 As on [the ESP32-C6](../esp32c6/README.md#gpio), with pins 0 to 54 and the
-second version of the GPIO matrix of `driver-espressif`. The interrupt of all pins is
+second version of the GPIO matrix of `driver_espressif`. The interrupt of all pins is
 `GpioIntr0`. GPIO24 and GPIO25 are the USB Serial/JTAG controller's, which the
 runners need.
 
@@ -236,12 +244,12 @@ written in the L1 and L2 caches.
 
 ## PSRAM
 
-With `psram-type` set, the bootloader sets up the PSRAM at 200 MHz, whatever
-`psram-clock-hz` is. `soc::init()` changes it to `psram-clock-hz` if it runs at
+With `psram_type` set, the bootloader sets up the PSRAM at 200 MHz, whatever
+`psram_clock_hz` is. `soc::init()` changes it to `psram_clock_hz` if it runs at
 another clock, sets it up if the bootloader did not, and adds all of it to the
 heap, as `DEFAULT`, `EXTERNAL` and `DMA`, with cache lines of 64 bytes.
 Allocations that name neither `INTERNAL` nor `EXTERNAL` take it for large sizes,
-and SRAM for small ones; see [the heap](../../core/docs/heap.md#regions).
+and SRAM for small ones; see [the heap](../../devkit/docs/heap.md#regions).
 
 The PSRAM and the MPLL are powered by LDO VO2, which is off after power-on and is
 turned on at 1.8 V first, with the calibration in the eFuse if it has one, or
@@ -269,7 +277,7 @@ one core wrote 85 MB/s and read 97 MB/s at 200 MHz, and wrote 12 MB/s and read
 
 ## Caches
 
-`devkit_core::cache` writes back and drops ranges of L2MEM through the L1 data
+`devkit::cache` writes back and drops ranges of L2MEM through the L1 data
 cache, and of the PSRAM through the L1 and the L2 caches, with the boot ROM's
 functions. Elsewhere it does nothing. The caches take one operation at a time
 from both cores, so a range is done 4 KB at a time, each in a critical section.
@@ -295,9 +303,9 @@ dsi.write_dcs(0x11, &[]).await?;
 let scanout = dsi.start_video(&video, buffer_address).await?;
 ```
 
-`mipi_dsi::Dsi` is a host of [the HAL](../../core/README.md#hal), set up as
+`mipi_dsi::Dsi` is a host of [the HAL](../../devkit/README.md#hal), set up as
 ESP-IDF's `esp_lcd` and `mipi_dsi_hal` do it. The host and its DMA controller
-are those of [`driver-synopsys`](../../driver/ip/synopsys/README.md#mipi-dsi);
+are those of [`driver_synopsys`](../../driver/ip/synopsys/README.md#mipi-dsi);
 this crate clocks them and has the bridge that feeds the host pixels. It keeps
 the LDO that powers the PHY, if the board gives it one.
 

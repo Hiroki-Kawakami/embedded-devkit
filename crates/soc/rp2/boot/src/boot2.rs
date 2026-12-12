@@ -6,7 +6,7 @@
  * The boot ROM enters at the first byte (RP2040 datasheet, 2.8.1).
  */
 
-use devkit::soc::config::BOOTLOADER_FLASH;
+use devkit_config::target::BOOTLOADER_FLASH;
 
 // The bootloader does not run in place, because it reconfigures the flash
 // interface. The boot ROM has no XIP enabled here; its flash_enter_cmd_xip

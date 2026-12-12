@@ -1,4 +1,4 @@
-# devkit-nvs
+# devkit_nvs
 
 Keys and values in a [partition](../../docs/partitions.md) of the flash, kept
 until they are changed, as settings are. Changes are committed all at once.
@@ -67,8 +67,8 @@ time, as the README of each SoC describes.
 The README of each SoC has the times it takes. With `block_on`, opening, `get`
 and `commit` take 2 to 2.5 KB of stack in release builds. Debug builds take
 seven to eight times as much: up to 18 KB for a commit with a compaction, more
-than the default stacks. Use a release build, or a larger `main-stack-size` or
+than the default stacks. Use a release build, or a larger `main_stack_size` or
 thread.
 
-`cargo test` runs the unit tests on the host, among them power cuts at every
+`devkit test devkit_nvs` runs the unit tests on the host, among them power cuts at every
 write and erase.

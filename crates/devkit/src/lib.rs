@@ -1,74 +1,53 @@
 /*
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
- *
- * Facade: devkit-core, devkit-log and the arch, soc and board crates of the
- * target.
  */
 
-#![no_std]
+#![cfg_attr(target_os = "none", no_std)]
+#![feature(allocator_ext)]
+#![cfg_attr(target_os = "none", feature(core_intrinsics))]
+#![cfg_attr(target_os = "none", allow(internal_features))]
 
-pub use devkit_core::*;
-pub use devkit_log as log;
-pub use devkit_log::{debug, error, info, trace, warn};
+extern crate alloc;
 
-#[cfg(devkit_arch = "armv6m")]
-pub use arch_armv6m as arch;
+mod bitflags;
+pub mod cache;
+pub mod claim;
+pub mod device;
+pub mod executor;
+pub mod hal;
+pub mod heap;
+pub mod log;
+pub mod partition;
+pub mod platform;
+pub mod reg;
+mod ring_buffer;
+pub mod sync;
+pub mod thread;
+pub mod time;
+mod zeroable;
 
-#[cfg(devkit_arch = "armv8m")]
-pub use arch_armv8m as arch;
-
-#[cfg(devkit_arch = "rv32imac")]
-pub use arch_rv32imac as arch;
-
-#[cfg(devkit_arch = "rv32imafc")]
-pub use arch_rv32imafc as arch;
-
-#[cfg(devkit_soc = "rp2040")]
-pub use soc_rp2040 as soc;
-
-#[cfg(devkit_soc = "rp2350")]
-pub use soc_rp2350 as soc;
-
-#[cfg(devkit_soc = "esp32c6")]
-pub use soc_esp32c6 as soc;
-
-#[cfg(devkit_soc = "esp32p4")]
-pub use soc_esp32p4 as soc;
-
-#[cfg(devkit_board = "generic_rp2040")]
-pub use board_generic_rp2040 as board;
-
-#[cfg(devkit_board = "generic_rp2350")]
-pub use board_generic_rp2350 as board;
-
-#[cfg(devkit_board = "generic_esp32c6")]
-pub use board_generic_esp32c6 as board;
-
-#[cfg(devkit_board = "generic_esp32p4")]
-pub use board_generic_esp32p4 as board;
-
-#[cfg(devkit_board = "raspberrypi_pico")]
-pub use board_raspberrypi_pico as board;
-
-#[cfg(devkit_board = "raspberrypi_pico2")]
-pub use board_raspberrypi_pico2 as board;
-
-#[cfg(devkit_board = "xiao_esp32c6")]
-pub use board_xiao_esp32c6 as board;
-
-#[cfg(devkit_board = "m5stack_tab5")]
-pub use board_m5stack_tab5 as board;
+pub use devkit_macros::code;
+pub use ring_buffer::RingBuffer;
+pub use zeroable::Zeroable;
 
 /// Makes `$main` (a `fn() -> !`) the application's entry point. The console
 /// the bootloader left is taken over, the soc initialized, the kernel and the
 /// thread of the device drivers started and the board initialized before it.
-/// It runs as the first thread, of priority 5.
+/// It runs as the first thread, of priority 5. The crate that uses it needs
+/// the soc and the board as `soc` and `board`, which apps have.
 #[macro_export]
 macro_rules! entry {
     ($main:path) => {
         fn __devkit_main() -> ! {
-            $crate::init();
+            ::soc::init_early();
+            ::board::init_early();
+            ::soc::init();
+            $crate::platform::start();
+            if let Err(error) = $crate::device::start($crate::device::Config::default()) {
+                panic!("the device thread did not start: {error:?}");
+            }
+            $crate::executor::block_on(::board::init());
             let main: fn() -> ! = $main;
             main()
         }
@@ -76,14 +55,25 @@ macro_rules! entry {
     };
 }
 
-#[doc(hidden)]
-pub fn init() {
-    soc::init_early();
-    board::init_early();
-    soc::init();
-    platform::start();
-    if let Err(error) = device::start(device::Config::default()) {
-        panic!("the device thread did not start: {error:?}");
+/// Makes `$main` (a `fn() -> !`) the program's entry point, with nothing
+/// initialized but its memory.
+#[macro_export]
+macro_rules! raw_entry {
+    ($main:path) => {
+        #[unsafe(export_name = "__devkit_start")]
+        extern "C" fn __devkit_start() -> ! {
+            let main: fn() -> ! = $main;
+            main()
+        }
+    };
+}
+
+#[cfg(target_os = "none")]
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    thread::kernel::stop();
+    log::write(format_args!("{info}\n"));
+    loop {
+        core::hint::spin_loop();
     }
-    executor::block_on(board::init());
 }

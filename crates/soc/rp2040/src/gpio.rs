@@ -5,10 +5,10 @@
 
 use core::ptr::null_mut;
 
-use devkit_core::claim::{Claim, Claims, InUse};
-use devkit_core::hal::gpio::{InputPin, OutputPin, SyncOutputPin, Trigger, WaitPin};
-use devkit_core::hal::{self, Error};
-use devkit_core::sync::{OnceLock, Signal};
+use devkit::claim::{Claim, Claims, InUse};
+use devkit::hal::gpio::{InputPin, OutputPin, SyncOutputPin, Trigger, WaitPin};
+use devkit::hal::{self, Error};
+use devkit::sync::{OnceLock, Signal};
 pub use driver_raspberrypi::gpio::Pull;
 use driver_raspberrypi::gpio::{Gpio, Instance, Interrupt as PinInterrupt};
 

@@ -1,3 +1,0 @@
-triple = "thumbv8m.main-none-eabihf"
-toolchain = "nightly"
-link-args = ["--nmagic", "-Tlink.x"]

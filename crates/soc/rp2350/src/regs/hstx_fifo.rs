@@ -5,7 +5,7 @@
  * The registers, as RP2350.svd of pico-sdk 2.3.1 describes them.
  */
 
-use devkit_core::reg::{RW, Reg, W, get, set};
+use devkit::reg::{RW, Reg, W, get, set};
 
 #[derive(Clone, Copy)]
 pub struct HstxFifo {

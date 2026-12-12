@@ -1,4 +1,4 @@
-# arch-armv8m
+# arch_armv8m
 
 What all SoCs with ARMv8-M Mainline cores with the FPU have in common, running in
 the Secure state. It uses the standard target `thumbv8m.main-none-eabihf`, whose
@@ -9,7 +9,7 @@ atomics are instructions, and supports up to 480 interrupts.
 | `lib.rs` | the vector table, `Reset` and `StartCore` |
 | `interrupt` | PRIMASK and the NVIC |
 | `thread` | switching threads, guarding stacks and reporting faults |
-| `link.x` | the layout of sections, with `memory.x` and `code.x` [of the target](../../../docs/configuration.md#from-settings-to-code) |
+| `link.x` | the layout of sections, with `memory.x` and `code.x` [of the target](../../../docs/configuration.md#generated-files) |
 
 ## What the SoC's crate defines
 
@@ -20,7 +20,7 @@ atomics are instructions, and supports up to 480 interrupts.
 | `__devkit_start_secondary()` | what a core other than the first runs, if there is one |
 
 It also calls `thread::init` on each core, and the rest of `thread` to implement
-[`Platform`](../../core/README.md#platform).
+[`Platform`](../../devkit/README.md#platform).
 
 ## Start
 

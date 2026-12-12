@@ -8,8 +8,8 @@
 
 use core::arch::asm;
 
-use devkit_core::code;
-use devkit_core::platform::STACK_GUARD;
+use devkit::code;
+use devkit::platform::STACK_GUARD;
 
 /// Region 0 matches a naturally aligned power of two, and allows nothing.
 const PMPCFG0_NAPOT: usize = 3 << 3;

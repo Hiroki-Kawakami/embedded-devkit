@@ -11,9 +11,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Deref;
 
-use devkit_core::hal;
-use devkit_core::hal::flash::{Mapping, SharedFlash};
-use devkit_core::sync::Mutex;
+use devkit::hal;
+use devkit::hal::flash::{Mapping, SharedFlash};
+use devkit::sync::Mutex;
 
 use crate::format::*;
 use crate::{Error, Result};

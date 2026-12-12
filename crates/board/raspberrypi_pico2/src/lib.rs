@@ -8,7 +8,7 @@
 #![no_std]
 
 pub use board_generic_rp2350::{init_bootloader, init_early};
-use devkit_core::device::led::Led;
+use devkit::device::led::Led;
 use driver_gpio_led::GpioLed;
 use soc_rp2350::gpio::Output;
 
@@ -19,6 +19,6 @@ pub async fn init() {
         Ok(pin) => {
             Led::register(GpioLed::sync(pin, false));
         }
-        Err(error) => devkit_log::error!("LED: {error:?}"),
+        Err(error) => devkit::error!("LED: {error:?}"),
     }
 }

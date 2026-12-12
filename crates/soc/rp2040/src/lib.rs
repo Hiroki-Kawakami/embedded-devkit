@@ -24,11 +24,6 @@ pub mod uart;
 
 pub use driver_raspberrypi::AliasBits;
 
-/// Where things are in memory on the target, and its integer config items.
-pub mod config {
-    include!(concat!(env!("OUT_DIR"), "/config.rs"));
-}
-
 /// Called first by the bootloader: the default clocks, and time.
 pub fn init_bootloader() {
     clocks::init_defaults();
@@ -41,7 +36,7 @@ pub fn init_early() {}
 /// Called by `devkit::entry!` before the application's `main`.
 pub fn init() {
     if interrupt::runs_from_flash() {
-        arch_armv6m::interrupt::move_vectors_to_ram();
+        arch::interrupt::move_vectors_to_ram();
     }
     sync::init();
     clocks::init();

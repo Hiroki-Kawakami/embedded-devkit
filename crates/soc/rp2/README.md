@@ -1,10 +1,10 @@
-# soc-rp2
+# soc_rp2
 
 What Raspberry Pi's SoCs share beyond their peripherals: how the boot ROM
 starts core 1, the bootloader and the runners. The crates of each SoC,
-[`soc-rp2040`](../rp2040/README.md) and [`soc-rp2350`](../rp2350/README.md),
+[`soc_rp2040`](../rp2040/README.md) and [`soc_rp2350`](../rp2350/README.md),
 use it with their addresses. Their peripherals are in
-[`driver-raspberrypi`](../../driver/ip/raspberrypi/README.md); see
+[`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md); see
 [the shared IPs](../../../docs/architecture.md#shared-ips).
 
 | | |

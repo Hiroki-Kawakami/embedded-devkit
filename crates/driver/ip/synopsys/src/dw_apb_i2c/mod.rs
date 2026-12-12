@@ -9,11 +9,11 @@ pub mod regs;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use devkit_core::executor;
-use devkit_core::hal::i2c::{Address, Operation};
-use devkit_core::hal::{Error, Result};
-use devkit_core::sync::Signal;
-use devkit_core::time::{Duration, Instant};
+use devkit::executor;
+use devkit::hal::i2c::{Address, Operation};
+use devkit::hal::{Error, Result};
+use devkit::sync::Signal;
+use devkit::time::{Duration, Instant};
 
 const FIFO_DEPTH: u32 = 16;
 const SPEED_FAST: u32 = 2;

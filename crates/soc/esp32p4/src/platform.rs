@@ -7,13 +7,14 @@ use core::cell::UnsafeCell;
 use core::ops::Range;
 use core::ptr;
 
-use arch_rv32imafc::{interrupt, thread};
-use devkit_core::code;
-use devkit_core::heap::{self, Caps, HeapRegion};
-use devkit_core::platform::Platform;
+use arch::{interrupt, thread};
+use devkit::code;
+use devkit::heap::{self, Caps, HeapRegion};
+use devkit::platform::Platform;
+use devkit_config::target;
 
+use crate::cache;
 use crate::cores::{self, CORES, INTERRUPTED_SOURCES, core};
-use crate::{cache, config};
 use crate::interrupt::{Source, keep, route_here};
 use crate::regs::{ASSIST_DEBUG, HP_SYS_CLKRST, HP_SYSTEM};
 use crate::sync;
@@ -21,7 +22,7 @@ use crate::time::SYSTIMER;
 
 struct Esp32p4;
 
-devkit_core::platform!(Esp32p4);
+devkit::platform!(Esp32p4);
 
 /// The interrupt from the CPU that switches threads on each core.
 const SWITCH: [usize; CORES] = [0, 1];
@@ -181,7 +182,7 @@ unsafe fn end_switch_request(_: *mut ()) {
 #[code(kernel)]
 unsafe fn alarm(_: *mut ()) {
     SYSTIMER.clear_alarm(core());
-    devkit_core::platform::alarm();
+    devkit::platform::alarm();
 }
 
 /// Both cores take the source, which is for the stack of either.
@@ -191,7 +192,7 @@ unsafe fn stack_overflow(_: *mut ()) {
     }
     let pc = ASSIST_DEBUG.core_sp_pc(core()).read().core_sp_pc();
     let sp = thread::interrupted_sp();
-    devkit_core::platform::fault(sp, false, format_args!("stack overflow at PC {pc:08x}, SP {sp:08x}\n"));
+    devkit::platform::fault(sp, false, format_args!("stack overflow at PC {pc:08x}, SP {sp:08x}\n"));
 }
 
 /// Interrupts when the stack pointer of `core` goes below what
@@ -270,7 +271,7 @@ unsafe extern "C" {
 
 /// The SRAM below the boot ROM's data that core 1 uses when it starts: its
 /// stack, and what the boot ROM keeps while it starts the cores.
-const ROM_STARTUP: Range<usize> = 0x4ff3_cfc0..config::memory::SRAM_LOW.end;
+const ROM_STARTUP: Range<usize> = 0x4ff3_cfc0..target::memory::SRAM_LOW.end;
 
 /// L2MEM goes through the L1 data cache, of lines of 64 bytes.
 const L2MEM_CACHE_LINE: usize = 64;
@@ -291,8 +292,8 @@ fn add_heap(range: Range<usize>) {
 pub(crate) fn init_heap() {
     let (start, end) = (&raw mut _heap_start, &raw mut _heap_end);
     add_heap(start.addr()..end.addr());
-    let low = config::memory::SRAM_LOW;
-    if config::CORES > 1 {
+    let low = target::memory::SRAM_LOW;
+    if target::CORES > 1 {
         add_heap(low.start..ROM_STARTUP.start);
     } else {
         add_heap(low);

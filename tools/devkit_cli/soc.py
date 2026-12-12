@@ -3,7 +3,7 @@
 import importlib.util
 from dataclasses import dataclass
 
-from . import partitions, process
+from . import partitions
 from .error import Error
 from .image import Elf, app_image
 
@@ -35,16 +35,13 @@ def flasher(name):
 
 
 class Soc:
-    # The directory in crates/soc whose boot/ has the bootloader, if not the SoC's own.
-    BOOTLOADER = None
-
-    def __init__(self, settings):
-        self.settings = settings
-        self.resolved = settings.resolved
+    def __init__(self, target):
+        self.target = target
+        self.resolved = target.resolved
 
     @property
     def boot_mode(self):
-        return self.resolved.config["boot-mode"]
+        return self.resolved.boot_mode
 
     @classmethod
     def methods(cls, kind):
@@ -69,13 +66,8 @@ class Soc:
         methods[name](self, elf)
 
     def build_bootloader(self):
-        """Builds crates/soc/<BOOTLOADER or soc>/boot and returns its ELF."""
-        crate = self.BOOTLOADER or self.resolved.soc_name
-        dir = self.settings.platform.crates() / "soc" / crate / "boot"
-        # In the crate's directory, so that the project's .cargo/config.toml does not apply.
-        process.run(["cargo", "build", "--release", "--locked"], cwd=dir, env=self.settings.bootloader_env())
-        name = f"soc-{crate}-boot"
-        return self.settings.bootloader_dir / self.settings.triple / "release" / name
+        """Builds the target's bootloader and returns its ELF."""
+        return self.target.build_bootloader()
 
     def contents(self, elf):
         """Everything to store in the flash to boot `elf`."""
@@ -103,7 +95,7 @@ class Soc:
     def write_files(self, contents):
         """Writes `contents` to files, and returns the offset in the flash and
         the file of each."""
-        dir = self.settings.image_dir
+        dir = self.target.image_dir
         written = []
         for content in contents:
             path = dir / f"{content.name}.bin"
@@ -125,10 +117,11 @@ def load_file(path, name):
     return module
 
 
-def load(settings):
-    """The soc class of the target, for `settings`."""
-    name = settings.resolved.soc_name
-    path = settings.platform.crates() / "soc" / name / "soc.py"
+def load(target):
+    """The soc class of `target`, from soc.py in the directory of its soc's
+    crate."""
+    name = target.resolved.soc_name
+    path = target.project.index.get(f"soc_{name}").dir / "soc.py"
     if not path.is_file():
         raise Error(f"soc `{name}` has no runners ({path} not found)")
-    return load_file(path, f"devkit_soc_{name}").SOC(settings)
+    return load_file(path, f"devkit_soc_{name}").SOC(target)

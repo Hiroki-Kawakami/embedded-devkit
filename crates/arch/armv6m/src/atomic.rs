@@ -9,7 +9,7 @@
 
 use core::arch::asm;
 
-use devkit_core::code;
+use devkit::code;
 
 use crate::interrupt;
 

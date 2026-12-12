@@ -1,15 +1,15 @@
-# board-generic-rp2040
+# board_generic_rp2040
 
 An [RP2040](../../soc/rp2040/README.md) with 2 MB of W25Q flash and a 12 MHz
-crystal, as on the Raspberry Pi Pico, and nothing else. It sets `flash-type` and
-`xosc-hz` for these, and the rest has the defaults of the SoC. Boards with an
-RP2040 [extend](../../../docs/configuration.md#boardtoml) it and use its crate.
+crystal, as on the Raspberry Pi Pico, and nothing else. It sets `flash_type` and
+`xosc_hz` for these, and the rest has the defaults of the SoC. Boards with an
+RP2040 [extend](../../../docs/configuration.md) it and use its crate.
 
 | | |
 |---|---|
 | `init_bootloader` | for the bootloader: starts the console |
 | `init_early` | for `entry!`, before the SoC: logs to the bootloader's console |
-| `init` | for `entry!`, once the [device](../../core/docs/device.md) thread runs: moves the console to a serial device |
+| `init` | for `entry!`, once the [device](../../devkit/docs/device.md) thread runs: moves the console to a serial device |
 
 ## Console
 

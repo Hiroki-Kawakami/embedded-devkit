@@ -1,10 +1,10 @@
-# soc-esp32c6
+# soc_esp32c6
 
 ESP32-C6: one RISC-V core (RV32IMAC) at up to 160 MHz, 512 KB of SRAM and flash
 that the cache maps. The low-power core and the radios are not used. The
 bootloader, the boot flash and the runners are those of
-[`soc-esp`](../esp/README.md). Peripherals that other Espressif SoCs share are in
-[`driver-espressif`](../../driver/ip/espressif/README.md); this crate gives them
+[`soc_esp`](../esp/README.md). Peripherals that other Espressif SoCs share are in
+[`driver_espressif`](../../driver/ip/espressif/README.md); this crate gives them
 addresses, clocks, pins and interrupts.
 
 ## Support
@@ -27,26 +27,32 @@ addresses, clocks, pins and interrupts.
 | Low-power modes | no | an idle core waits for interrupts (WFI) |
 
 `regs` defines the registers of the peripherals that this crate controls itself
-or does not support yet; those of `driver-espressif` are there. GPIO, I2C and LEDC
-implement the traits of [the HAL](../../core/README.md#hal); the rest of the
+or does not support yet; those of `driver_espressif` are there. GPIO, I2C and LEDC
+implement the traits of [the HAL](../../devkit/README.md#hal); the rest of the
 APIs here are specific to this SoC and may change.
 
 ## Settings
 
-| `config` | values | default | |
+Boards and applications choose them in their `devkit.ncl`
+([configuration](../../../docs/configuration.md)).
+
+| target | values | default | |
 |---|---|---|---|
 | `arch` | `rv32imac` | `rv32imac` | |
-| `boot-mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
+| `boot_mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
 | `cores` | 1 | 1 | |
-| `main-stack-size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
-| `interrupt-stack-size` | 512 to 65536 | 2048 | the stack for interrupts, in bytes |
-| `flash-type` | `generic` | `generic` | the flash is read in DIO mode at 40 MHz |
-| `cpu-clock-hz` | 80000000, 160000000 | 160000000 | the clock of the core |
+| `main_stack_size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
+| `interrupt_stack_size` | 512 to 65536 | 2048 | the stack for interrupts, in bytes |
+
+| setting | values | default | |
+|---|---|---|---|
+| `soc_esp32c6.flash_type` | `generic` | `generic` | the flash is read in DIO mode at 40 MHz |
+| `soc_esp32c6.cpu_clock_hz` | 80000000, 160000000 | 160000000 | the clock of the core |
 
 | `code` | default | |
 |---|---|---|
 | `kernel` | `ram` | see [code placement](../../../docs/code-placement.md) |
-| `uart-isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
+| `uart_isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
 
 ## Memory
 
@@ -82,7 +88,7 @@ for something else, needs the BOOT button held at reset instead.
 
 With `lrun`, the boot ROM loads the program along with the bootloader, which
 starts it ([booting](../../../docs/boot.md#boot-modes)). The runners of all
-Espressif SoCs are in [`soc-esp`](../esp/README.md#runners). esptool
+Espressif SoCs are in [`soc_esp`](../esp/README.md#runners). esptool
 leaves the port without resetting the chip then. Closing it
 with both DTR and RTS low would still reset it, so the runner gives esptool a
 reset sequence that ends with both high.
@@ -103,7 +109,7 @@ ELF file. The [bootloader](../esp/boot/README.md)
    board's console,
 3. starts the application if the runner loaded it along with the bootloader,
 4. maps all of the flash with the boot ROM's cache functions,
-5. loads the application with [`devkit-boot`](../../boot/README.md).
+5. loads the application with [`devkit_boot`](../../boot/README.md).
 
 `soc::init()` stops the watchdogs again, as a debugger may start a program
 without the bootloader. For `lrun`, it also sets up the flash with the boot ROM's
@@ -114,15 +120,15 @@ does not.
 
 The boot ROM already runs the core from the 480 MHz PLL, both when it boots from
 flash and in its download mode. The bootloader divides that down to 160 MHz
-(`clocks::DEFAULT_CPU_CLOCK_HZ`), whatever `cpu-clock-hz` is, and `soc::init()`
-to `cpu-clock-hz` if the divider is not already that. If the core is not on the
+(`clocks::DEFAULT_CPU_CLOCK_HZ`), whatever `cpu_clock_hz` is, and `soc::init()`
+to `cpu_clock_hz` if the divider is not already that. If the core is not on the
 PLL, as is never the case after the boot ROM, the clock is left alone. UARTs and
 I2C are clocked from the 40 MHz crystal, so their speeds do not depend on the
 core's clock.
 
 `Instant` is unit 0 of the SYSTIMER, which counts at 16 MHz, from the crystal,
 since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
-[`driver-espressif`](../../driver/ip/espressif/README.md#systimer)'s.
+[`driver_espressif`](../../driver/ip/espressif/README.md#systimer)'s.
 
 ## Interrupts
 
@@ -194,7 +200,7 @@ controller; there is no target mode.
   SCL is held low for long.
 - **Dropping** a transaction stops the controller.
 
-How [`driver-espressif`](../../driver/ip/espressif/README.md#i2c) cuts a transaction into the
+How [`driver_espressif`](../../driver/ip/espressif/README.md#i2c) cuts a transaction into the
 controller's commands is described there. Transfers to a target that answers
 have been tested on the [ESP32-P4](../esp32p4/README.md#i2c), whose controller is
 the same. Data that is not acknowledged has not been tested on either.
@@ -217,7 +223,7 @@ transmitted. `loopback` receives what is transmitted instead of the RX pin.
 be a `Uart`, or `configure` has started it and its TX pin without owning them,
 for the console of a bootloader. A `Uart` made later takes them over.
 `is_enabled` tells whether it is on. Receiving needs `buffered`, whose halves are those of
-[`driver-espressif`](../../driver/ip/espressif/README.md#uart), keeping the `Uart` and its
+[`driver_espressif`](../../driver/ip/espressif/README.md#uart), keeping the `Uart` and its
 interrupt.
 
 ## USB Serial/JTAG
@@ -225,7 +231,7 @@ interrupt.
 `usb_serial_jtag::PORT` transmits by polling, and `buffered(size)` with a buffer
 that its interrupt empties. Both drop output while the host does not read, for
 50 ms and then until it reads again, so that nothing waits for good without a
-terminal. See [`driver-espressif`](../../driver/ip/espressif/README.md#usb-serialjtag).
+terminal. See [`driver_espressif`](../../driver/ip/espressif/README.md#usb-serialjtag).
 
 ## LEDC
 
@@ -234,11 +240,11 @@ let mut pwm = Pwm::new(&Config { pin: 0, frequency_hz: 5000, bits: 12 })?;
 pwm.set_duty(pwm.max_duty() / 4).await?;
 ```
 
-`ledc::Pwm` is a PWM of [the HAL](../../core/README.md#hal) on any pin, from the
+`ledc::Pwm` is a PWM of [the HAL](../../devkit/README.md#hal) on any pin, from the
 first of the 6 channels of the LEDC that is free, clocked from the 40 MHz crystal.
 Outputs of the same frequency and bits share one of the 4 timers. The output is
 low until a duty is set, and again once it is dropped. See
-[`driver-espressif`](../../driver/ip/espressif/README.md#ledc).
+[`driver_espressif`](../../driver/ip/espressif/README.md#ledc).
 
 On the XIAO, duties of 0 to 4096 out of 4096 at 5 kHz and of 1 kHz with 10 bits
 read back from the pads within 1 per mille of what was set.
@@ -254,8 +260,8 @@ take effect after an update of the peripheral's configuration.
 ## Flash
 
 `init()` makes the flash the one the program boots from, a
-[`SharedFlash`](../../core/README.md#hal) that can be mapped, for its partitions,
-with [`soc-esp`](../esp/README.md#flash). It is read where it is mapped. With
+[`SharedFlash`](../../devkit/README.md#hal) that can be mapped, for its partitions,
+with [`soc_esp`](../esp/README.md#flash). It is read where it is mapped. With
 `xip`, the partition that the program runs from cannot be written.
 
 Erasing takes sectors of 4 KB, and writing pages of 256 bytes, with the boot
@@ -283,5 +289,5 @@ repository.
 | writing 256 bytes to it | 0.88 ms, and 0.39 ms with `lrun` |
 | interrupts of 1 ms at priority 2, while erasing for 76 ms | none lost |
 | the same at priority 1 | 26 handled |
-| [`devkit-nvs`](../../nvs/README.md), 6 blocks of 4 KB, committing three keys of 4, 4 and 200 bytes each time | opening 5 ms, the first `get` of a block 0.9 ms, a commit 10.5 ms on average and 58 ms at most |
+| [`devkit_nvs`](../../nvs/README.md), 6 blocks of 4 KB, committing three keys of 4, 4 and 200 bytes each time | opening 5 ms, the first `get` of a block 0.9 ms, a commit 10.5 ms on average and 58 ms at most |
 | the same, reset 20 times at random moments while committing | all commits whole |

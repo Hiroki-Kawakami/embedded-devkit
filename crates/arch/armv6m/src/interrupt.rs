@@ -7,8 +7,8 @@
 
 use core::arch::asm;
 
-use devkit_core::code;
-use devkit_core::reg::{RW, Reg};
+use devkit::code;
+use devkit::reg::{RW, Reg};
 
 /// How many interrupts the NVIC can have.
 pub const COUNT: usize = 32;
@@ -117,7 +117,7 @@ pub fn set_priority(irq: usize, priority: u8) {
     // Only accessible as words.
     let register = unsafe { Reg::<u32, RW>::new(IPR + irq / 4 * 4) };
     let shift = irq % 4 * 8;
-    devkit_core::sync::critical(|| register.modify(|w| *w = *w & !(0xff << shift) | (priority as u32) << shift));
+    devkit::sync::critical(|| register.modify(|w| *w = *w & !(0xff << shift) | (priority as u32) << shift));
 }
 
 pub fn priority(irq: usize) -> u8 {

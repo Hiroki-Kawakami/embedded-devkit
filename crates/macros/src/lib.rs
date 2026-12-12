@@ -67,7 +67,7 @@ fn function(item: TokenStream) -> Result<String, &'static str> {
     Err("`code` is only for functions")
 }
 
-/// The getter and setter of a field, for `devkit_core::reg_fields!`:
+/// The getter and setter of a field, for `devkit::reg_fields!`:
 /// `(krate, name, msb, lsb)` for a `u32`, or `(krate, name, bit)` for a `bool`.
 // A procedural macro, as `macro_rules!` can only make the setter's name with a
 // feature that every crate using it would have to enable.

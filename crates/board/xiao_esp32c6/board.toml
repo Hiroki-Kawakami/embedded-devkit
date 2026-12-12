@@ -1,7 +1,0 @@
-extends = "generic_esp32c6"
-
-[memory]
-flash = { length = 0x400000 }
-
-[config]
-console = "usb"

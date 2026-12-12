@@ -20,10 +20,10 @@ pub mod interrupt;
 pub mod ldo;
 pub mod ledc;
 pub mod mipi_dsi;
-#[cfg(devkit_psram_type = "ap-hex")]
+#[cfg(esp32p4_psram_type = "ap-hex")]
 mod mpll;
 mod platform;
-#[cfg(devkit_psram_type = "ap-hex")]
+#[cfg(esp32p4_psram_type = "ap-hex")]
 mod psram;
 mod regi2c;
 pub mod regs;
@@ -33,11 +33,6 @@ mod time;
 pub mod uart;
 pub mod usb_serial_jtag;
 pub mod wdt;
-
-/// Where things are in memory on the target, and its integer config items.
-pub mod config {
-    include!(concat!(env!("OUT_DIR"), "/config.rs"));
-}
 
 /// Called first by the bootloader: the L2 cache, time, and the clocks.
 pub fn init_bootloader() {
@@ -51,7 +46,7 @@ pub fn init_bootloader() {
 /// Called by the bootloader once its console is set up: the memories that
 /// need it, at their default clocks.
 pub fn init_bootloader_memories() {
-    #[cfg(devkit_psram_type = "ap-hex")]
+    #[cfg(esp32p4_psram_type = "ap-hex")]
     psram::init_bootloader();
 }
 
@@ -72,14 +67,14 @@ pub fn init() {
     #[cfg(devkit_boot_mode = "lrun")]
     unsafe {
         flash::attach();
-        if !flash::map(config::FLASH.len()) {
+        if !flash::map(devkit_config::target::FLASH.len()) {
             panic!("cannot map the flash");
         }
     }
-    #[cfg(devkit_psram_type = "ap-hex")]
+    #[cfg(esp32p4_psram_type = "ap-hex")]
     psram::init();
     // No source is routed yet. The kernel expects them on, as they are after
     // a reset on other archs.
-    unsafe { arch_rv32imafc::interrupt::turn_on() };
+    unsafe { arch::interrupt::turn_on() };
     flash::init();
 }

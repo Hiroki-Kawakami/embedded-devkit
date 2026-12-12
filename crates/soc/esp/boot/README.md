@@ -1,19 +1,20 @@
-# soc-esp-boot
+# soc_esp_boot
 
 The bootloader of Espressif's SoCs, in the flash before the
-[partition table](../../../../docs/partitions.md). The CLI builds it for each
-target, in release mode and with `--locked`, and writes it with the application.
+[partition table](../../../../docs/partitions.md). The SoCs name it in their
+`bootloader.crate`, and the CLI builds it for each target, in release mode, and
+writes it with the application.
 [Booting](../../../../docs/boot.md) describes the image it loads.
 
 1. The boot ROM loads it into SRAM, from an image of the boot ROM's format that
-   the CLI makes from its ELF file (see [`soc-esp`](../README.md#runners)), and
+   the CLI makes from its ELF file (see [`soc_esp`](../README.md#runners)), and
    starts it.
 2. It stops the watchdogs, sets up the clocks with `soc::init_bootloader`, sets
    up the board's console, and then the memories that need it with
    `soc::init_bootloader_memories`. If the application was loaded along with it,
    it starts that. Otherwise it maps the flash, finds the application's
    partition in the partition table, loads the application with
-   [`devkit-boot`](../../../boot/README.md) and starts it, once
+   [`devkit_boot`](../../../boot/README.md) and starts it, once
    `flash::sync_code` has made what it copied visible to the cores.
 
 It uses `raw_entry!`, so it has neither the kernel nor a heap.

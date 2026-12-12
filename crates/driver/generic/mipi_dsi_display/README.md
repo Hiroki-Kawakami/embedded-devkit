@@ -1,7 +1,7 @@
-# driver-mipi-dsi-display
+# driver_mipi_dsi_display
 
-A panel on a MIPI DSI host of [the HAL](../../../core/README.md#hal) in video
-mode, as a [display](../../../core/docs/device.md#display) of one layer that
+A panel on a MIPI DSI host of [the HAL](../../../devkit/README.md#hal) in video
+mode, as a [display](../../../devkit/docs/device.md#display) of one layer that
 covers the screen, in RGB565 or BGR888.
 
 ```rust

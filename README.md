@@ -2,9 +2,9 @@
 Common development environment for embedded devices
 
 It replaces vendor SDKs with Rust crates of its own, from the bootloader and the
-register definitions up to a preemptive kernel and an async executor. Cargo
-builds everything, the `devkit` CLI selects the target and runs the result, and
-Nix provides the tools.
+register definitions up to a preemptive kernel and an async executor. The
+`devkit` CLI builds everything with rustc, from what each crate describes in
+its `devkit.ncl`, and runs the result. Nix provides the tools.
 
 | SoC | boards |
 |---|---|
@@ -18,8 +18,7 @@ Nix provides the tools.
 This is how it works for now, and may still change.
 
 A project's `flake.nix` builds its devShell from the SoCs it targets. The shell
-holds their Rust toolchains and host tools and the `devkit` CLI (also run as
-`cargo devkit`).
+holds their Rust toolchains and host tools, Nickel and the `devkit` CLI.
 
 ```nix
 inputs.embedded-devkit.url = "github:<owner>/embedded-devkit";
@@ -31,37 +30,33 @@ devShells.default = embedded-devkit.lib.mkShell {
 };
 ```
 
-The project's `devkit.toml` names its targets:
+The project's `devkit.ncl` names the application and its targets:
 
-```toml
-default = "pico"
-
-[targets.pico]
-board = "raspberrypi_pico"
+```nickel
+fun devkit => devkit.app {
+  name = "hello",
+  default_target = "pico",
+  targets = {
+    pico = { board = "raspberrypi_pico" },
+  },
+}
 ```
 
-`Cargo.toml` takes the crates through `.devkit`, a link to embedded-devkit's
-`crates` that the CLI creates, so the flake input is all that has to be updated:
-
-```toml
-[dependencies]
-devkit = { path = ".devkit/devkit" }
-```
-
-The application starts at the function that it gives to `devkit::entry!`, as in
+The CLI finds embedded-devkit's crates through the devShell, so the flake input
+is all that has to be updated. The application starts at the function that it
+gives to `devkit::entry!`, in `src/main.rs`, as in
 [`examples/hello`](examples/hello/src/main.rs). `devkit run` builds and starts
 it. [The CLI](docs/cli.md) has the other commands, and
-[configuration](docs/configuration.md) what else `devkit.toml` can set.
+[configuration](docs/configuration.md) what else `devkit.ncl` can set.
 
-`.devkit`, `.cargo/config.toml` and `target/` are generated; keep them out of
-git.
+`target/` and `rust-project.json` are generated; keep them out of git.
 
 ## Development
 
 `nix develop`, or direnv with the `.envrc`, enters a devShell with the tools of
 every SoC. In this repository, its `DEVKIT_SRC` is the working tree, so changes
 to the crates and the CLI apply at once. Nix itself only sees files that git
-tracks: `git add` new ones that it reads, such as an `arch.toml` or `soc.toml`.
+tracks: `git add` new ones that it reads, such as `nix/platforms.nix`.
 
 ### Build and run
 
@@ -74,111 +69,74 @@ devkit run
 `examples/hello` uses the `swd` runner. The README of each SoC tells what its
 runners need, and that of the board where the console is.
 
-### Unit tests
+### Tests
 
-The crates that do not depend on the hardware are tested on the host:
-
-```sh
-cargo test --manifest-path crates/core/Cargo.toml
-cargo test --manifest-path crates/core/Cargo.toml --features sched-stats
-cargo test --manifest-path crates/boot/Cargo.toml
-cargo test --manifest-path crates/log/Cargo.toml
-cargo test --manifest-path crates/driver/generic/gpio_led/Cargo.toml
-cargo test --manifest-path crates/driver/generic/gpio_button/Cargo.toml
-```
-
-`devkit-core` has a platform and threads of its own on an OS, which the tests
-of all crates run on. Its tests cover what the scheduler decides and the waiting
-of locks, channels and executors, but not register switching or interrupt
-timing, which take a test on the hardware.
-
-These commands create a `Cargo.lock` next to each crate. Only the lock files of
-`examples/` and of the bootloaders belong in git.
-
-### Clippy
-
-On the host for `devkit-core`, and from a project for what is built for a
-target:
+The crates that do not depend on the hardware are tested on the host, each for
+the `test_targets` in its `devkit.ncl`:
 
 ```sh
-cargo clippy --manifest-path crates/core/Cargo.toml --tests
-cargo clippy --manifest-path crates/driver/generic/gpio_led/Cargo.toml --tests
-cargo clippy --manifest-path crates/driver/generic/gpio_button/Cargo.toml --tests
-
-cd examples/hello
-devkit switch pico
-cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv6m -p driver-arm -p driver-raspberrypi -p driver-synopsys -p soc-rp2 -p soc-rp2040 -p board-generic-rp2040 -p board-raspberrypi-pico
-devkit switch pico2
-cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-armv8m -p driver-arm -p driver-raspberrypi -p driver-synopsys -p soc-rp2 -p soc-rp2350 -p board-generic-rp2350 -p board-raspberrypi-pico2
-devkit switch pico2-riscv
-cargo clippy --release -p devkit-core -p driver-gpio-led -p arch-riscv -p arch-rv32imac -p driver-arm -p driver-raspberrypi -p driver-synopsys -p soc-rp2 -p soc-rp2350 -p board-generic-rp2350 -p board-raspberrypi-pico2
-devkit switch xiao
-cargo clippy --release -p devkit-core -p driver-gpio-led -p driver-gpio-button -p arch-riscv -p arch-rv32imac -p driver-espressif -p soc-esp -p soc-esp32c6 -p board-generic-esp32c6 -p board-xiao-esp32c6
-devkit switch tab5
-cargo clippy --release -p devkit-core -p arch-riscv -p arch-rv32imafc -p driver-espressif -p driver-synopsys -p soc-esp -p soc-esp32p4 -p board-generic-esp32p4 -p board-m5stack-tab5
+devkit test
+devkit test devkit devkit_nvs
 ```
 
-### Lock files
+`devkit` has a platform and threads of its own on an OS, which the tests of all
+crates run on. Its tests cover what the scheduler decides and the waiting of
+locks, channels and executors, but not register switching or interrupt timing,
+which take a test on the hardware.
 
-The bootloader of a SoC is built with `--locked`, so changing which crates depend
-on which, or adding one, also takes an update of its `Cargo.lock`:
+The rules of the evaluation of `devkit.ncl` have tests of their own:
 
 ```sh
-cargo generate-lockfile --offline --manifest-path crates/soc/rp2/boot/Cargo.toml
-cargo generate-lockfile --offline --manifest-path crates/soc/esp/boot/Cargo.toml
+PYTHONPATH=tools python3 tools/devkit_cli/tests/test_evaluate.py
 ```
-
-Building `examples/hello` updates its own.
 
 ## Crates
 
 | crate | |
 |---|---|
-| [`devkit`](crates/devkit/README.md) | what applications depend on: the crates below for the target, and `entry!` |
-| [`devkit-core`](crates/core/README.md) | kernel, synchronization, executor, heap, time and the HAL, for any SoC |
-| [`devkit-log`](crates/log/README.md) | logging |
-| [`devkit-macros`](crates/macros/README.md) | attribute macros |
-| [`devkit-boot`](crates/boot/README.md) | the part of bootloaders that is the same for all SoCs |
-| [`devkit-nvs`](crates/nvs/README.md) | keys and values kept in a partition of the flash |
-| [`arch-armv6m`](crates/arch/armv6m/README.md) | ARMv6-M: startup, interrupts, thread switching, atomics |
-| [`arch-armv8m`](crates/arch/armv8m/README.md) | ARMv8-M Mainline with the FPU: startup, interrupts, thread switching, stack limits |
-| [`arch-riscv`](crates/arch/riscv/README.md) | RISC-V: startup, traps, thread switching, for the crates of each ISA |
-| [`arch-rv32imac`](crates/arch/rv32imac/README.md) | RV32IMAC |
-| [`arch-rv32imafc`](crates/arch/rv32imafc/README.md) | RV32IMAFC |
-| [`driver-raspberrypi`](crates/driver/ip/raspberrypi/README.md) | peripherals that Raspberry Pi designs and its SoCs share |
-| [`driver-espressif`](crates/driver/ip/espressif/README.md) | peripherals that Espressif designs and its SoCs share |
-| [`driver-arm`](crates/driver/ip/arm/README.md) | peripherals that Arm designs and SoC vendors license |
-| [`driver-synopsys`](crates/driver/ip/synopsys/README.md) | peripherals of Synopsys' DesignWare that SoC vendors license |
-| [`driver-gpio-led`](crates/driver/generic/gpio_led/README.md) | an LED on a pin |
-| [`driver-gpio-button`](crates/driver/generic/gpio_button/README.md) | buttons on pins |
-| [`soc-rp2`](crates/soc/rp2/README.md) | what Raspberry Pi's SoCs share beyond their peripherals: starting core 1, runners |
-| [`soc-rp2-boot`](crates/soc/rp2/boot/README.md) | bootloader of Raspberry Pi's SoCs, with the RP2040's boot2 |
-| [`soc-rp2040`](crates/soc/rp2040/README.md) | RP2040: registers, clocks, peripherals |
-| [`soc-rp2350`](crates/soc/rp2350/README.md) | RP2350: registers, clocks, peripherals |
-| [`soc-esp`](crates/soc/esp/README.md) | what Espressif's SoCs share beyond their peripherals: boot ROM calls, boot flash, runners |
-| [`soc-esp-boot`](crates/soc/esp/boot/README.md) | bootloader of Espressif's SoCs |
-| [`soc-esp32c6`](crates/soc/esp32c6/README.md) | ESP32-C6: registers, clocks, peripherals |
-| [`soc-esp32p4`](crates/soc/esp32p4/README.md) | ESP32-P4: registers, clocks, peripherals |
-| [`board-generic-rp2040`](crates/board/generic_rp2040/README.md) | an RP2040 with nothing else, the base of its boards |
-| [`board-generic-rp2350`](crates/board/generic_rp2350/README.md) | an RP2350 with nothing else, the base of its boards |
-| [`board-generic-esp32c6`](crates/board/generic_esp32c6/README.md) | an ESP32-C6 with nothing else, the base of its boards |
-| [`board-generic-esp32p4`](crates/board/generic_esp32p4/README.md) | an ESP32-P4 with nothing else, the base of its boards |
-| [`board-raspberrypi-pico`](crates/board/raspberrypi_pico/README.md) | Raspberry Pi Pico |
-| [`board-raspberrypi-pico2`](crates/board/raspberrypi_pico2/README.md) | Raspberry Pi Pico 2 |
-| [`board-xiao-esp32c6`](crates/board/xiao_esp32c6/README.md) | Seeed Studio XIAO ESP32C6 |
-| [`board-m5stack-tab5`](crates/board/m5stack_tab5/README.md) | M5Stack Tab5 |
+| [`devkit`](crates/devkit/README.md) | kernel, synchronization, executor, heap, time, logging, the HAL and `entry!`, for any SoC |
+| [`devkit_macros`](crates/macros/README.md) | attribute macros |
+| [`devkit_boot`](crates/boot/README.md) | the part of bootloaders that is the same for all SoCs |
+| [`devkit_nvs`](crates/nvs/README.md) | keys and values kept in a partition of the flash |
+| [`arch_armv6m`](crates/arch/armv6m/README.md) | ARMv6-M: startup, interrupts, thread switching, atomics |
+| [`arch_armv8m`](crates/arch/armv8m/README.md) | ARMv8-M Mainline with the FPU: startup, interrupts, thread switching, stack limits |
+| [`arch_riscv`](crates/arch/riscv/README.md) | RISC-V: startup, traps, thread switching, for the crates of each ISA |
+| [`arch_rv32imac`](crates/arch/rv32imac/README.md) | RV32IMAC |
+| [`arch_rv32imafc`](crates/arch/rv32imafc/README.md) | RV32IMAFC |
+| [`driver_raspberrypi`](crates/driver/ip/raspberrypi/README.md) | peripherals that Raspberry Pi designs and its SoCs share |
+| [`driver_espressif`](crates/driver/ip/espressif/README.md) | peripherals that Espressif designs and its SoCs share |
+| [`driver_arm`](crates/driver/ip/arm/README.md) | peripherals that Arm designs and SoC vendors license |
+| [`driver_synopsys`](crates/driver/ip/synopsys/README.md) | peripherals of Synopsys' DesignWare that SoC vendors license |
+| [`driver_gpio_led`](crates/driver/generic/gpio_led/README.md) | an LED on a pin |
+| [`driver_gpio_button`](crates/driver/generic/gpio_button/README.md) | buttons on pins |
+| [`soc_rp2`](crates/soc/rp2/README.md) | what Raspberry Pi's SoCs share beyond their peripherals: starting core 1, runners |
+| [`soc_rp2_boot`](crates/soc/rp2/boot/README.md) | bootloader of Raspberry Pi's SoCs, with the RP2040's boot2 |
+| [`soc_rp2040`](crates/soc/rp2040/README.md) | RP2040: registers, clocks, peripherals |
+| [`soc_rp2350`](crates/soc/rp2350/README.md) | RP2350: registers, clocks, peripherals |
+| [`soc_esp`](crates/soc/esp/README.md) | what Espressif's SoCs share beyond their peripherals: boot ROM calls, boot flash, runners |
+| [`soc_esp_boot`](crates/soc/esp/boot/README.md) | bootloader of Espressif's SoCs |
+| [`soc_esp32c6`](crates/soc/esp32c6/README.md) | ESP32-C6: registers, clocks, peripherals |
+| [`soc_esp32p4`](crates/soc/esp32p4/README.md) | ESP32-P4: registers, clocks, peripherals |
+| [`board_generic_rp2040`](crates/board/generic_rp2040/README.md) | an RP2040 with nothing else, the base of its boards |
+| [`board_generic_rp2350`](crates/board/generic_rp2350/README.md) | an RP2350 with nothing else, the base of its boards |
+| [`board_generic_esp32c6`](crates/board/generic_esp32c6/README.md) | an ESP32-C6 with nothing else, the base of its boards |
+| [`board_generic_esp32p4`](crates/board/generic_esp32p4/README.md) | an ESP32-P4 with nothing else, the base of its boards |
+| [`board_raspberrypi_pico`](crates/board/raspberrypi_pico/README.md) | Raspberry Pi Pico |
+| [`board_raspberrypi_pico2`](crates/board/raspberrypi_pico2/README.md) | Raspberry Pi Pico 2 |
+| [`board_xiao_esp32c6`](crates/board/xiao_esp32c6/README.md) | Seeed Studio XIAO ESP32C6 |
+| [`board_m5stack_tab5`](crates/board/m5stack_tab5/README.md) | M5Stack Tab5 |
 
 ## Documentation
 
 - [Architecture](docs/architecture.md) — the layers, what may depend on what,
   how an application starts, and how to add an arch, SoC, board or crate.
-- [CLI](docs/cli.md) — `devkit.toml`, commands and runners.
-- [Configuration](docs/configuration.md) — the TOML files of archs, SoCs and
-  boards, and how settings reach the code and the linker.
+- [CLI](docs/cli.md) — projects, commands, tests and runners.
+- [Configuration](docs/configuration.md) — `devkit.ncl`: layers, settings, the
+  fields of the target, and how they reach the code and the linker.
 - [Boot](docs/boot.md) — boot modes, the bootloader, the application image and
   the memory layout.
 - [Partitions](docs/partitions.md) — the partitions of the flash, in
-  `devkit.toml` and in code.
+  `devkit.ncl` and in code.
 - [Code placement](docs/code-placement.md) — running functions from RAM with
   `#[code]`.
 - [Toolchain](docs/toolchain.md) — the pinned Rust nightly, custom targets and

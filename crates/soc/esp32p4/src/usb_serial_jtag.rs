@@ -21,6 +21,6 @@ pub fn buffered(size: usize) -> Option<BufferedTx> {
     BufferedTx::new(PORT, size, |handler, arg| {
         let interrupt = unsafe { Interrupt::new(Source::UsbSerialJtag, None, handler, arg) }?;
         interrupt.enable();
-        Ok::<_, devkit_core::claim::InUse>(interrupt)
+        Ok::<_, devkit::claim::InUse>(interrupt)
     })
 }

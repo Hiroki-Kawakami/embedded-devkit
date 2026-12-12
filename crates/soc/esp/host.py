@@ -48,8 +48,6 @@ class EspSoc(Soc):
     """Subclasses set `CHIP`, esptool's name of it, `CHIP_ID` of the image and
     the `REVISIONS` it runs on."""
 
-    BOOTLOADER = "esp"
-
     def esptool(self, *args, env=None):
         process.run([process.tool("esptool"), "--chip", self.CHIP, "--port-filter", f"vid={ESPRESSIF_VID:#x}", *args], env=env)
 
@@ -93,7 +91,7 @@ class EspSoc(Soc):
         self.write_flash(self.data_contents(), "--after", "no-reset")
         bootloader = Elf(self.build_bootloader())
         segments = bootloader.with_word("PRELOADED_ENTRY", app.entry) + app.segments
-        dir = self.settings.image_dir
+        dir = self.target.image_dir
         dir.mkdir(parents=True, exist_ok=True)
         path = dir / "ram.bin"
         path.write_bytes(self.image(segments, bootloader.entry))

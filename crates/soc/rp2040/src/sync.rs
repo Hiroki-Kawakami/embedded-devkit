@@ -9,8 +9,8 @@
 use core::arch::asm;
 use core::cell::UnsafeCell;
 
-use arch_armv6m::interrupt;
-use devkit_core::code;
+use arch::interrupt;
+use devkit::code;
 
 use crate::regs::SIO;
 

@@ -1,14 +1,18 @@
 # Toolchain
 
 Nix provides everything. `lib.mkShell` of the flake (`nix/lib.nix`) makes a
-devShell for a list of SoCs:
+devShell for a list of SoCs, and optionally of the archs to build for:
 
 ```
-socs -> soc.toml: the values of config `arch`, host-tools -> arch.toml: triple, target-spec, toolchain
+socs -> nix/platforms.nix: the archs and host tools of each SoC -> the triple, target spec and toolchain of each arch
 ```
 
-It only has the toolchains and host tools that these need. The devShell of
-embedded-devkit itself is that of all SoCs. It also sets:
+It only has the toolchains and host tools that these need: a project that only
+builds the RP2350 for its Cortex-M33 can leave out the RISC-V target with
+`archs = [ "armv8m" ]`. `nix/platforms.nix` is for the devShell and the pinning
+of the nightly; the
+[`devkit.ncl` files](configuration.md) say the same for builds. The devShell of
+embedded-devkit itself is that of all SoCs. It has Nickel, and sets:
 
 | variable | |
 |---|---|
@@ -16,10 +20,11 @@ embedded-devkit itself is that of all SoCs. It also sets:
 | `DEVKIT_TOOLCHAINS` | a TOML file with the `rustc` and `rustdoc` of each toolchain |
 | `DEVKIT_HOST_TOOLS` | a TOML file with the path of each host tool |
 
-The CLI takes the toolchain of the target's arch from that file, and tells cargo
-to use it. Host tools are not on `PATH`, as tools of the same name can be
-different ones, such as the OpenOCDs of different vendors; the runners take
-them from their file by the name that `nix/lib.nix` gives them. `nightly` is the only one so far. An arch that upstream Rust does not
+The CLI takes the rustc of the target's toolchain from that file, and that of
+`nightly` for procedural macros and tests on the host. Host tools are not on
+`PATH`, as tools of the same name can be different ones, such as the OpenOCDs of
+different vendors; the runners take them from their file by the name that
+`nix/lib.nix` gives them. `nightly` is the only one so far. An arch that upstream Rust does not
 support can have a toolchain of its own beside it, in the same devShell.
 
 The flake supports `aarch64-darwin`, `x86_64-linux` and `aarch64-linux`. Only
@@ -42,10 +47,11 @@ The crates use these unstable features:
 
 ## Custom targets
 
-An arch can have its own target, which `target-spec` in its `arch.toml` defines.
-When Nix builds the toolchain, it also builds `core`, `alloc` and
+An arch can have its own target, whose definition `target_spec` in
+`nix/platforms.nix` names; the arch's crate sets `custom_target = true`. When
+Nix builds the toolchain, it also builds `core`, `alloc` and
 `compiler_builtins` for it, without network access, and puts them and the
-definition (`target.json`) into the toolchain. Cargo then only needs the name of
+definition (`target.json`) into the toolchain. rustc then only needs the name of
 the target. `-Zbuild-std` and `-Zjson-target-spec` are not needed. The bitcode is
 included, which LTO needs.
 
@@ -57,7 +63,7 @@ The name has to start like that of the upstream target, by which
 ARMv6-M has no instructions for atomic read-modify-write operations, so Rust has
 no `fetch_add`, `compare_exchange` or `Arc` for its upstream target. This target
 is `thumbv6m-none-eabi`, but with all atomics up to 32 bits as calls to the
-`__atomic_*` functions, which [`arch-armv6m`](../crates/arch/armv6m/README.md)
+`__atomic_*` functions, which [`arch_armv6m`](../crates/arch/armv6m/README.md)
 defines. Compared to the upstream definition:
 
 - `atomic-cas` is `true`, and `max-atomic-width` is 32.

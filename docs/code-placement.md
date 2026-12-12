@@ -14,27 +14,23 @@ a SoC:
 | place | |
 |---|---|
 | `normal` | with the rest of the code |
-| `ram` | in the RAM that `[code-memory]` in `soc.toml` names, which all cores can run code from |
-| others | in other memories that `[code-memory]` names, such as one that is tightly coupled to the cores, which the SoC's README tells about |
+| `ram` | in the RAM that `code_memory` of the SoC names, which all cores can run code from |
+| others | in other memories that `code_memory` names, such as one that is tightly coupled to the cores, which the SoC's README tells about |
 
-The SoC sets the defaults, which the board and then the target can override:
+`code_memory` and `code` are [fields of the target](configuration.md#the-target).
+The SoC sets the defaults, which the board, the app and the target can override:
 
-```toml
-# soc.toml
-[code-memory]
-ram = "sram"
-tcm = "tcm"
-
-[code]
-kernel = "ram"
-uart-isr = "normal"
+```nickel
+# the SoC's devkit.ncl
+code_memory = { ram = "sram", tcm = "tcm" },
+code = { kernel = "ram", uart_isr = "normal" },
 ```
 
-```toml
-# devkit.toml
-[targets.pico]
-board = "raspberrypi_pico"
-code = { uart-isr = "ram", my-isr = "ram" }
+```nickel
+# the app's devkit.ncl
+targets = {
+  pico = { board = "raspberrypi_pico", code = { uart_isr = "ram", my_isr = "ram" } },
+},
 ```
 
 A group that is not set anywhere is `normal`. With `lrun`, everything is in RAM,
@@ -56,9 +52,10 @@ Applications can add functions to these groups or to their own:
 unsafe fn handler(_: *mut ()) { ... }
 ```
 
-The group is `my-isr` in the settings. Names consist of lowercase words and
-digits with `-` in between, or `_` in Rust. As applications have their own
-groups, a misspelled name in the settings is not an error, and has no effect.
+Names consist of lowercase words and digits with `_` in between, in Rust and in
+the settings alike; section names have `-` instead. As applications have their
+own groups, a misspelled name in the settings is not an error, and has no
+effect.
 
 `#[code(ram)]` is always in RAM, and has no setting. It is for what has to run
 while the flash cannot be read, as while it is written: handlers of interrupts
@@ -117,8 +114,8 @@ written.
 4. `Reset` copies them from where they are stored.
 
 The settings never reach the macro, so changing them does not compile
-`devkit-core` again, and always takes effect
-([configuration](configuration.md#from-settings-to-code)).
+`devkit` again, and always takes effect
+([configuration](configuration.md#generated-files)).
 
 Functions are marked where they are defined, as C does with attributes, rather
 than listed by name in a linker script. That would need mangled names, which
@@ -128,7 +125,7 @@ change, and would have to be repeated for each driver.
 
 After changing marked functions, check in a release build that what usually runs
 does not call code in flash. Do so for each number of cores, and with the
-features that change the kernel, as inlining may differ.
+settings that change the kernel, as inlining may differ.
 
 1. Disassemble `.ram_code` (`objdump -d --section=.ram_code`) and look for calls
    out of it. The linker names the code that bridges the distance after where it

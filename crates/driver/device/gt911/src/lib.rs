@@ -11,15 +11,15 @@ use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::Poll;
 
-use devkit_core::device::display::Size;
-use devkit_core::device::touch::{Contact, Driver, Info, Mapping, Samples};
-use devkit_core::executor::{sleep, sleep_aligned, sleep_until};
-use devkit_core::hal::Result;
-use devkit_core::hal::gpio::{Trigger, WaitPin};
-use devkit_core::hal::i2c::{Address, Bus, Device};
-use devkit_core::sync::Mutex;
-use devkit_core::time::{Duration, Instant};
-use devkit_log::{info, warn};
+use devkit::device::display::Size;
+use devkit::device::touch::{Contact, Driver, Info, Mapping, Samples};
+use devkit::executor::{sleep, sleep_aligned, sleep_until};
+use devkit::hal::Result;
+use devkit::hal::gpio::{Trigger, WaitPin};
+use devkit::hal::i2c::{Address, Bus, Device};
+use devkit::sync::Mutex;
+use devkit::time::{Duration, Instant};
+use devkit::{info, warn};
 
 /// By the level of INT as the reset ends.
 pub const ADDRESS_HIGH: Address = Address::seven(0x14);

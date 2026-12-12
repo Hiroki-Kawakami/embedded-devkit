@@ -9,9 +9,9 @@ use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(devkit_arch = "armv8m")]
-use devkit_core::reg::{RW, Reg};
+use devkit::reg::{RW, Reg};
 
-use crate::arch::interrupt;
+use arch::interrupt;
 use crate::cores::core;
 
 #[cfg(devkit_arch = "armv8m")]

@@ -11,10 +11,10 @@ use core::ops::Range;
 use core::ptr::with_exposed_provenance;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use devkit_core::hal::flash::{self, Flash, MappedFlash, SharedFlash};
-use devkit_core::hal::{Error, Result};
-use devkit_core::partition::{Kind, Table};
-use devkit_core::platform::without_flash;
+use devkit::hal::flash::{self, Flash, MappedFlash, SharedFlash};
+use devkit::hal::{Error, Result};
+use devkit::partition::{Kind, Table};
+use devkit::platform::without_flash;
 
 const SECTOR_SIZE: usize = 0x1000;
 const PAGE_SIZE: usize = 0x100;
@@ -173,7 +173,7 @@ impl XipFlash {
         };
         without_flash(|| unsafe { devkit_esp_flash_operation(&mut operation) });
         if operation.result != 0 {
-            devkit_log::error!("the boot ROM's flash function failed with {}", operation.result);
+            devkit::error!("the boot ROM's flash function failed with {}", operation.result);
             return Err(Error::Bus);
         }
         self.unlocked.store(true, Ordering::Relaxed);

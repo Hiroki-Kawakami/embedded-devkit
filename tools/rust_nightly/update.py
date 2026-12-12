@@ -4,6 +4,7 @@
 # and whose target is not its own.
 
 import json
+import subprocess
 import sys
 import tomllib
 import urllib.request
@@ -15,10 +16,14 @@ HOST_COMPONENTS = ["rustc", "cargo", "rust-std", "rustfmt-preview", "clippy-prev
 
 
 def arch_targets():
+    # Without the paths of target specs, which nix would copy to its store for JSON.
+    apply = "p: map (a: { inherit (a) triple toolchain; custom = a ? target_spec; }) (builtins.attrValues p.archs)"
+    archs = json.loads(subprocess.run(
+        ["nix", "eval", "--json", "--file", str(ROOT / "nix" / "platforms.nix"), "--apply", apply],
+        capture_output=True, text=True, check=True).stdout)
     targets = []
-    for path in sorted((ROOT / "crates" / "arch").glob("*/arch.toml")):
-        arch = tomllib.loads(path.read_text())
-        if arch["toolchain"] == "nightly" and "target-spec" not in arch and arch["triple"] not in targets:
+    for arch in archs:
+        if arch["toolchain"] == "nightly" and not arch["custom"] and arch["triple"] not in targets:
             targets.append(arch["triple"])
     return targets
 

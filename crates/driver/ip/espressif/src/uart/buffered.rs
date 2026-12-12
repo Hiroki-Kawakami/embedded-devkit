@@ -9,10 +9,10 @@
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use devkit_core::device::serial;
-use devkit_core::sync::{Signal, Spinlock};
-use devkit_core::time::{Duration, Instant};
-use devkit_core::{RingBuffer, code, executor, thread};
+use devkit::device::serial;
+use devkit::sync::{Signal, Spinlock};
+use devkit::time::{Duration, Instant};
+use devkit::{RingBuffer, code, executor, thread};
 
 use super::Uart;
 
@@ -50,7 +50,7 @@ pub enum BufferError {
     InUse,
 }
 
-devkit_core::bitflags! {
+devkit::bitflags! {
     /// What went wrong while receiving. The UART reports them for no byte in
     /// particular, so they come after what was received by the time it did.
     pub struct Errors: u8 {

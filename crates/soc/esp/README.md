@@ -1,10 +1,10 @@
-# soc-esp
+# soc_esp
 
 What Espressif's SoCs share beyond their peripherals: calls to the boot ROM, the
 boot flash, the bootloader and the runners. The crates of each SoC, such as
-[`soc-esp32c6`](../esp32c6/README.md), use it with the addresses of their boot
+[`soc_esp32c6`](../esp32c6/README.md), use it with the addresses of their boot
 ROM. Their peripherals are in
-[`driver-espressif`](../../driver/ip/espressif/README.md); see
+[`driver_espressif`](../../driver/ip/espressif/README.md); see
 [the shared IPs](../../../docs/architecture.md#shared-ips).
 
 | | |

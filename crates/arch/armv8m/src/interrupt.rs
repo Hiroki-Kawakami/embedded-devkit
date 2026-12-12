@@ -7,8 +7,8 @@
 
 use core::arch::asm;
 
-use devkit_core::code;
-use devkit_core::reg::{RW, Reg};
+use devkit::code;
+use devkit::reg::{RW, Reg};
 
 /// How many interrupts the NVIC can have.
 pub const MAX: usize = 480;

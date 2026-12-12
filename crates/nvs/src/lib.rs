@@ -20,10 +20,10 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use devkit_core::hal;
-use devkit_core::hal::flash::SharedFlash;
-use devkit_core::partition::Partition;
-use devkit_core::sync::Mutex;
+use devkit::hal;
+use devkit::hal::flash::SharedFlash;
+use devkit::partition::Partition;
+use devkit::sync::Mutex;
 
 use store::{Change, Store};
 pub use value::{Raw, Value};

@@ -1,10 +1,10 @@
-# The files $DEVKIT_GENERATED holds for the build scripts: memory.x, code.x,
-# places.x and copy.x, for the linker script of the arch, and config.rs, the
-# constants of the soc crate.
+# What the CLI writes for a build: memory.x, code.x, places.x and copy.x, which
+# the linker script of the arch includes, and the source of `devkit_config`.
+import json
 from dataclasses import replace
 
 from .image import HEADER_SIZE
-
+from .target import section_group
 
 # What the kernel needs besides the interrupt stacks of the other cores, and
 # some for the application.
@@ -15,13 +15,13 @@ def app_memory(resolved):
     """The memories for code, data and code in RAM that the application is
     linked to, the sizes of its main stack, its interrupt stack and the smallest
     heap it can have, and its other places for code."""
-    code, config = resolved.code, resolved.config
+    code = resolved.code
     if code.xip:
         flash = resolved.app_flash
         code = replace(flash, origin=flash.origin + HEADER_SIZE, length=flash.length - HEADER_SIZE)
-    interrupt_stack = config["interrupt-stack-size"]
-    heap = MIN_HEAP + (config["cores"] - 1) * interrupt_stack
-    return (code, resolved.data, resolved.ram_code, config["main-stack-size"], interrupt_stack, heap,
+    interrupt_stack = resolved.interrupt_stack_size
+    heap = MIN_HEAP + (resolved.cores - 1) * interrupt_stack
+    return (code, resolved.data, resolved.ram_code, resolved.main_stack_size, interrupt_stack, heap,
             resolved.places)
 
 
@@ -60,7 +60,7 @@ def memory_x(code, data, ram_code, main_stack, interrupt_stack, heap, places, pa
 
 def code_x(groups):
     """The input sections of `groups`, which the linker script puts into RAM."""
-    return "".join(f"*(.code.{group}.*)\n" for group in groups)
+    return "".join(f"*(.code.{section_group(group)}.*)\n" for group in groups)
 
 
 def places_x(places):
@@ -72,7 +72,7 @@ def places_x(places):
             f".{name}_code : ALIGN(4)",
             "{",
             f"  __s{name}_code = .;",
-            *(f"  *(.code.{group}.*)" for group in groups),
+            *(f"  *(.code.{section_group(group)}.*)" for group in groups),
             "  . = ALIGN(4);",
             f"  __e{name}_code = .;",
             f"}} > {region(memory)} AT > CODE",
@@ -87,53 +87,85 @@ def copy_x(places):
     return "".join(f"LONG(__s{name}_code) LONG(__e{name}_code) LONG(__si{name}_code)\n" for name, _, _ in places)
 
 
-def config_rs(resolved):
+def write_if_changed(path, text):
+    """Leaves an unchanged file alone, so that what depends on it is not
+    rebuilt."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file() or path.read_text() != text:
+        path.write_text(text)
+
+
+def write_linker_files(dir, resolved, memory, ram_groups):
+    *memories, places = memory
+    write_if_changed(dir / "memory.x", memory_x(*memories, places, resolved.partition_table.origin))
+    write_if_changed(dir / "code.x", code_x(ram_groups))
+    write_if_changed(dir / "places.x", places_x(places))
+    write_if_changed(dir / "copy.x", copy_x(places))
+
+
+def constant(name, value):
+    name = name.upper()
+    if type(value) is bool:
+        return f"pub const {name}: bool = {'true' if value else 'false'};"
+    if type(value) is int:
+        return f"pub const {name}: u32 = {value};"
+    # A JSON string is a valid Rust string literal for these values.
+    return f"pub const {name}: &str = {json.dumps(str(value))};"
+
+
+def target_module(resolved):
     def span(memory):
         return f"{memory.origin:#x}..{memory.end:#x}"
 
     def spans(xip):
         return ", ".join(span(m) for m in resolved.memory.values() if m.xip == xip)
 
-    return "\n".join([
-        "use core::ops::Range;",
-        "",
-        "/// All of the flash, mapped.",
-        f"pub const FLASH: Range<usize> = {span(resolved.memory['flash'])};",
-        "/// Where the partition table is stored.",
-        f"pub const PARTITION_TABLE: Range<usize> = {span(resolved.partition_table)};",
-        "/// Where the bootloader is stored.",
-        f"pub const BOOTLOADER_FLASH: Range<usize> = {span(resolved.bootloader_flash)};",
-        "/// What the bootloader uses while it runs.",
-        f"pub const BOOTLOADER_SRAM: Range<usize> = {span(resolved.bootloader_sram)};",
-        "/// The memories code executes from in place.",
-        f"pub const XIP: &[Range<usize>] = &[{spans(True)}];",
-        "/// The memories that can be loaded to.",
-        f"pub const RAM: &[Range<usize>] = &[{spans(False)}];",
-        *(f"pub const {name.upper().replace('-', '_')}: u32 = {value};"
-          for name, value in resolved.config.items() if isinstance(value, int)),
-        "",
-        "/// Each memory, by its name in the settings.",
-        "pub mod memory {",
+    return [
+        "pub mod target {",
         "    use core::ops::Range;",
         "",
-        *(f"    pub const {region(m).upper()}: Range<usize> = {span(m)};" for m in resolved.memory.values()),
+        f"    {constant('arch', resolved.arch_name)}",
+        f"    {constant('soc', resolved.soc_name)}",
+        f"    {constant('board', resolved.board_name)}",
+        f"    {constant('boot_mode', resolved.boot_mode)}",
+        f"    {constant('cores', resolved.cores)}",
+        f"    {constant('main_stack_size', resolved.main_stack_size)}",
+        f"    {constant('interrupt_stack_size', resolved.interrupt_stack_size)}",
+        "    /// All of the flash, mapped.",
+        f"    pub const FLASH: Range<usize> = {span(resolved.memory['flash'])};",
+        "    /// Where the partition table is stored.",
+        f"    pub const PARTITION_TABLE: Range<usize> = {span(resolved.partition_table)};",
+        "    /// Where the bootloader is stored.",
+        f"    pub const BOOTLOADER_FLASH: Range<usize> = {span(resolved.bootloader_flash)};",
+        "    /// What the bootloader uses while it runs.",
+        f"    pub const BOOTLOADER_SRAM: Range<usize> = {span(resolved.bootloader_sram)};",
+        "    /// The memories code executes from in place.",
+        f"    pub const XIP: &[Range<usize>] = &[{spans(True)}];",
+        "    /// The memories that can be loaded to.",
+        f"    pub const RAM: &[Range<usize>] = &[{spans(False)}];",
+        "",
+        "    /// Each memory, by its name.",
+        "    pub mod memory {",
+        "        use core::ops::Range;",
+        "",
+        *(f"        pub const {region(m).upper()}: Range<usize> = {span(m)};" for m in resolved.memory.values()),
+        "    }",
         "}",
         "",
-    ])
-
-
-def write(dir, resolved, memory, ram_groups):
-    """Leaves unchanged files alone, so that cargo does not rebuild for them."""
-    dir.mkdir(parents=True, exist_ok=True)
-    *memories, places = memory
-    files = [
-        ("memory.x", memory_x(*memories, places, resolved.partition_table.origin)),
-        ("code.x", code_x(ram_groups)),
-        ("places.x", places_x(places)),
-        ("copy.x", copy_x(places)),
-        ("config.rs", config_rs(resolved)),
     ]
-    for name, text in files:
-        path = dir / name
-        if not path.is_file() or path.read_text() != text:
-            path.write_text(text)
+
+
+def devkit_config(evaluation, crates, resolved):
+    """The constants of the settings of `crates`, and of the target if there
+    is one (`resolved`)."""
+    lines = ["#![no_std]", ""]
+    if resolved is not None:
+        lines += target_module(resolved)
+    for crate in sorted(crates):
+        values = evaluation.config.get(crate, {})
+        lines += [f"pub mod {crate} {{", *(f"    {constant(k, v)}" for k, v in sorted(values.items())), "}", ""]
+    if resolved is not None:
+        for alias, name in (("arch", resolved.arch_name), ("soc", resolved.soc_name), ("board", resolved.board_name)):
+            if f"{alias}_{name}" in crates:
+                lines.append(f"pub use {alias}_{name} as {alias};")
+    return "\n".join(lines) + "\n"

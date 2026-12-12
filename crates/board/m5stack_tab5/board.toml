@@ -1,8 +1,0 @@
-extends = "generic_esp32p4"
-
-[memory]
-flash = { length = 0x1000000 }
-
-[config]
-psram-type = "ap-hex"
-console = "usb"

@@ -1,97 +1,92 @@
-# embedded-devkit command line, also run as `cargo devkit`. See docs/cli.md.
-import os
-import subprocess
+# embedded-devkit command line. See docs/cli.md.
 import sys
 from pathlib import Path
 
-from . import settings
+from . import rustproject, test
+from .context import Target
 from .error import Error
-from .platform import Platform
+from .index import Index
 from .project import Project
-from .settings import Settings
 from .soc import load as load_soc
 
 USAGE = """\
 usage: devkit [-C <dir>] <command> [args]
 
-project (the nearest devkit.toml):
-  targets                         list the targets
-  switch  [target]                write .cargo/config.toml for the target, so
-                                  plain cargo and rust-analyzer build it
-  build   [target] [cargo args]   cargo build for the target, leaving the
-                                  switched target as it is
-  run     [target] [--runner R] [cargo args]
-                                  cargo run: build, then start it with a runner
-                                  of the soc (default: the target's `runner`)
-  flash   [target] [--runner R] [cargo args]
-                                  build, then write it to flash without
-                                  starting it
+project (the nearest devkit.ncl of an app):
+  targets                          list the targets
+  switch  [target]                 make the target the one to use, and write
+                                   rust-project.json for it
+  build   [target] [--debug]       build the application of the target
+  run     [target] [--runner R] [--debug]
+                                   build, then start it with a runner of the
+                                   soc (default: the target's `runner`)
+  flash   [target] [--runner R] [--debug]
+                                   build, then write it to flash without
+                                   starting it
 
-cargo's runner:
-  runner  [--flash] [--runner R] <target> <elf>
-                                  what `run` and `flash` do with the ELF"""
-
-
-def split_target(args):
-    if args and not args[0].startswith("-"):
-        return args[0], args[1:]
-    return None, args
+crates:
+  test    [crate...] [--target T] [-- args]
+                                   build and run the tests of the crates (all
+                                   that have test_targets) for each of their
+                                   test targets, or for T"""
 
 
-def take_runner(args):
-    """Removes `--runner R`, unless it follows `--`."""
-    end = args.index("--") if "--" in args else len(args)
-    if "--runner" not in args[:end]:
-        return None, args
-    i = args.index("--runner")
-    if i + 1 >= end:
-        raise Error("--runner needs a name")
+def take(args, flag, value=False):
+    """Removes `flag` (with its value if `value`) from `args`, and returns what
+    it had (True/False for one without a value) and the rest."""
+    if flag not in args:
+        return (None if value else False), args
+    i = args.index(flag)
+    if not value:
+        return True, args[:i] + args[i + 1:]
+    if i + 1 >= len(args):
+        raise Error(f"{flag} needs a value")
     return args[i + 1], args[:i] + args[i + 2:]
 
 
+def one_target(args, usage):
+    if len(args) > 1 or any(a.startswith("-") for a in args):
+        raise Error(f"usage: devkit {usage}")
+    return args[0] if args else None
+
+
 def targets(project):
-    active = settings.active(project)
-    for name, target in project.targets.items():
-        marks = [m for m, on in [("default", name == project.default), ("switched", name == active)] if on]
-        print(f"{name}: board {target.board}" + (f" ({', '.join(marks)})" if marks else ""))
+    switched = project.switched()
+    for name in project.app.targets:
+        marks = [m for m, on in [("default", name == project.app.default_target), ("switched", name == switched)]
+                 if on]
+        print(name + (f" ({', '.join(marks)})" if marks else ""))
     return 0
 
 
 def switch(project, name):
-    platform = Platform.from_env()
-    name, target = project.target(name)
-    s = Settings(project, name, target, platform)
-    settings.link_crates(project, platform)
-    s.generate()
-    path = project.root / settings.CONFIG
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(s.config_toml())
-    print(f"switched to {name} ({s.triple})")
+    name = project.target(name) if name else project.target(project.app.default_target)
+    target = Target(project, name)
+    project.switch(name)
+    path = rustproject.write(target, "release")
+    print(f"switched to {name}; wrote {path}")
     return 0
 
 
-def cargo(project, command, name, cargo_args, runner_options=()):
-    platform = Platform.from_env()
-    name, target = project.target(name or settings.active(project))
-    s = Settings(project, name, target, platform)
-    settings.link_crates(project, platform)
-    s.generate()
-    env = {**os.environ, **s.env(*runner_options)}
-    return subprocess.run(["cargo", command, *cargo_args], cwd=project.root, env=env).returncode
+def build_target(project, name, debug):
+    name = project.target(name)
+    target = Target(project, name)
+    profile = "debug" if debug else "release"
+    elf = target.build_app(profile)
+    if project.switched() is None and not (project.root / "rust-project.json").exists():
+        rustproject.write(target, profile)
+    print(f"    finished {elf}", flush=True)
+    return target, elf
 
 
-def execute(project, name, elf, runner, flash):
-    name, target = project.target(name)
-    s = Settings(project, name, target, Platform.from_env())
-    s.generate()
-    soc = load_soc(s)
-    soc.execute("flasher" if flash else "runner", soc.runner_name(runner or target.runner), Path(elf).resolve())
+def execute(project, name, runner, debug, flash):
+    target, elf = build_target(project, name, debug)
+    soc = load_soc(target)
+    soc.execute("flasher" if flash else "runner", soc.runner_name(runner or target.resolved.runner), elf)
     return 0
 
 
 def run(args):
-    if args[:1] == ["devkit"]:
-        args = args[1:]
     dir = "."
     if args[:1] == ["-C"]:
         if len(args) < 2:
@@ -105,25 +100,32 @@ def run(args):
     if command == "targets":
         return targets(Project.find(dir))
     if command == "switch":
-        if len(rest) > 1:
-            raise Error("usage: devkit switch [target]")
-        return switch(Project.find(dir), rest[0] if rest else None)
+        return switch(Project.find(dir), one_target(rest, "switch [target]"))
     if command == "build":
-        name, cargo_args = split_target(rest)
-        return cargo(Project.find(dir), "build", name, cargo_args)
+        debug, rest = take(rest, "--debug")
+        build_target(Project.find(dir), one_target(rest, "build [target] [--debug]"), debug)
+        return 0
     if command in ("run", "flash"):
-        runner, rest = take_runner(rest)
-        name, cargo_args = split_target(rest)
-        options = ["--flash"] if command == "flash" else []
-        options += ["--runner", runner] if runner else []
-        return cargo(Project.find(dir), "run", name, cargo_args, options)
-    if command == "runner":
-        flash = rest[:1] == ["--flash"]
-        rest = rest[1:] if flash else rest
-        runner, rest = take_runner(rest) if rest[:1] == ["--runner"] else (None, rest)
-        if len(rest) < 2:
-            raise Error("usage: devkit runner [--flash] [--runner R] <target> <elf>")
-        return execute(Project.find(dir), rest[0], rest[1], runner, flash)
+        debug, rest = take(rest, "--debug")
+        runner, rest = take(rest, "--runner", value=True)
+        name = one_target(rest, f"{command} [target] [--runner R] [--debug]")
+        return execute(Project.find(dir), name, runner, debug, command == "flash")
+    if command == "test":
+        test_args = []
+        if "--" in rest:
+            i = rest.index("--")
+            rest, test_args = rest[:i], rest[i + 1:]
+        only, rest = take(rest, "--target", value=True)
+        if any(a.startswith("-") for a in rest):
+            raise Error("usage: devkit test [crate...] [--target T] [-- args]")
+        try:
+            project = Project.find(dir)
+            work, index = project.work, project.index
+        except Error:
+            work = Path(dir).resolve() / "target" / "devkit"
+            index = Index.load(work)
+        test.run(index, work, rest, only, test_args)
+        return 0
     if command in ("help", "-h", "--help"):
         print(USAGE)
         return 0

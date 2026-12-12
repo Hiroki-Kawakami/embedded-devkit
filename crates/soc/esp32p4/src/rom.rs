@@ -27,11 +27,11 @@ pub const CACHE_MAP_L2_CACHE: u32 = 1 << 5;
 pub const CACHE_MAP_ALL: u32 = CACHE_MAP_L1_ICACHE_0 | CACHE_MAP_L1_ICACHE_1 | CACHE_MAP_L1_DCACHE | CACHE_MAP_L2_CACHE;
 
 /// `mode` of `esp_rom_spi_set_op_mode`: octal lines, both clock edges.
-#[cfg(devkit_psram_type = "ap-hex")]
+#[cfg(esp32p4_psram_type = "ap-hex")]
 pub const SPI_MODE_OPI_DTR: i32 = 7;
 
 /// A transaction of `esp_rom_spi_cmd_config`. Lengths are in bits.
-#[cfg(devkit_psram_type = "ap-hex")]
+#[cfg(esp32p4_psram_type = "ap-hex")]
 #[repr(C)]
 pub struct SpiCommand {
     pub cmd: u16,
@@ -60,7 +60,7 @@ soc_esp::rom! {
     fn esp_rom_spiflash_attach(ishspi: u32, legacy: bool) = 0x4fc0_01e8;
 }
 
-#[cfg(devkit_psram_type = "ap-hex")]
+#[cfg(esp32p4_psram_type = "ap-hex")]
 soc_esp::rom! {
     fn Cache_PSRAM_MMU_Init() = 0x4fc0_0514;
     fn Cache_PSRAM_MMU_Set(sensitive: u32, vaddr: u32, paddr: u32, psize: u32, num: u32, fixed: u32) -> i32 = 0x4fc0_0520;

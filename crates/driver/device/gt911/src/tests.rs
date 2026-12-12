@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc as StdArc, Mutex as StdMutex};
 
-use devkit_core::executor::block_on;
-use devkit_core::hal::i2c::{Config, Operation, SharedBus};
+use devkit::executor::block_on;
+use devkit::hal::i2c::{Config, Operation, SharedBus};
 
 use super::*;
 

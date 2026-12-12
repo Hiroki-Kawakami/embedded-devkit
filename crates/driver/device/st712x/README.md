@@ -1,7 +1,7 @@
-# driver-st712x
+# driver_st712x
 
 ST7121 and ST7123, controllers of MIPI DSI panels with touch, as `Panel`s of
-[`driver-mipi-dsi-display`](../../generic/mipi_dsi_display/README.md), with the
+[`driver_mipi_dsi_display`](../../generic/mipi_dsi_display/README.md), with the
 setup and timing of the 720x1280 modules of the M5Stack Tab5, and their touch.
 
 | | pixel clock | setting up |
@@ -15,7 +15,7 @@ two lanes at 965 Mb/s.
 ## Touch
 
 `St712xTouch` is the touch panel, as a
-[touch device](../../../core/docs/device.md#touch), at `ADDRESS` (0x55), up to
+[touch device](../../../devkit/docs/device.md#touch), at `ADDRESS` (0x55), up to
 100 kHz.
 
 ```rust

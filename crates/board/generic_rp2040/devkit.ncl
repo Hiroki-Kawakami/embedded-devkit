@@ -1,0 +1,10 @@
+fun devkit => devkit.board {
+  name = "board_generic_rp2040",
+  dependencies = ["soc_rp2040"],
+  soc = "rp2040",
+  memory.flash.length = 0x200000,
+  config.soc = {
+    flash_type = "w25q",
+    xosc_hz = 12000000,
+  },
+}

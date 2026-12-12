@@ -6,7 +6,7 @@
  * uses, as RP2040.svd of pico-sdk 2.3.1 describes them.
  */
 
-use devkit_core::reg::{reg_block, reg_fields};
+use devkit::reg::{reg_block, reg_fields};
 
 pub use super::super::regs::{Bits, GpioCtrl};
 

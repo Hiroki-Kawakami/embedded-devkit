@@ -3,16 +3,16 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * The GPIO matrix and the IO MUX, of the generation that the SoC chooses with
- * a feature, for pins 0 to 63.
+ * the setting `gpio`, for pins 0 to 63.
  */
 
-#[cfg(feature = "gpio-v1")]
+#[cfg(espressif_gpio = "v1")]
 pub mod v1;
-#[cfg(feature = "gpio-v1")]
+#[cfg(espressif_gpio = "v1")]
 use v1 as generation;
-#[cfg(feature = "gpio-v2")]
+#[cfg(espressif_gpio = "v2")]
 pub mod v2;
-#[cfg(feature = "gpio-v2")]
+#[cfg(espressif_gpio = "v2")]
 use v2 as generation;
 
 use generation::{io_mux, regs};

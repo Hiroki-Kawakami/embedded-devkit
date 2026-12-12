@@ -8,10 +8,10 @@
 
 pub mod regs;
 
-use devkit_core::executor::sleep;
-use devkit_core::hal::mipi_dsi::{Format, Timing};
-use devkit_core::hal::{Error, Result};
-use devkit_core::time::{Duration, Instant};
+use devkit::executor::sleep;
+use devkit::hal::mipi_dsi::{Format, Timing};
+use devkit::hal::{Error, Result};
+use devkit::time::{Duration, Instant};
 
 const TIMEOUT_CLOCK_HZ: u64 = 10_000_000;
 const ESCAPE_CLOCK_HZ: u64 = 18_000_000;

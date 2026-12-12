@@ -1,8 +1,8 @@
-# driver-pi4ioe
+# driver_pi4ioe
 
 PI4IOE5V6408, an I/O expander of 8 pins on I2C, at `ADDRESS_LOW` (0x43) or
 `ADDRESS_HIGH` (0x44) by its ADDR pin, up to 400 kHz. Its pins are GPIO pins of
-[the HAL](../../../core/README.md#hal).
+[the HAL](../../../devkit/README.md#hal).
 
 | | |
 |---|---|

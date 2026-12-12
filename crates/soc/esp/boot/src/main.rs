@@ -11,8 +11,9 @@
 use core::ptr::with_exposed_provenance;
 
 use devkit::partition::{Kind, Table};
-use devkit::soc::{config, flash, wdt};
 use devkit_boot::{Error, Layout, Segment, Soc};
+use devkit_config::target;
+use soc::{flash, wdt};
 
 devkit::raw_entry!(main);
 
@@ -39,19 +40,19 @@ impl Soc for Esp {
 
 fn main() -> ! {
     wdt::disable_all();
-    devkit::soc::init_bootloader();
-    devkit::board::init_bootloader();
-    devkit::soc::init_bootloader_memories();
+    soc::init_bootloader();
+    board::init_bootloader();
+    soc::init_bootloader_memories();
     if let Some(entry) = devkit_boot::preloaded() {
         start(entry);
     }
-    if !unsafe { flash::map(config::FLASH.len()) } {
+    if !unsafe { flash::map(target::FLASH.len()) } {
         fail(Error::Map);
     }
     let app = Table::stored().and_then(|table| table.iter().find(|p| p.kind() == Kind::App));
     let Some(app) = app else { fail(Error::PartitionTable) };
-    let mut soc = Esp { app: config::FLASH.start + app.offset() };
-    let layout = Layout { xip: config::XIP, ram: config::RAM, bootloader: config::BOOTLOADER_SRAM };
+    let mut soc = Esp { app: target::FLASH.start + app.offset() };
+    let layout = Layout { xip: target::XIP, ram: target::RAM, bootloader: target::BOOTLOADER_SRAM };
     match unsafe { devkit_boot::load(&mut soc, &layout) } {
         Ok(entry) => start(entry),
         Err(error) => fail(error),

@@ -7,14 +7,14 @@
 
 use core::ptr;
 
-use devkit_core::claim::{Claim, Claims};
-use devkit_core::hal::i2c::{self, Address, Bus, Operation};
-use devkit_core::hal::{self, Error};
-use devkit_core::time::{Duration, Instant};
+use devkit::claim::{Claim, Claims};
+use devkit::hal::i2c::{self, Address, Bus, Operation};
+use devkit::hal::{self, Error};
+use devkit::time::{Duration, Instant};
+use devkit_config::target::CORES;
 use driver_synopsys::dw_apb_i2c::{Controller, Timing, handler};
 
 use crate::clocks::PERI_CLOCK_HZ;
-use crate::config::CORES;
 use crate::gpio::{Function, Pin, Pull};
 use crate::interrupt::{Interrupt, Irq, PRIORITIES};
 use crate::regs::resets::Reset;

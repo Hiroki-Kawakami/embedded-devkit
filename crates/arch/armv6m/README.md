@@ -1,4 +1,4 @@
-# arch-armv6m
+# arch_armv6m
 
 What all SoCs with ARMv6-M cores have in common. It needs the MPU and VTOR,
 which are optional in ARMv6-M, and up to 32 interrupts.
@@ -9,7 +9,7 @@ which are optional in ARMv6-M, and up to 32 interrupts.
 | `interrupt` | PRIMASK and the NVIC |
 | `thread` | switching threads, guarding stacks and reporting faults |
 | `atomic.rs`, `builtins.rs` | functions that the compiler calls |
-| `link.x` | the layout of sections, with `memory.x` and `code.x` [of the target](../../../docs/configuration.md#from-settings-to-code) |
+| `link.x` | the layout of sections, with `memory.x` and `code.x` [of the target](../../../docs/configuration.md#generated-files) |
 | `thumbv6m-devkit-none-eabi.json` | the [custom target](../../../docs/toolchain.md) |
 
 ## What the SoC's crate defines
@@ -20,7 +20,7 @@ which are optional in ARMv6-M, and up to 32 interrupts.
 | `__devkit_atomic_lock()`, `__devkit_atomic_unlock()` | a lock between cores, for atomics |
 
 It also calls `thread::init` on each core, and the rest of `thread` to implement
-[`Platform`](../../core/README.md#platform).
+[`Platform`](../../devkit/README.md#platform).
 
 ## Start
 

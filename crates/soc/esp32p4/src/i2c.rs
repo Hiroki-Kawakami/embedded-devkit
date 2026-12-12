@@ -8,11 +8,11 @@
 
 use core::ptr;
 
-use devkit_core::claim::{Claim, Claims};
-use devkit_core::executor;
-use devkit_core::hal::i2c::{self, Bus, Operation};
-use devkit_core::hal::{self, Error};
-use devkit_core::time::Duration;
+use devkit::claim::{Claim, Claims};
+use devkit::executor;
+use devkit::hal::i2c::{self, Bus, Operation};
+use devkit::hal::{self, Error};
+use devkit::time::Duration;
 use driver_espressif::i2c::{Controller, Timing, handler};
 
 use crate::gpio::{GPIO, Pin, Pull};

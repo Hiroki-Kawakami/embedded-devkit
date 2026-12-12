@@ -6,10 +6,10 @@
  * from PLL_SYS and clk_peri from clk_sys.
  */
 
+use devkit_config::soc_rp2040::{SYS_CLOCK_HZ, XOSC_HZ};
 use driver_raspberrypi::pll::{Pll, Settings};
 use driver_raspberrypi::xosc::Xosc;
 
-use crate::config::{SYS_CLOCK_HZ, XOSC_HZ};
 use crate::regs::CLOCKS;
 use crate::{AliasBits, resets, uart};
 

@@ -26,8 +26,6 @@ class Rp2Soc(Soc):
     the top of the stack of the wait loop, `WAIT_LOOP_STACK`. They make the
     image of the bootloader."""
 
-    BOOTLOADER = "rp2"
-
     def select_core0(self):
         """OpenOCD commands that make core 0 the current target, as the chip
         runs it now."""
@@ -107,7 +105,7 @@ class Rp2Soc(Soc):
                 data[lo - start:hi - start] = content.data[lo - content.offset:hi - content.offset]
                 covered[lo - start:hi - start] = b"\1" * (hi - lo)
 
-        dir = self.settings.image_dir / "swd"
+        dir = self.target.image_dir / "swd"
         dir.mkdir(parents=True, exist_ok=True)
         partial = sorted(block for block, (_, covered) in blocks.items() if 0 in covered)
         if partial:
@@ -143,7 +141,7 @@ class Rp2Soc(Soc):
             app_image(app, self.resolved)
             write = self.swd_write(self.data_contents())
             bootloader = Elf(self.build_bootloader())
-            dir = self.settings.image_dir / "swd"
+            dir = self.target.image_dir / "swd"
             loads = []
             for i, segment in enumerate(bootloader.with_word("PRELOADED_ENTRY", app.entry)):
                 path = dir / f"bootloader-{i}.bin"

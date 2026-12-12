@@ -13,13 +13,13 @@ extern crate alloc;
 use alloc::vec;
 use core::future::Future;
 
-use devkit_core::device::display::{
+use devkit::device::display::{
     Brightness, Driver, Format, Formats, Info, LayerConfig, LayerInfo, Layout, Scanout, Size,
 };
-use devkit_core::device::{Error, Result};
-use devkit_core::hal::mipi_dsi::{self, Host, Link, Scanout as _, Timing, Video};
-use devkit_core::heap::Caps;
-use devkit_core::sync::{Mutex, Spinlock};
+use devkit::device::{Error, Result};
+use devkit::hal::mipi_dsi::{self, Host, Link, Scanout as _, Timing, Video};
+use devkit::heap::Caps;
+use devkit::sync::{Mutex, Spinlock};
 
 /// The DMA of hosts reads whole words of 8 bytes, at the start of a cache
 /// line.
@@ -186,7 +186,7 @@ impl<H: Host, P: Panel, B: Brightness> Driver for MipiDsiDisplay<H, P, B> {
         }
         let result = self.restart(&mut state, scanout).await;
         if let Err(error) = result {
-            devkit_log::error!("display: setting up the panel for {:?}: {error:?}", scanout.format);
+            devkit::error!("display: setting up the panel for {:?}: {error:?}", scanout.format);
             self.stop_video(&mut state);
             state.started = false;
         }

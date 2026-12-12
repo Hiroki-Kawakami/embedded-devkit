@@ -5,7 +5,7 @@
  * The aliases of the bus that set or clear bits of a register in one write.
  */
 
-use devkit_core::reg::{RW, Reg, W};
+use devkit::reg::{RW, Reg, W};
 
 const SET: usize = 0x2000;
 const CLEAR: usize = 0x3000;

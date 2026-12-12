@@ -6,7 +6,7 @@
  * ESP-IDF v6.1 describes them.
  */
 
-use devkit_core::reg::{RW, W, Reg, get, set};
+use devkit::reg::{RW, W, Reg, get, set};
 
 #[derive(Clone, Copy)]
 pub struct SocEtm {

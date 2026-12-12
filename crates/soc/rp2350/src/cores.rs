@@ -10,10 +10,10 @@ use core::arch::asm;
 use core::ops::Range;
 use core::ptr::null_mut;
 
-use devkit_core::code;
+use devkit::code;
 use driver_raspberrypi::fifo::Fifo;
 
-use crate::arch::{interrupt, thread};
+use arch::{interrupt, thread};
 use crate::interrupt::{Interrupt, Irq, LOWEST_PRIORITY, enable_here_too};
 use crate::regs::{PSM, SIO};
 use crate::{AliasBits, time};
@@ -71,7 +71,7 @@ pub(crate) unsafe fn start_core1(interrupt_stack: Range<usize>, entry: extern "C
     PSM.frce_off().clear_bits(|w| w.set_proc1(true));
 
     #[cfg(devkit_arch = "armv8m")]
-    let (vectors, entry) = (interrupt::vector_table(), arch_armv8m::start_core_entry());
+    let (vectors, entry) = (interrupt::vector_table(), arch::start_core_entry());
     #[cfg(devkit_arch = "rv32imac")]
     let (vectors, entry) = {
         let mtvec: usize;
@@ -121,7 +121,7 @@ pub(crate) unsafe fn leave_interrupt_stack(stack_end: usize, entry: extern "C" f
 unsafe fn handler(_: *mut ()) {
     // Before `interrupted`, or it may miss what it is interrupted for next.
     SIO.doorbell_in_clr().write(|w| w.set_doorbell_in_clr(BELL));
-    devkit_core::platform::interrupted();
+    devkit::platform::interrupted();
 }
 
 #[inline(always)]

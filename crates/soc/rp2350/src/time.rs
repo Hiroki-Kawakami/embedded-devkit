@@ -8,10 +8,10 @@
 
 use core::ptr::null_mut;
 
-use devkit_core::code;
+use devkit::code;
+use devkit_config::soc_rp2350::XOSC_HZ;
 use driver_raspberrypi::timer::Timer;
 
-use crate::config::XOSC_HZ;
 use crate::cores::core;
 use crate::interrupt::{Interrupt, Irq, LOWEST_PRIORITY, set_pending_here};
 use crate::regs::TICKS;
@@ -50,7 +50,7 @@ pub(crate) fn init_alarm(core: usize) {
 #[code(kernel)]
 unsafe fn alarm(_: *mut ()) {
     TIMER0.clear_alarm(core());
-    devkit_core::platform::alarm();
+    devkit::platform::alarm();
 }
 
 /// For the calling core, which is `core`. With interrupts off.

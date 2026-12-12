@@ -1,4 +1,4 @@
-# devkit-boot
+# devkit_boot
 
 Loads the [application image](../../docs/boot.md), for the bootloaders of all
 SoCs. It depends on no other crate, and does not allocate.
@@ -12,7 +12,7 @@ A bootloader implements `Soc` and calls `load`, which returns the entry point:
 
 `Layout` tells it which memories code can execute in place from, which are RAM,
 and what the running bootloader occupies, including its stack. The generated
-[`config`](../../docs/configuration.md#in-code) has all of these.
+[`devkit_config`](../../docs/configuration.md) has all of these.
 
 `load` first checks every segment and maps those that execute in place. Only then
 does it copy the others, so nothing is written for an image that cannot be
@@ -23,4 +23,4 @@ RAM along with the bootloader, from `PRELOADED_ENTRY`, which the CLI writes into
 the bootloader's image (see [booting](../../docs/boot.md#boot-modes)). The
 bootloader then starts it instead of calling `load`.
 
-`cargo test` runs the unit tests on the host.
+`devkit test devkit_boot` runs the unit tests on the host.

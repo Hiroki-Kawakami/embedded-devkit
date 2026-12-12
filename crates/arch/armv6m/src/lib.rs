@@ -13,7 +13,7 @@ mod builtins;
 pub mod interrupt;
 pub mod thread;
 
-use devkit_core::code;
+use devkit::code;
 
 unsafe extern "C" {
     fn Reset() -> !;

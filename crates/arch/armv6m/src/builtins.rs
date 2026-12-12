@@ -6,7 +6,7 @@
  * cannot have `code`.
  */
 
-use devkit_core::code;
+use devkit::code;
 
 /// `u32::leading_zeros`, which must not be used here.
 #[code(kernel)]

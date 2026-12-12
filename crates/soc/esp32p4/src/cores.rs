@@ -10,8 +10,8 @@ use core::arch::{asm, global_asm};
 use core::ops::Range;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use arch_rv32imafc::thread;
-use devkit_core::code;
+use arch::thread;
+use devkit::code;
 
 use crate::interrupt::Source;
 use crate::regs::{HP_SYS_CLKRST, HP_SYSTEM, PMU};
@@ -120,5 +120,5 @@ pub(crate) fn interrupt(core: usize) {
 pub(crate) unsafe fn interrupted(_: *mut ()) {
     // Before `interrupted`, or it may miss what it is interrupted for next.
     HP_SYSTEM.cpu_int_from_cpu(INTERRUPTED[core()]).write(|w| w.set_cpu_int_from_cpu(false));
-    devkit_core::platform::interrupted();
+    devkit::platform::interrupted();
 }

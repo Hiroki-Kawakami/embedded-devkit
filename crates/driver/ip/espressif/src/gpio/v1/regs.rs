@@ -6,7 +6,7 @@
  * components/soc/esp32c6/register/soc/gpio_reg.h of ESP-IDF v6.1 describes them.
  */
 
-use devkit_core::reg::{reg_block, reg_fields};
+use devkit::reg::{reg_block, reg_fields};
 
 reg_block! {
     pub struct Gpio {

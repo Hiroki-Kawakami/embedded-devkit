@@ -4,34 +4,38 @@ The flash holds the bootloader, a table of partitions and the partitions. One of
 them is the application's, the others are data, such as storage or resources.
 
 ```
-start of the flash   the bootloader          [bootloader] flash of soc.toml
-                     the partition table     its last 4 KB, at [bootloader] partition-table
-                     the partitions          in the order of devkit.toml
+start of the flash   the bootloader          bootloader.flash of the SoC
+                     the partition table     its last 4 KB, at bootloader.partition_table
+                     the partitions          in the order of the target's partitions
 end
 ```
 
 The table in the flash is what counts: the bootloader finds the application
 there, and applications their partitions.
 
-## In `devkit.toml`
+## In `devkit.ncl`
 
-```toml
-partitions = [
-  { name = "kvs", type = "data", size = 0x6000 },
-  { name = "app", type = "app", size = 0x100000 },
-  { name = "assets", type = "data", image = "assets.bin" },
-]
+`partitions` is a [field of the target](configuration.md#the-target), which the
+app usually sets:
 
-[targets.small]
-board = "raspberrypi_pico"
-partitions = [
-  { name = "app", type = "app" },
-]
+```nickel
+fun devkit => devkit.app {
+  name = "storage",
+  partitions = [
+    { name = "kvs", type = "data", size = 0x6000 },
+    { name = "app", type = "app", size = 0x100000 },
+    { name = "assets", type = "data", image = "assets.bin" },
+  ],
+  targets = {
+    pico = { board = "raspberrypi_pico" },
+    small = { board = "raspberrypi_pico", partitions = devkit.replace [{ name = "app", type = "app" }] },
+  },
+}
 ```
 
-`partitions` at the top is for every target; that of a target replaces it for
-that target. Without either, there is only `app`, of type `app`, in all of the
-flash after the bootloader.
+As with all lists, a target's partitions follow those of the app, unless they
+are `devkit.replace`d. Without any, there is only `app`, of type `app`, in all
+of the flash after the bootloader.
 
 | key | |
 |---|---|
@@ -39,10 +43,10 @@ flash after the bootloader.
 | `type` | `app` or `data` (required) |
 | `offset` | from the start of the flash; by default right after the one before |
 | `size` | only the last one may leave it out, to take the rest of the flash |
-| `image` | for data partitions: a file to write there, from the directory of `devkit.toml` |
+| `image` | for data partitions: a file to write there, from the directory of the project |
 
 There is exactly one `app`. Partitions are in the order of their offsets, and
-`[partition-align]` of the SoC aligns them by their type. The offsets that are
+`partition_align` of the SoC aligns them by their type. The offsets that are
 left out are rounded up to it. Sizes are multiples of the alignment of `data`,
 which is what the flash erases at once.
 
@@ -73,18 +77,18 @@ let data = kvs.map(0, 64)?;
 `Partition::all()` reads the table when it is first called and keeps a copy on
 the heap. A damaged table is logged and gives no partitions. On the host there
 are none. `offset()` is from the start of the flash, whose address is
-`devkit::soc::config::FLASH`.
+`devkit_config::target::FLASH`.
 
 `read`, `write`, `erase` and `map` take offsets in the partition, and fail with
 `InvalidArgument` beyond it. They are those of the flash the SoC boots from, a
-[`SharedFlash`](../crates/core/README.md#hal), so writing only clears bits,
+[`SharedFlash`](../crates/devkit/README.md#hal), so writing only clears bits,
 erasing takes whole sectors of `erase_size()`, and what is mapped is not written
 or erased. Code running from the flash keeps its partition from being written,
 with `InUse`; with `lrun`, it can be written.
 
 ## The table
 
-`devkit_core::partition` reads it, and `tools/devkit_cli/partitions.py` makes it.
+`devkit::partition` reads it, and `tools/devkit_cli/partitions.py` makes it.
 All numbers are little-endian:
 
 | offset | |

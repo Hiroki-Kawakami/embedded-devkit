@@ -6,9 +6,9 @@
  * erased and written with the boot ROM's functions by `soc_esp::flash`.
  */
 
+use devkit_config::target;
 use soc_esp::flash::{Config, Rom};
 
-use crate::config;
 use crate::interrupt::runs_from_flash;
 use crate::rom;
 
@@ -76,8 +76,8 @@ pub unsafe fn map(len: usize) -> bool {
 }
 
 static FLASH: Config = Config {
-    flash: config::FLASH,
-    xip: config::XIP,
+    flash: target::FLASH,
+    xip: target::XIP,
     rom: Rom {
         cache_suspend: rom::CACHE_SUSPEND_L2_CACHE,
         cache_resume: rom::CACHE_RESUME_L2_CACHE,

@@ -9,12 +9,12 @@
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-use devkit_core::claim::{Claim, Claims};
-use devkit_core::executor;
-use devkit_core::hal::mipi_dsi::{self, Format, Link, Timing, Video};
-use devkit_core::hal::{self, Error};
-use devkit_core::sync::Signal;
-use devkit_core::time::Duration;
+use devkit::claim::{Claim, Claims};
+use devkit::executor;
+use devkit::hal::mipi_dsi::{self, Format, Link, Timing, Video};
+use devkit::hal::{self, Error};
+use devkit::sync::Signal;
+use devkit::time::Duration;
 use driver_synopsys::dw_mipi_dsi::Host;
 
 use crate::dw_gdma::{self, Transfer};
@@ -250,7 +250,7 @@ unsafe fn frame_done(_: *mut ()) {
 unsafe fn underrun(_: *mut ()) {
     BRIDGE.int_ena().write(|w| w.set_underrun_int_ena(false));
     BRIDGE.int_clr().write(|w| w.set_underrun_int_clr(true));
-    devkit_log::error!("DSI: the bridge ran out of pixels");
+    devkit::error!("DSI: the bridge ran out of pixels");
 }
 
 fn htotal(timing: &Timing) -> u32 {

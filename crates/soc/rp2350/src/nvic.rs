@@ -6,7 +6,7 @@
  * priorities of `interrupt`.
  */
 
-pub(crate) use arch_armv8m::interrupt::{
+pub(crate) use arch::interrupt::{
     clear_pending, disable, disable_mask, enable, enable_mask, enabled, is_handling, set_pending,
 };
 
@@ -16,9 +16,9 @@ use crate::interrupt::PRIORITIES;
 const SHIFT: u32 = 8 - PRIORITIES.ilog2();
 
 pub(crate) fn set_priority(irq: usize, priority: u32) {
-    arch_armv8m::interrupt::set_priority(irq, (priority << SHIFT) as u8);
+    arch::interrupt::set_priority(irq, (priority << SHIFT) as u8);
 }
 
 pub(crate) fn priority(irq: usize) -> u32 {
-    (arch_armv8m::interrupt::priority(irq) >> SHIFT) as u32
+    (arch::interrupt::priority(irq) >> SHIFT) as u32
 }

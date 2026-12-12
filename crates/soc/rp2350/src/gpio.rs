@@ -5,10 +5,10 @@
 
 use core::ptr::null_mut;
 
-use devkit_core::claim::{Claim, Claims, InUse};
-use devkit_core::hal::gpio::{InputPin, OutputPin, SyncOutputPin, Trigger, WaitPin};
-use devkit_core::hal::{self, Error};
-use devkit_core::sync::{OnceLock, Signal};
+use devkit::claim::{Claim, Claims, InUse};
+use devkit::hal::gpio::{InputPin, OutputPin, SyncOutputPin, Trigger, WaitPin};
+use devkit::hal::{self, Error};
+use devkit::sync::{OnceLock, Signal};
 pub use driver_raspberrypi::gpio::Pull;
 use driver_raspberrypi::gpio::{Gpio, Instance, Interrupt as PinInterrupt};
 
@@ -16,9 +16,9 @@ use crate::cores::core;
 use crate::interrupt::{Interrupt, Irq};
 use crate::resets;
 
-#[cfg(devkit_package = "qfn60")]
+#[cfg(rp2350_package = "qfn60")]
 const PIN_COUNT: usize = 30;
-#[cfg(devkit_package = "qfn80")]
+#[cfg(rp2350_package = "qfn80")]
 const PIN_COUNT: usize = 48;
 
 pub(crate) const GPIO: Gpio =

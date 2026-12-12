@@ -12,10 +12,10 @@ extern crate alloc;
 
 use alloc::sync::Arc;
 
-use devkit_core::hal::gpio::{InputPin, OutputPin};
-use devkit_core::hal::i2c::{Address, Bus, Device};
-use devkit_core::hal::{Error, Result};
-use devkit_core::sync::Mutex;
+use devkit::hal::gpio::{InputPin, OutputPin};
+use devkit::hal::i2c::{Address, Bus, Device};
+use devkit::hal::{Error, Result};
+use devkit::sync::Mutex;
 
 /// By the level of the ADDR pin.
 pub const ADDRESS_LOW: Address = Address::seven(0x43);

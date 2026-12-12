@@ -8,7 +8,7 @@
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use arch_rv32imafc::interrupt;
+use arch::interrupt;
 
 use crate::cores::{CORES, core};
 

@@ -6,9 +6,9 @@
  * erased and written with the boot ROM's functions by `soc_esp::flash`.
  */
 
+use devkit_config::target;
 use soc_esp::flash::{Config, Rom};
 
-use crate::config;
 use crate::interrupt::runs_from_flash;
 use crate::regs::EXTMEM;
 use crate::rom;
@@ -60,8 +60,8 @@ pub fn sync_code() {}
 const ROM_FLASH_DATA: usize = 0x4087_ffec;
 
 static FLASH: Config = Config {
-    flash: config::FLASH,
-    xip: config::XIP,
+    flash: target::FLASH,
+    xip: target::XIP,
     rom: Rom {
         cache_suspend: rom::CACHE_DISABLE_ICACHE,
         cache_resume: rom::CACHE_ENABLE_ICACHE,

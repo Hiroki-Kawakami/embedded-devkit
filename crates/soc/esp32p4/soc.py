@@ -18,7 +18,7 @@ class Esp32p4(host.EspSoc):
 
     @property
     def REVISIONS(self):
-        return REVISIONS[self.resolved.config["revision"]]
+        return REVISIONS[self.resolved.config["soc_esp32p4"]["revision"]]
 
     def check_loaded(self, app):
         sram = self.resolved.memory["sram"]

@@ -9,13 +9,13 @@
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use devkit_core::claim::{Claim, Claims, InUse};
-use devkit_core::code;
-use devkit_core::reg::{RW, Reg};
-use devkit_core::sync::critical;
+use devkit::claim::{Claim, Claims, InUse};
+use devkit::code;
+use devkit::reg::{RW, Reg};
+use devkit::sync::critical;
+use devkit_config::target;
 
 pub use crate::regs::interrupt::Source;
-use crate::config;
 use crate::cores::{CORES, core};
 use crate::regs::{INTERRUPT_CORE0, INTERRUPT_CORE1};
 
@@ -182,7 +182,7 @@ impl Interrupt {
         let handler = unsafe { *TABLE.0[source].get() }.0.map(|(handler, _)| handler as usize);
         let top = priority == TOP_PRIORITY && (!runs_from_flash() || handler.is_some_and(in_ram));
         if priority == TOP_PRIORITY && !top {
-            devkit_log::error!("source {source} has its handler in flash, so it waits while the flash is written");
+            devkit::error!("source {source} has its handler in flash, so it waits while the flash is written");
         }
         let (word, bit) = (source / 32, 1 << (source % 32));
         if top {
@@ -198,14 +198,14 @@ impl Interrupt {
 
 impl Drop for Interrupt {
     fn drop(&mut self) {
-        assert!(!arch_rv32imafc::thread::is_handling(), "an Interrupt was dropped in a handler");
+        assert!(!arch::thread::is_handling(), "an Interrupt was dropped in a handler");
         route(self.core, self.source as usize, false);
         unsafe { *TABLE.0[self.source as usize].get() = Entry(None) };
     }
 }
 
 fn in_ram(address: usize) -> bool {
-    !config::XIP.iter().any(|xip| xip.contains(&address))
+    !target::XIP.iter().any(|xip| xip.contains(&address))
 }
 
 /// Whether code runs in place from the flash, as it does with `xip`.
@@ -223,7 +223,7 @@ pub(crate) fn hold() -> usize {
     }
     let entries = [
         __devkit_interrupt as fn(usize) as usize,
-        devkit_core::platform::switch as unsafe extern "C" fn(usize) -> usize as usize,
+        devkit::platform::switch as unsafe extern "C" fn(usize) -> usize as usize,
     ];
     let level = if !cfg!(debug_assertions) && entries.into_iter().all(in_ram) { DEFAULT_PRIORITY } else { TOP_PRIORITY };
     set_threshold(level);

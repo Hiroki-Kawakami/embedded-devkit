@@ -1,0 +1,471 @@
+{
+  "sysroot": "/nix/store/xjnl12v4s5k2bqpd71kcbpy804rpl3mj-rust-nightly-2026-11-26",
+  "sysroot_src": "/nix/store/xjnl12v4s5k2bqpd71kcbpy804rpl3mj-rust-nightly-2026-11-26/lib/rustlib/src/rust/library",
+  "crates": [
+    {
+      "display_name": "devkit_config",
+      "root_module": "/Users/hiroki/git/embedded-devkit/examples/hello/target/devkit/pico2/release/devkit_config.rs",
+      "edition": "2024",
+      "deps": [],
+      "cfg": [],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "devkit_log",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/log/src/lib.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "devkit_macros",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/macros/src/lib.rs",
+      "edition": "2024",
+      "deps": [],
+      "cfg": [],
+      "is_workspace_member": true,
+      "is_proc_macro": true,
+      "proc_macro_dylib_path": "/Users/hiroki/git/embedded-devkit/examples/hello/target/devkit/pico2/release/host/libdevkit_macros.dylib"
+    },
+    {
+      "display_name": "devkit",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/devkit/src/lib.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 1,
+          "name": "devkit_log"
+        },
+        {
+          "crate": 2,
+          "name": "devkit_macros"
+        },
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "arch_armv8m",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/arch/armv8m/src/lib.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 3,
+          "name": "devkit"
+        },
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "driver_arm",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/driver/ip/arm/src/lib.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 3,
+          "name": "devkit"
+        },
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "driver_raspberrypi",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/driver/ip/raspberrypi/src/lib.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 3,
+          "name": "devkit"
+        },
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "raspberrypi_gpio=\"v2\"",
+        "raspberrypi_timer=\"v2\"",
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "driver_synopsys",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/driver/ip/synopsys/src/lib.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 3,
+          "name": "devkit"
+        },
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "soc_rp2",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/soc/rp2/src/lib.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 6,
+          "name": "driver_raspberrypi"
+        },
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "raspberrypi_gpio=\"v2\"",
+        "raspberrypi_timer=\"v2\"",
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "soc_rp2350",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/soc/rp2350/src/lib.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 3,
+          "name": "devkit"
+        },
+        {
+          "crate": 4,
+          "name": "arch"
+        },
+        {
+          "crate": 1,
+          "name": "devkit_log"
+        },
+        {
+          "crate": 5,
+          "name": "driver_arm"
+        },
+        {
+          "crate": 6,
+          "name": "driver_raspberrypi"
+        },
+        {
+          "crate": 7,
+          "name": "driver_synopsys"
+        },
+        {
+          "crate": 8,
+          "name": "soc_rp2"
+        },
+        {
+          "crate": 4,
+          "name": "arch_armv8m"
+        },
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "raspberrypi_gpio=\"v2\"",
+        "raspberrypi_timer=\"v2\"",
+        "rp2350_package=\"qfn60\"",
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "board_generic_rp2350",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/board/generic_rp2350/src/lib.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 3,
+          "name": "devkit"
+        },
+        {
+          "crate": 9,
+          "name": "soc"
+        },
+        {
+          "crate": 1,
+          "name": "devkit_log"
+        },
+        {
+          "crate": 9,
+          "name": "soc_rp2350"
+        },
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "raspberrypi_gpio=\"v2\"",
+        "raspberrypi_timer=\"v2\"",
+        "rp2350_package=\"qfn60\"",
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "driver_gpio_led",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/driver/generic/gpio_led/src/lib.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 3,
+          "name": "devkit"
+        },
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "board_raspberrypi_pico2",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/board/raspberrypi_pico2/src/lib.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 3,
+          "name": "devkit"
+        },
+        {
+          "crate": 9,
+          "name": "soc"
+        },
+        {
+          "crate": 10,
+          "name": "board_generic_rp2350"
+        },
+        {
+          "crate": 1,
+          "name": "devkit_log"
+        },
+        {
+          "crate": 11,
+          "name": "driver_gpio_led"
+        },
+        {
+          "crate": 9,
+          "name": "soc_rp2350"
+        },
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "raspberrypi_gpio=\"v2\"",
+        "raspberrypi_timer=\"v2\"",
+        "rp2350_package=\"qfn60\"",
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "hello",
+      "root_module": "/Users/hiroki/git/embedded-devkit/examples/hello/src/main.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 3,
+          "name": "devkit"
+        },
+        {
+          "crate": 9,
+          "name": "soc"
+        },
+        {
+          "crate": 12,
+          "name": "board"
+        },
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "raspberrypi_gpio=\"v2\"",
+        "raspberrypi_timer=\"v2\"",
+        "rp2350_package=\"qfn60\"",
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "devkit_boot",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/boot/src/lib.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    },
+    {
+      "display_name": "soc_rp2_boot",
+      "root_module": "/Users/hiroki/git/embedded-devkit/crates/soc/rp2/boot/src/main.rs",
+      "edition": "2024",
+      "deps": [
+        {
+          "crate": 3,
+          "name": "devkit"
+        },
+        {
+          "crate": 14,
+          "name": "devkit_boot"
+        },
+        {
+          "crate": 9,
+          "name": "soc"
+        },
+        {
+          "crate": 12,
+          "name": "board"
+        },
+        {
+          "crate": 0,
+          "name": "devkit_config"
+        }
+      ],
+      "cfg": [
+        "raspberrypi_gpio=\"v2\"",
+        "raspberrypi_timer=\"v2\"",
+        "rp2350_package=\"qfn60\"",
+        "devkit_arch=\"armv8m\"",
+        "devkit_soc=\"rp2350\"",
+        "devkit_board=\"raspberrypi_pico2\"",
+        "devkit_boot_mode=\"xip\"",
+        "devkit_cores=\"2\""
+      ],
+      "is_workspace_member": true,
+      "is_proc_macro": false,
+      "target": "thumbv8m.main-none-eabihf"
+    }
+  ]
+}

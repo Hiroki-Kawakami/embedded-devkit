@@ -9,8 +9,8 @@
 use core::arch::{asm, global_asm};
 use core::ptr::with_exposed_provenance_mut;
 
-use devkit_core::platform::STACK_GUARD;
-use devkit_core::reg::{RW, Reg, W};
+use devkit::platform::STACK_GUARD;
+use devkit::reg::{RW, Reg, W};
 
 const ICSR: Reg<u32, W> = unsafe { Reg::new(0xe000_ed04) };
 const CCR: Reg<u32, RW> = unsafe { Reg::new(0xe000_ed14) };
@@ -49,7 +49,7 @@ static mut __devkit_hard_fault: usize = 0;
 /// Called once on each core, with interrupts off.
 pub unsafe fn init() {
     unsafe {
-        (&raw mut __devkit_switch).write_volatile(devkit_core::platform::switch as *const () as usize);
+        (&raw mut __devkit_switch).write_volatile(devkit::platform::switch as *const () as usize);
         (&raw mut __devkit_hard_fault).write_volatile(hard_fault as *const () as usize);
     }
     SHPR3.modify(|w| *w |= PENDSV_LOWEST);
@@ -125,7 +125,7 @@ pub unsafe fn leave_interrupt_stack(
 ///
 /// # Safety
 /// As for that.
-#[devkit_core::code(kernel)]
+#[devkit::code(kernel)]
 pub unsafe fn guard_stack(start: usize) {
     // PSPLIM only checks SP, not the stores of PendSV below it, so their room
     // stays above the limit.
@@ -228,7 +228,7 @@ unsafe extern "C" fn hard_fault(frame: *const u32, exc_return: usize) -> ! {
                 asm!("mrs {}, MSPLIM", out(reg) limit, options(nomem, nostack, preserves_flags));
             }
         }
-        devkit_core::platform::fault(
+        devkit::platform::fault(
             limit,
             in_handler,
             format_args!("HardFault: stack overflow, SP {limit:08x}, the registers could not be saved\n"),
@@ -238,7 +238,7 @@ unsafe extern "C" fn hard_fault(frame: *const u32, exc_return: usize) -> ! {
     let fpu = if exc_return & EXC_RETURN_NO_FPU == 0 { FPU_FRAME } else { 0 };
     // Bit 9 is set if a word was skipped to align the frame.
     let sp = frame.addr() + FRAME + fpu + (xpsr >> 9 & 1) as usize * 4;
-    devkit_core::platform::fault(
+    devkit::platform::fault(
         sp,
         in_handler,
         format_args!(

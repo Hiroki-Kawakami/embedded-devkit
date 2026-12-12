@@ -1,8 +1,8 @@
-# soc-rp2350
+# soc_rp2350
 
 RP2350: two Cortex-M33 cores, in the Secure state, or two Hazard3 RISC-V cores,
 in machine mode, as `arch` selects, 520 KB of SRAM and external QSPI flash. The
-bootloader and the runners are those of [`soc-rp2`](../rp2/README.md).
+bootloader and the runners are those of [`soc_rp2`](../rp2/README.md).
 
 ## Support
 
@@ -24,35 +24,41 @@ bootloader and the runners are those of [`soc-rp2`](../rp2/README.md).
 `regs` defines the registers of the peripherals, including unsupported ones,
 but those of shared IPs: the crystal oscillator, the PLLs, the timers, the GPIO
 bank and the FIFOs between the cores are in
-[`driver-raspberrypi`](../../driver/ip/raspberrypi/README.md), the UARTs are
-PL011s of [`driver-arm`](../../driver/ip/arm/README.md), I2C DW_apb_i2cs of
-[`driver-synopsys`](../../driver/ip/synopsys/README.md). This crate gives them
+[`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md), the UARTs are
+PL011s of [`driver_arm`](../../driver/ip/arm/README.md), I2C DW_apb_i2cs of
+[`driver_synopsys`](../../driver/ip/synopsys/README.md). This crate gives them
 addresses, clocks, pins and interrupts. The SPI controllers, PL022s, the TRNG and
 the OTP controller have no registers here, and neither have the Cortex-M33
 registers (PPB) or the CSRs of the Hazard3s. Drivers share resets, pins and interrupts through this crate.
-GPIO and I2C implement the traits of [the HAL](../../core/README.md#hal); the rest
+GPIO and I2C implement the traits of [the HAL](../../devkit/README.md#hal); the rest
 of the APIs here are specific to this SoC and may change.
 
 ## Settings
 
-| `config` | values | default | |
+Boards and applications choose them in their `devkit.ncl`
+([configuration](../../../docs/configuration.md)).
+
+| target | values | default | |
 |---|---|---|---|
 | `arch` | `armv8m`, `rv32imac` | `armv8m` | the Cortex-M33s or the Hazard3s |
-| `boot-mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
-| `package` | `qfn60`, `qfn80` | `qfn60` | 30 GPIOs (RP2350A) or 48 (RP2350B) |
+| `boot_mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
 | `cores` | 1, 2 | 2 | how many cores run threads |
-| `main-stack-size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
-| `interrupt-stack-size` | 512 to 65536 | 2048 | the stack for interrupts of each core, in bytes |
-| `sys-clock-hz` | 48000000 to 150000000 | 150000000 | the clock of the cores and peripherals |
-| `xosc-hz` | 1000000 to 15000000 | none | the crystal, which the board sets |
+| `main_stack_size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
+| `interrupt_stack_size` | 512 to 65536 | 2048 | the stack for interrupts of each core, in bytes |
 
-The build fails if the PLL cannot make `sys-clock-hz` exactly. `xosc-hz` has to be
+| setting | values | default | |
+|---|---|---|---|
+| `soc_rp2350.package` | `qfn60`, `qfn80` | `qfn60` | 30 GPIOs (RP2350A) or 48 (RP2350B); cfg `rp2350_package` |
+| `soc_rp2350.sys_clock_hz` | 48000000 to 150000000 | 150000000 | the clock of the cores and peripherals |
+| `soc_rp2350.xosc_hz` | 1000000 to 15000000 | none | the crystal, which the board sets |
+
+The build fails if the PLL cannot make `sys_clock_hz` exactly. `xosc_hz` has to be
 a whole number of MHz, and at least 5 MHz for the PLL.
 
 | `code` | default | |
 |---|---|---|
 | `kernel` | `ram` | see [code placement](../../../docs/code-placement.md) |
-| `uart-isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
+| `uart_isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
 
 ## Memory
 
@@ -75,7 +81,7 @@ The rest of the flash is for the partitions, which are aligned to 4 KB. After
 | `usb` (default) | writes the flash with picotool | also reboots the board |
 | `swd` | writes the flash with OpenOCD | also resets the chip; with `lrun`, loads the bootloader and the application to SRAM instead |
 
-They are those of [`soc-rp2`](../rp2/README.md#runners), with Raspberry Pi's
+They are those of [`soc_rp2`](../rp2/README.md#runners), with Raspberry Pi's
 OpenOCD and `target/rp2350.cfg`, which is given all four cores. The runners
 reach the chip through core 0 of whichever cores it runs, and before they reset
 it, write `OTP.ARCHSEL` for the cores of `arch`. A watchdog reset keeps it, so
@@ -98,7 +104,7 @@ that have the fastest VCO, for the least jitter. They are found at build time.
 clk_peri, for UARTs and I2C, is clk_sys.
 
 The bootloader sets clk_sys to 150 MHz (`clocks::DEFAULT_SYS_CLOCK_HZ`), whatever
-`sys-clock-hz` is. `soc::init()` changes it to `sys-clock-hz` if the registers
+`sys_clock_hz` is. `soc::init()` changes it to `sys_clock_hz` if the registers
 have something else, and leaves it otherwise. UARTs that are on, such as the
 bootloader's console, first finish what they transmit, and keep their baud rate.
 From then on, clk_peri is `clocks::PERI_CLOCK_HZ`.
@@ -136,7 +142,7 @@ call with `arg` on that core until the `Interrupt` is dropped.
   interrupts between cores use 15.
 - It is always handled on the same core, the calling one if `core` is `None`.
 - It can be used from any core, by threads with interrupts on. The kernel
-  [does this on its core](../../core/docs/thread.md#cores), so once `disable` has
+  [does this on its core](../../devkit/docs/thread.md#cores), so once `disable` has
   returned or the `Interrupt` is dropped, the handler is not running any more.
 - Handlers, and code with interrupts off, can only use those of their own core.
   Handlers must not drop any.
@@ -159,7 +165,7 @@ the isolation of the pad, which the pads have after a reset.
 
 `regs` was generated from `RP2350.svd` of pico-sdk 2.3.1, taking only facts. For
 the peripherals that the bus has set and clear aliases
-for, `AliasBits`, of `driver-raspberrypi`, changes single bits through them,
+for, `AliasBits`, of `driver_raspberrypi`, changes single bits through them,
 without a critical section. SIO and the PPB have
 none. `write` starts from 0, not from the reset value.
 
@@ -197,7 +203,7 @@ supported yet.
 ## Flash
 
 `init()` makes the flash the one the program boots from, a
-[`SharedFlash`](../../core/README.md#hal) that can be mapped, for its partitions.
+[`SharedFlash`](../../devkit/README.md#hal) that can be mapped, for its partitions.
 It is read where it runs in place, in the mode that the boot ROM found when it
 booted: it tries quad reads (EBh) and falls back to slower ones. With `xip`, the
 partition that the program runs from cannot be written.

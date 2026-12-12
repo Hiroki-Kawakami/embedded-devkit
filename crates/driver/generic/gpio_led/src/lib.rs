@@ -7,10 +7,10 @@
 
 #![cfg_attr(not(test), no_std)]
 
-use devkit_core::hal::gpio::{OutputPin, SyncOutputPin};
-use devkit_core::sync::Mutex;
-use devkit_core::device::led::{Color, Driver, Info, Values};
-use devkit_core::device::{Error, Result};
+use devkit::hal::gpio::{OutputPin, SyncOutputPin};
+use devkit::sync::Mutex;
+use devkit::device::led::{Color, Driver, Info, Values};
+use devkit::device::{Error, Result};
 
 const INFO: Info = Info { count: 1, color: Color::OnOff, grid: None };
 
@@ -74,9 +74,9 @@ impl<P: SyncOutputPin> Driver for GpioLed<Lockless<P>> {
 mod tests {
     use std::sync::{Arc, Mutex as StdMutex, Once};
 
-    use devkit_core::executor::block_on;
-    use devkit_core::hal;
-    use devkit_core::device::{self, led::Led};
+    use devkit::executor::block_on;
+    use devkit::hal;
+    use devkit::device::{self, led::Led};
 
     use super::*;
 

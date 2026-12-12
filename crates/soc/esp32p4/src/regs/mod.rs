@@ -5,7 +5,7 @@
  * The registers of the chip revisions, those of the target's re-exported.
  */
 
-#[cfg(devkit_revision = "v1")]
+#[cfg(esp32p4_revision = "v1")]
 pub mod v1;
-#[cfg(devkit_revision = "v1")]
+#[cfg(esp32p4_revision = "v1")]
 pub use v1::*;

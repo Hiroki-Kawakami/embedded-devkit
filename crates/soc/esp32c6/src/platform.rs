@@ -7,10 +7,10 @@ use core::cell::UnsafeCell;
 use core::ops::Range;
 use core::ptr;
 
-use arch_rv32imac::{interrupt, thread};
-use devkit_core::code;
-use devkit_core::heap::{self, Caps, HeapRegion};
-use devkit_core::platform::Platform;
+use arch::{interrupt, thread};
+use devkit::code;
+use devkit::heap::{self, Caps, HeapRegion};
+use devkit::platform::Platform;
 
 use crate::interrupt::{Interrupt, Source};
 use crate::regs::{ASSIST_DEBUG, INTPRI, PCR};
@@ -18,7 +18,7 @@ use crate::time::SYSTIMER;
 
 struct Esp32c6;
 
-devkit_core::platform!(Esp32c6);
+devkit::platform!(Esp32c6);
 
 /// Only accessed with interrupts off.
 struct Current(UnsafeCell<*mut ()>);
@@ -149,13 +149,13 @@ unsafe fn end_switch_request(_: *mut ()) {
 #[code(kernel)]
 unsafe fn alarm(_: *mut ()) {
     SYSTIMER.clear_alarm(0);
-    devkit_core::platform::alarm();
+    devkit::platform::alarm();
 }
 
 unsafe fn stack_overflow(_: *mut ()) {
     let pc = ASSIST_DEBUG.core_0_sp_pc().read().core_0_sp_pc();
     let sp = thread::interrupted_sp();
-    devkit_core::platform::fault(sp, false, format_args!("stack overflow at PC {pc:08x}, SP {sp:08x}\n"));
+    devkit::platform::fault(sp, false, format_args!("stack overflow at PC {pc:08x}, SP {sp:08x}\n"));
 }
 
 /// Interrupts when the stack pointer goes below what `__devkit_stack_limit`

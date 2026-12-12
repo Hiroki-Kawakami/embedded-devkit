@@ -1,65 +1,83 @@
 # CLI
 
-`devkit`, also run as `cargo devkit`, builds and runs a project for its targets.
-It needs the devShell. It is in `tools/devkit_cli`, and runs from `$DEVKIT_SRC`,
-so it always matches the crates that it links.
+`devkit` builds and runs a project for its targets, and tests crates. It needs
+the devShell. It is in `tools/devkit_cli`, and runs from `$DEVKIT_SRC`, so it
+always matches the crates that it builds. It evaluates the
+[`devkit.ncl` files](configuration.md) with Nickel, and calls rustc itself, for
+each crate.
 
 ## Projects and targets
 
-A project is the directory of the nearest `devkit.toml`, at or above the current
-one or the one given with `-C <dir>`.
+A project is the directory of the nearest `devkit.ncl` of an app, at or above
+the current one or the one given with `-C <dir>`.
 
-```toml
-default = "pico"
-
-[targets.pico]
-board = "raspberrypi_pico"
-
-[targets.pico-ram]
-board = "raspberrypi_pico"
-runner = "swd"
-config = { boot-mode = "lrun" }
+```nickel
+fun devkit => devkit.app {
+  name = "hello",
+  dependencies = ["devkit_nvs"],
+  default_target = "pico",
+  targets = {
+    pico = { board = "raspberrypi_pico" },
+    pico_ram = { board = "raspberrypi_pico", runner = "swd", boot_mode = "lrun" },
+  },
+}
 ```
 
-| key | |
+| field | |
 |---|---|
-| `default` | the target to use if none is named or switched to |
-| `targets.<name>.board` | the board; its SoC follows from it, and the arch from the setting `arch` (required) |
-| `targets.<name>.runner` | the runner to use instead of the SoC's default |
-| `targets.<name>.config` | [settings](configuration.md#config) |
-| `targets.<name>.code` | [where code goes](code-placement.md) |
-| `partitions`, `targets.<name>.partitions` | [the partitions of the flash](partitions.md), for all targets or one |
+| `name` | the application's crate; its source is `src/main.rs` |
+| `dependencies` | the crates it uses besides `devkit`, `soc` and `board` |
+| `default_target` | the target to use if none is named or switched to |
+| `targets.<name>` | a target: its `board`, and what it sets for itself |
 
-A project may have several targets for the same board.
+The app and each target set [settings, fields of the target](configuration.md)
+and cfgs like the other layers, the target over the app: `runner`,
+`partitions`, `boot_mode`, `config.soc.sys_clock_hz`. A project may have several
+targets for the same board.
 
 ## Commands
 
 | command | does |
 |---|---|
 | `targets` | list the targets |
-| `switch [target]` | write `.cargo/config.toml` for the target, so plain `cargo` and rust-analyzer build it |
-| `build [target] [cargo args]` | `cargo build` for the target, leaving the switched target as it is |
-| `run [target] [--runner R] [cargo args]` | `cargo run`: build, then start it with a runner |
-| `flash [target] [--runner R] [cargo args]` | build, then write it to flash without starting it |
+| `switch [target]` | make the target the one to use, and write `rust-project.json` for rust-analyzer |
+| `build [target] [--debug]` | build the application of the target |
+| `run [target] [--runner R] [--debug]` | build, then start it with a runner |
+| `flash [target] [--runner R] [--debug]` | build, then write it to flash without starting it |
+| `test [crate...] [--target T] [-- args]` | build and run the tests of crates |
 
-A target has to come before options, as in `devkit run pico --release`. Without
-one, `build`, `run` and `flash` use the switched target, else `default`, else
-the only one. `switch` does not consider the one switched to before.
+Without a target, `build`, `run` and `flash` use the switched target, else
+`default_target`, else the only one. `switch` without one takes
+`default_target`. If nothing is switched to, the first build writes
+`rust-project.json` for its target.
 
-`build`, `run` and `flash` pass the current settings to cargo as environment
-variables. They do not need `switch`, and each target has its own build
-directory, so going back and forth does not rebuild.
+Builds are for release, unless `--debug`: with debug assertions and overflow
+checks, and without optimization, except in crates that set their own
+`rustc.opt_level`. Both have debug information in the ELF, which is not stored
+in flash. Each target and profile has its own build directory, so going back and
+forth does not rebuild, and a crate is only built again when its sources, its
+flags or a crate it depends on change.
 
-`switch` writes the settings for plain cargo, which keeps using them as they
-were then. Run it again after changing `devkit.toml` or the TOML files of
-embedded-devkit. Nothing detects that they are out of date.
+## Tests
+
+`devkit test` builds and runs the tests of the crates it is given, or of all
+those that have `test_targets`, for each of them, or for `T` only. A test target
+is like an entry of an app's `targets`; one without a `board` runs on the host:
+
+```nickel
+test_targets = {
+  host = {},
+  host_stats = { config.devkit.sched_stats = true },
+},
+```
+
+What follows `--` goes to the test program: `devkit test devkit -- thread::`.
 
 ## Runners
 
 A runner is a way to run an application on the SoC. Each SoC has its own, one of
 them the default, and its README describes them. The target's `runner` changes
-the default, also for plain `cargo run` after `switch`. `--runner` overrides
-both.
+the default; `--runner` overrides both.
 
 `run` starts the application in the way that its [boot mode](boot.md#boot-modes)
 calls for. What a runner writes on the way depends on that: it need not write to
@@ -68,14 +86,14 @@ data partitions are always written for the application to read. `flash` always
 writes to the flash, whatever the boot mode, and does not start anything. A
 runner may not be able to.
 
-cargo calls the runner as `devkit runner [--flash] [--runner R] <target> <elf>`.
-To write to the flash, it builds the SoC's bootloader and makes the images that
-are stored there. `build` does neither.
+To write to the flash, a runner builds the target's bootloader, the crate that
+the target's `bootloader.crate` names, and makes the images that are stored
+there. `build` does neither.
 
 ### Adding runners
 
-`crates/soc/<soc>/soc.py` defines a subclass of `devkit_cli.soc.Soc` and assigns
-it to `SOC`:
+`soc.py` in the directory of the SoC's crate defines a subclass of
+`devkit_cli.soc.Soc` and assigns it to `SOC`:
 
 ```python
 class Example(Soc):
@@ -97,6 +115,7 @@ its own. A runner without a `@flasher` of the same name cannot be used with
 
 | helper | |
 |---|---|
+| `Soc.resolved` | the fields of the target, and `config`, the settings of each crate |
 | `Soc.contents(elf)` | builds the bootloader, and returns everything to store in the flash, as `Content`s: a name, the offset in the flash and the data |
 | `Soc.data_contents()` | of those, the partition table and the images of data partitions |
 | `Soc.write_files(contents)` | writes them to `target/image/<target>/`, and returns the offset and file of each |
@@ -106,7 +125,8 @@ its own. A runner without a `@flasher` of the same name cannot be used with
 | `process.run` | runs a command, and turns a failure into an error message |
 | `process.tool(name)` | the path of a host tool |
 
-The host tools come from the devShell. `host-tools` in `soc.toml` names them.
+The host tools come from the devShell, whose `nix/platforms.nix` lists those of
+each SoC.
 
 ## Generated files
 
@@ -114,12 +134,9 @@ All are in the project, and none belong in git.
 
 | path | |
 |---|---|
-| `.devkit` | a link to `$DEVKIT_SRC/crates` |
-| `.cargo/config.toml` | written by `switch`: the target's triple, toolchain, flags, runner and environment |
-| `target/devkit/<target>/` | cargo's build directory |
-| `target/generated/<target>/` | [files for the build scripts](configuration.md#from-settings-to-code), of the application and the bootloader |
-| `target/bootloader/<target>/` | cargo's build directory of the bootloader |
+| `rust-project.json` | written by `switch`: the crates of the target as rust-analyzer sees them |
+| `target/devkit/<target>/<profile>/` | the build directory, with `devkit_config.rs` |
+| `target/devkit/<target>/generated/` | [linker scripts](configuration.md#generated-files), of the application and the bootloader |
+| `target/devkit/test/<crate>/<test target>/` | the build directories of tests |
+| `target/devkit/index.json`, `switched` | the crates that the CLI found, and the switched target |
 | `target/image/<target>/` | what is stored in flash: `bootloader.bin`, `partitions.bin`, `app.bin` and `data/<name>.bin` |
-
-Plain `cargo clean` removes the build directory of the switched target, but not
-the generated files, which plain cargo could not make again.

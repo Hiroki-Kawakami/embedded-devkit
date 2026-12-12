@@ -5,11 +5,11 @@
 
 use core::cell::UnsafeCell;
 
-use devkit_core::claim::{Claim, Claims, InUse};
-use devkit_core::code;
-use devkit_core::platform::call_on;
+use devkit::claim::{Claim, Claims, InUse};
+use devkit::code;
+use devkit::platform::call_on;
+use devkit_config::target;
 
-use crate::config;
 use crate::cores::core;
 #[cfg(devkit_arch = "armv8m")]
 use crate::nvic as controller;
@@ -110,7 +110,7 @@ impl Interrupt {
         assert!(priority < PRIORITIES, "no priority {priority}");
         let irq = self.irq as usize;
         if priority == TOP_PRIORITY && runs_from_flash() && !TABLE.handler(irq).is_some_and(in_ram) {
-            devkit_log::error!("interrupt {irq} has its handler in flash, so it waits while the flash is written");
+            devkit::error!("interrupt {irq} has its handler in flash, so it waits while the flash is written");
         }
         call_on(self.core, || controller::set_priority(irq, priority));
     }
@@ -173,7 +173,7 @@ pub(crate) fn request_switch() {
 }
 
 fn in_ram(address: usize) -> bool {
-    !config::XIP.iter().any(|xip| xip.contains(&address))
+    !target::XIP.iter().any(|xip| xip.contains(&address))
 }
 
 /// Whether code runs in place from the flash, as it does with `xip`.
@@ -194,7 +194,7 @@ static mut VECTORS: Vectors = Vectors([0; EXCEPTIONS + COUNT]);
 /// For core 0, which core 1 starts with the same.
 #[cfg(devkit_arch = "armv8m")]
 pub(crate) fn move_vectors_to_ram() {
-    unsafe { arch_armv8m::interrupt::move_vectors_to_ram(&mut (*&raw mut VECTORS).0) };
+    unsafe { arch::interrupt::move_vectors_to_ram(&mut (*&raw mut VECTORS).0) };
 }
 
 /// Per core. More than a `usize` holds, so it stays here.
@@ -222,7 +222,7 @@ pub(crate) fn hold() -> usize {
     }
     let entries = [
         __devkit_interrupt as fn(usize) as usize,
-        devkit_core::platform::switch as unsafe extern "C" fn(usize) -> usize as usize,
+        devkit::platform::switch as unsafe extern "C" fn(usize) -> usize as usize,
     ];
     let can_keep = !cfg!(debug_assertions) && entries.into_iter().all(in_ram);
     let held = unsafe { &mut *HELD.0[core()].get() };
@@ -274,7 +274,7 @@ fn __devkit_interrupt(irq: usize) {
 #[code(kernel)]
 #[unsafe(no_mangle)]
 fn __devkit_interrupt(_cause: usize) {
-    use arch_rv32imac::interrupt;
+    use arch::interrupt;
 
     let context = controller::context();
     while let Some(irq) = controller::next() {
