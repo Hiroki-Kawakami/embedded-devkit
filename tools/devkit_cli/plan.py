@@ -134,6 +134,14 @@ class Plan:
             unit.link, unit.link_dirs = self.link_flags(name, rustc, host)
         return unit
 
+    def lint_unit(self, name, args, host=False, test=False):
+        """A unit that clippy checks `name` in, with the same flags and the
+        dependencies of the unit that builds it, and `args` for clippy."""
+        unit = self.unit(name, host, test)
+        out = self.out / "clippy" / ("host" if unit.host and self.triple is not None else "")
+        return Unit(unit.name, unit.kind, unit.source, unit.host, out, unit.flags + list(args), list(unit.deps),
+                    lint=True)
+
     def cfg_flags_host_checks(self):
         return [f for check in ["cfg(test)", *self.checks] for f in ("--check-cfg", check)]
 

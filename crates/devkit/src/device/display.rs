@@ -192,7 +192,7 @@ impl Buffer {
 
     /// For the display to show what the CPU drew in `rect`.
     pub fn writeback(&self, rect: Rect) {
-        self.spans(rect, |start, len| cache::writeback(start, len));
+        self.spans(rect, cache::writeback);
     }
 
     pub fn writeback_all(&self) {

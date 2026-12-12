@@ -1,5 +1,6 @@
 # `devkit test`: the tests of crates, built and run for each of their
-# test_targets. One without a board is for the host.
+# test_targets. One without a board is for the host. `devkit clippy --tests`
+# checks them with clippy instead.
 import subprocess
 
 from . import build, generate
@@ -11,10 +12,12 @@ from .plan import Plan
 HOST_TOOLCHAIN = "nightly"
 
 
-def run(index, work, names, only_target, test_args):
+def run(index, work, names, only_target, args, lint=False):
+    """`args` go to the test programs, or to clippy if `lint`."""
     if not names:
         names = sorted(n for n, c in index.crates.items() if c.test_targets)
     rustc = toolchain(HOST_TOOLCHAIN)["rustc"]
+    clippy = toolchain(HOST_TOOLCHAIN)["clippy-driver"] if lint else None
     failed, ran = [], 0
     for name in names:
         crate = index.get(name)
@@ -32,12 +35,18 @@ def run(index, work, names, only_target, test_args):
             source = dir / "devkit_config.rs"
             generate.write_if_changed(source, generate.devkit_config(evaluation, evaluation.closure(name), None))
             plan = Plan(evaluation, index, "debug", dir, source, checks=target_checks(index, None))
+            ran += 1
+            if lint:
+                try:
+                    build.build(rustc, plan.lint_unit(name, args, host=True, test=True), clippy=clippy)
+                except Error:
+                    failed.append(label)
+                continue
             program = build.build(rustc, plan.unit(name, host=True, test=True))
             print(f"     running {label}", flush=True)
-            ran += 1
-            if subprocess.run([str(program), *test_args]).returncode != 0:
+            if subprocess.run([str(program), *args]).returncode != 0:
                 failed.append(label)
     if only_target is not None and ran == 0:
         raise Error(f"no crate has a test target `{only_target}`")
     if failed:
-        raise Error(f"tests failed: {', '.join(failed)}")
+        raise Error(f"{'clippy failed' if lint else 'tests failed'}: {', '.join(failed)}")

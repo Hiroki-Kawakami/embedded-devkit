@@ -79,6 +79,15 @@ class Target:
         root = self.plan(profile, generated).unit(self.project.app.name)
         return build.build(self.rustc, root)
 
+    def lint(self, profile, crates, args):
+        """Checks `crates` of the application or the bootloader with clippy."""
+        clippy = toolchain(self.resolved.toolchain)["clippy-driver"]
+        plan = self.plan(profile, self.dir / "generated" / "app")
+        for crate in crates:
+            if crate not in self.crates:
+                raise Error(f"crate `{crate}` is not part of target `{self.name}`")
+            build.build(self.rustc, plan.lint_unit(crate, args), clippy=clippy)
+
     def build_bootloader(self):
         """The bootloader is always built for release."""
         generated = self.dir / "generated" / "bootloader"

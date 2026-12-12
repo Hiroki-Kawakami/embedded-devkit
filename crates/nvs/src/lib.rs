@@ -86,8 +86,10 @@ impl<T> Clone for Key<T> {
 
 impl<T> Copy for Key<T> {}
 
+type Opened = ((usize, usize), Weak<Store>);
+
 /// The partitions open, by the address of their flash and their offset.
-static OPEN: Mutex<Vec<((usize, usize), Weak<Store>)>> = Mutex::new(Vec::new());
+static OPEN: Mutex<Vec<Opened>> = Mutex::new(Vec::new());
 
 /// A partition of keys and values. Opening it again returns the same one.
 #[derive(Clone)]

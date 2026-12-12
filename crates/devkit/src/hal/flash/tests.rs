@@ -6,7 +6,7 @@
 use std::future::Future;
 use std::pin::pin;
 use std::sync::{Arc, Mutex as StdMutex};
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Waker};
 
 use super::*;
 use crate::executor::block_on;
@@ -56,7 +56,7 @@ impl Flash for Fake {
     }
 
     async fn program(&self, offset: usize, data: &[u8]) -> Result<()> {
-        assert!(offset % PAGE == 0 && data.len() == PAGE);
+        assert!(offset.is_multiple_of(PAGE) && data.len() == PAGE);
         self.ops.lock().unwrap().push(Op::Program(offset));
         for (byte, new) in self.data.lock().unwrap()[offset..offset + PAGE].iter_mut().zip(data) {
             *byte &= new;
@@ -65,7 +65,7 @@ impl Flash for Fake {
     }
 
     async fn erase(&self, offset: usize) -> Result<()> {
-        assert!(offset % SECTOR == 0);
+        assert!(offset.is_multiple_of(SECTOR));
         self.ops.lock().unwrap().push(Op::Erase(offset));
         self.data.lock().unwrap()[offset..offset + SECTOR].fill(0xff);
         Ok(())
@@ -171,13 +171,13 @@ fn returns_pending_between_pages_and_sectors() {
     let mut cx = Context::from_waker(Waker::noop());
     let mut write = pin!(flash.write(0, &data));
     let mut pending = 0;
-    while let Poll::Pending = write.as_mut().poll(&mut cx) {
+    while write.as_mut().poll(&mut cx).is_pending() {
         pending += 1;
     }
     assert_eq!(pending, 1);
     let mut erase = pin!(flash.erase(0, 3 * SECTOR));
     let mut pending = 0;
-    while let Poll::Pending = erase.as_mut().poll(&mut cx) {
+    while erase.as_mut().poll(&mut cx).is_pending() {
         pending += 1;
     }
     assert_eq!(pending, 2);

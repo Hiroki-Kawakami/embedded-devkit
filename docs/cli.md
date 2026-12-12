@@ -44,7 +44,9 @@ targets for the same board.
 | `build [target] [--debug]` | build the application of the target |
 | `run [target] [--runner R] [--debug]` | build, then start it with a runner |
 | `flash [target] [--runner R] [--debug]` | build, then write it to flash without starting it |
+| `clippy [target] [crate...] [--debug] [-- args]` | check the application, or the named crates of the target, with clippy |
 | `test [crate...] [--target T] [-- args]` | build and run the tests of crates |
+| `clippy --tests [crate...] [-- args]` | check crates with their tests, for the host |
 
 Without a target, `build`, `run` and `flash` use the switched target, else
 `default_target`, else the only one. `switch` without one takes
@@ -72,6 +74,18 @@ test_targets = {
 ```
 
 What follows `--` goes to the test program: `devkit test devkit -- thread::`.
+
+## Clippy
+
+`devkit clippy` checks the application of the target with clippy, or the
+crates of the target that it is given, such as `devkit clippy pico soc_rp2040`.
+`devkit clippy --tests` checks crates with their tests on the host, for the
+test targets without a board, as `devkit test` builds them. What follows `--`
+goes to clippy: `devkit clippy -- -D warnings`.
+
+The crates that are checked are built as before; only those that are checked
+are clippy's, which keeps its output apart. A crate that has not changed is not
+checked again, and what clippy said about it is shown again.
 
 ## Runners
 
@@ -135,7 +149,7 @@ All are in the project, and none belong in git.
 | path | |
 |---|---|
 | `rust-project.json` | written by `switch`: the crates of the target as rust-analyzer sees them |
-| `target/devkit/<target>/<profile>/` | the build directory, with `devkit_config.rs` |
+| `target/devkit/<target>/<profile>/` | the build directory, with `devkit_config.rs`, and `clippy/` for what clippy checks |
 | `target/devkit/<target>/generated/` | [linker scripts](configuration.md#generated-files), of the application and the bootloader |
 | `target/devkit/test/<crate>/<test target>/` | the build directories of tests |
 | `target/devkit/index.json`, `switched` | the crates that the CLI found, and the switched target |

@@ -47,7 +47,11 @@ rec {
           (builtins.filter isCustom nightlyArchs));
       };
       toolchains = (pkgs.formats.toml { }).generate "devkit-toolchains.toml" {
-        nightly = { rustc = "${nightly}/bin/rustc"; rustdoc = "${nightly}/bin/rustdoc"; };
+        nightly = {
+          rustc = "${nightly}/bin/rustc";
+          rustdoc = "${nightly}/bin/rustdoc";
+          clippy-driver = "${nightly}/bin/clippy-driver";
+        };
       };
 
       # By path rather than on PATH, as some have the same name: several OpenOCDs.

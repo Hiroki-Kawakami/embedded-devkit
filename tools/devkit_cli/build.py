@@ -29,15 +29,19 @@ class Unit:
     # directories of its scripts, which dep-info leaves out.
     link: list = field(default_factory=list)
     link_dirs: list = field(default_factory=list)
+    # Checked by clippy rather than built.
+    lint: bool = False
 
     @property
     def links(self):
         """Whether it needs the full outputs of its dependencies, not just
         their metadata."""
-        return self.kind in ("bin", "test", "proc-macro")
+        return not self.lint and self.kind in ("bin", "test", "proc-macro")
 
     @property
     def output(self):
+        if self.lint:
+            return self.dep_info
         if self.kind in ("bin", "test"):
             return self.out / self.name
         if self.kind == "proc-macro":
@@ -57,15 +61,24 @@ class Unit:
     def stamp(self):
         return self.out / f"{self.name}.fingerprint"
 
+    @property
+    def diagnostics(self):
+        """What clippy said, shown again while the unit is fresh."""
+        return self.out / f"{self.name}.clippy"
+
 
 def crate_type(kind):
     return {"lib": "rlib", "bin": "bin", "proc-macro": "proc-macro", "test": "bin"}[kind]
 
 
-def command(rustc, unit):
-    args = [rustc, "--crate-name", unit.name, "--edition", EDITION, "--crate-type", crate_type(unit.kind),
+def command(rustc, unit, clippy=None):
+    program = clippy if unit.lint else rustc
+    args = [program, "--crate-name", unit.name, "--edition", EDITION, "--crate-type", crate_type(unit.kind),
             "--error-format=json", "--json=diagnostic-rendered-ansi,artifacts", "--out-dir", str(unit.out)]
-    args.append("--emit=dep-info,metadata,link" if unit.kind == "lib" else "--emit=dep-info,link")
+    if unit.lint:
+        args.append("--emit=dep-info,metadata")
+    else:
+        args.append("--emit=dep-info,metadata,link" if unit.kind == "lib" else "--emit=dep-info,link")
     if unit.kind == "test":
         args.append("--test")
     if unit.kind == "proc-macro":
@@ -126,9 +139,9 @@ def sources(unit):
     return files
 
 
-def fingerprint(rustc, unit, prints, hashes):
+def fingerprint(rustc, unit, prints, hashes, clippy):
     h = hashlib.sha256()
-    h.update("\0".join(command(rustc, unit)).encode())
+    h.update("\0".join(command(rustc, unit, clippy)).encode())
     for dep, _ in unit.deps:
         h.update(prints[dep].encode())
     files = sources(unit)
@@ -160,14 +173,15 @@ def order(root):
     return out
 
 
-def build(rustc, root, jobs=None):
-    """Builds `root` and its dependencies, and returns `root`'s output."""
+def build(rustc, root, jobs=None, clippy=None):
+    """Builds `root` and its dependencies, and returns `root`'s output. Units
+    to lint take `clippy`, the path of clippy-driver."""
     units = order(root)
     hashes = Hashes(root.out / "hashes.json")
     prints, dirty = {}, []
     for unit in units:
         unit.out.mkdir(parents=True, exist_ok=True)
-        print_ = fingerprint(rustc, unit, prints, hashes)
+        print_ = fingerprint(rustc, unit, prints, hashes, clippy)
         try:
             stored = unit.stamp.read_text()
         except OSError:
@@ -178,14 +192,16 @@ def build(rustc, root, jobs=None):
         prints[unit] = print_ if fresh else f"dirty:{unit.name}"
         if not fresh:
             dirty.append(unit)
+        elif unit.lint and unit.diagnostics.exists():
+            sys.stderr.write(unit.diagnostics.read_text())
     errors = []
     if dirty:
-        built, errors = run(rustc, dirty, jobs or os.cpu_count() or 4)
+        built, errors = run(rustc, dirty, jobs or os.cpu_count() or 4, clippy)
         # Those that were built are not built again after a failure elsewhere.
         for unit in dirty:
             if unit not in built:
                 continue
-            unit_print = fingerprint(rustc, unit, prints, hashes)
+            unit_print = fingerprint(rustc, unit, prints, hashes, clippy)
             if unit_print is not None:
                 unit.stamp.write_text(unit_print)
             prints[unit] = unit_print or f"dirty:{unit.name}"
@@ -195,9 +211,10 @@ def build(rustc, root, jobs=None):
     return root.output
 
 
-def run(rustc, units, jobs):
+def run(rustc, units, jobs, clippy):
     metadata = {u: threading.Event() for u in units}
     done = {u: threading.Event() for u in units}
+    said = {u: [] for u in units}
     failed = threading.Event()
     slots = threading.Semaphore(jobs)
     output = threading.Lock()
@@ -222,15 +239,18 @@ def run(rustc, units, jobs):
                 if failed.is_set():
                     return
                 with output:
-                    print(f"   compiling {unit.name}{' (host)' if unit.host else ''}", file=sys.stderr)
-                process = subprocess.Popen(command(rustc, unit), stderr=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                           text=True)
+                    verb = "checking" if unit.lint else "compiling"
+                    print(f"{verb:>12} {unit.name}{' (host)' if unit.host else ''}", file=sys.stderr)
+                process = subprocess.Popen(command(rustc, unit, clippy), stderr=subprocess.PIPE,
+                                           stdout=subprocess.DEVNULL, text=True)
                 for line in process.stderr:
                     report(unit, line, metadata)
                 if process.wait() != 0:
                     errors.append(unit.name)
                     failed.set()
                     return
+            if unit.lint:
+                unit.diagnostics.write_text("".join(said[unit]))
             metadata[unit].set()
             done[unit].set()
         except Exception as e:
@@ -247,6 +267,7 @@ def run(rustc, units, jobs):
         if message.get("emit") == "metadata":
             metadata[unit].set()
         elif message.get("$message_type") == "diagnostic" and message.get("rendered"):
+            said[unit].append(message["rendered"])
             with output:
                 sys.stderr.write(message["rendered"])
 

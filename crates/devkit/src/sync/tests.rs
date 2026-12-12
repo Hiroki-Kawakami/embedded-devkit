@@ -191,7 +191,7 @@ fn dropped_lock_future_passes_the_lock_on() {
     let (second_count, second) = counter();
     let guard = m.lock();
     let mut a = Box::pin(m.lock_async());
-    let mut b = Box::pin(m.lock_async());
+    let mut b = pin!(m.lock_async());
     assert!(a.as_mut().poll(&mut Context::from_waker(&first)).is_pending());
     assert!(b.as_mut().poll(&mut Context::from_waker(&second)).is_pending());
     thread::sleep(Duration::from_millis(3));
@@ -472,7 +472,7 @@ fn a_future_that_waits_gives_its_priority() {
     assert_eq!(priority_of(owner), 1);
 
     // Handed over, it inherits once it is polled.
-    let mut lock = Box::pin(m.lock_async());
+    let mut lock = pin!(m.lock_async());
     assert!(lock.as_mut().poll(&mut cx).is_pending());
     let (waiter, release_waiter, waiting) = lock_on_thread(&m, 5);
     wait_for_waiters(&m.raw, 2);
@@ -507,7 +507,7 @@ fn the_priority_is_given_back_after_waking() {
         let waker = Waker::from(record.clone());
         let guard = m.lock();
         set_priority(me, 7);
-        let mut lock = Box::pin(m.lock_async());
+        let mut lock = pin!(m.lock_async());
         assert!(lock.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
         set_priority(me, 1);
         assert_eq!(priority_of(me), 7);
@@ -745,7 +745,7 @@ fn a_dropped_receive_passes_its_value_on() {
     let (first_count, first) = counter();
     let (second_count, second) = counter();
     let mut a = Box::pin(rx.recv_async());
-    let mut b = Box::pin(rx.recv_async());
+    let mut b = pin!(rx.recv_async());
     assert!(a.as_mut().poll(&mut Context::from_waker(&first)).is_pending());
     assert!(b.as_mut().poll(&mut Context::from_waker(&second)).is_pending());
     tx.send(1).unwrap();
@@ -767,8 +767,8 @@ fn the_last_value_taken_ends_the_wait_of_others() {
     let (tx, rx) = channel(1);
     let (_, waker) = counter();
     let mut cx = Context::from_waker(&waker);
-    let mut a = Box::pin(rx.recv_async());
-    let mut b = Box::pin(rx.recv_async());
+    let mut a = pin!(rx.recv_async());
+    let mut b = pin!(rx.recv_async());
     assert!(a.as_mut().poll(&mut cx).is_pending() && b.as_mut().poll(&mut cx).is_pending());
     tx.send(1).unwrap();
     drop(tx);
@@ -802,7 +802,7 @@ fn a_dropped_take_passes_the_count_on() {
     let mut cx = Context::from_waker(&waker);
     let mut a = Box::pin(s.take_async());
     let mut b = Box::pin(s.take_async());
-    let mut c = Box::pin(s.take_async());
+    let mut c = pin!(s.take_async());
     assert!(a.as_mut().poll(&mut cx).is_pending() && b.as_mut().poll(&mut cx).is_pending());
     assert!(c.as_mut().poll(&mut cx).is_pending());
     assert!(s.give());
@@ -818,7 +818,7 @@ fn a_dropped_take_passes_the_count_on() {
     assert!(s.give() && s.give() && !s.give());
     drop(a);
     assert_eq!(s.count(), 1);
-    assert!(Box::pin(s.take_async()).as_mut().poll(&mut cx).is_ready());
+    assert!(pin!(s.take_async()).poll(&mut cx).is_ready());
 }
 
 #[test]

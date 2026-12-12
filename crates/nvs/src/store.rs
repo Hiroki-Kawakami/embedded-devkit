@@ -177,7 +177,7 @@ impl Store {
             return Err(Error::BlockSize);
         }
         let block_size = 1usize << log2;
-        if block_size % erase != 0 || size / block_size < MIN_BLOCKS {
+        if !block_size.is_multiple_of(erase) || size / block_size < MIN_BLOCKS {
             return Err(Error::BlockSize);
         }
 
@@ -246,7 +246,7 @@ impl Store {
     /// block.
     pub async fn format(flash: &'static SharedFlash, base: usize, size: usize, block_size: usize) -> Result<Store> {
         let erase = flash.erase_size();
-        if block_size % erase != 0
+        if !block_size.is_multiple_of(erase)
             || !block_size.is_power_of_two()
             || block_size > MAX_BLOCK
             || size / block_size < MIN_BLOCKS
@@ -397,7 +397,7 @@ impl Store {
             for r in records.by_ref() {
                 match r.kind {
                     RANGES if r.state == VALID => {
-                        for e in r.value.chunks_exact(RANGE_ENTRY) {
+                        for e in r.value.as_chunks::<RANGE_ENTRY>().0 {
                             let new = Range {
                                 depth: e[0],
                                 block: u16::from_le_bytes([e[2], e[3]]),

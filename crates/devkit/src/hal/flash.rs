@@ -192,7 +192,7 @@ impl SharedFlash {
     pub async fn erase(&self, offset: usize, len: usize) -> Result<()> {
         let range = self.check(offset, len)?;
         let sector = self.flash.erase_size();
-        if offset % sector != 0 || len % sector != 0 {
+        if !offset.is_multiple_of(sector) || !len.is_multiple_of(sector) {
             return Err(Error::InvalidArgument);
         }
         let _operation = self.operation.lock_async().await;

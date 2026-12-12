@@ -137,6 +137,7 @@ fn in_place(segment: &Segment, layout: &Layout) -> Result<bool, Error> {
 mod tests {
     use super::*;
 
+    #[allow(clippy::single_range_in_vec_init)]
     const LAYOUT: Layout = Layout {
         xip: &[0x1000..0x2000],
         ram: &[0x4000..0x8000],

@@ -24,11 +24,18 @@ project (the nearest devkit.ncl of an app):
                                    build, then write it to flash without
                                    starting it
 
+  clippy  [target] [crate...] [--debug] [-- args]
+                                   check the application, or the crates of the
+                                   target that are named, with clippy
+
 crates:
   test    [crate...] [--target T] [-- args]
                                    build and run the tests of the crates (all
                                    that have test_targets) for each of their
-                                   test targets, or for T"""
+                                   test targets, or for T
+  clippy  --tests [crate...] [-- args]
+                                   check the crates with their tests, for the
+                                   test targets without a board"""
 
 
 def take(args, flag, value=False):
@@ -79,6 +86,41 @@ def build_target(project, name, debug):
     return target, elf
 
 
+def split_args(rest):
+    """What comes before `--`, and what after."""
+    if "--" not in rest:
+        return rest, []
+    i = rest.index("--")
+    return rest[:i], rest[i + 1:]
+
+
+def crates_of(dir):
+    """The crates and the work directory, of the project if there is one."""
+    try:
+        project = Project.find(dir)
+        return project.index, project.work
+    except Error:
+        work = Path(dir).resolve() / "target" / "devkit"
+        return Index.load(work), work
+
+
+def clippy(dir, rest):
+    rest, args = split_args(rest)
+    tests, rest = take(rest, "--tests")
+    debug, rest = take(rest, "--debug")
+    if any(a.startswith("-") for a in rest):
+        raise Error("usage: devkit clippy [target] [crate...] [--debug] [-- args], "
+                    "or devkit clippy --tests [crate...] [-- args]")
+    if tests:
+        test.run(*crates_of(dir), rest, None, args, lint=True)
+        return 0
+    project = Project.find(dir)
+    name, crates = (rest[0], rest[1:]) if rest and rest[0] in project.app.targets else (None, rest)
+    target = Target(project, project.target(name))
+    target.lint("debug" if debug else "release", crates or [project.app.name], args)
+    return 0
+
+
 def execute(project, name, runner, debug, flash):
     target, elf = build_target(project, name, debug)
     soc = load_soc(target)
@@ -111,21 +153,14 @@ def run(args):
         name = one_target(rest, f"{command} [target] [--runner R] [--debug]")
         return execute(Project.find(dir), name, runner, debug, command == "flash")
     if command == "test":
-        test_args = []
-        if "--" in rest:
-            i = rest.index("--")
-            rest, test_args = rest[:i], rest[i + 1:]
+        rest, test_args = split_args(rest)
         only, rest = take(rest, "--target", value=True)
         if any(a.startswith("-") for a in rest):
             raise Error("usage: devkit test [crate...] [--target T] [-- args]")
-        try:
-            project = Project.find(dir)
-            work, index = project.work, project.index
-        except Error:
-            work = Path(dir).resolve() / "target" / "devkit"
-            index = Index.load(work)
-        test.run(index, work, rest, only, test_args)
+        test.run(*crates_of(dir), rest, only, test_args)
         return 0
+    if command == "clippy":
+        return clippy(dir, rest)
     if command in ("help", "-h", "--help"):
         print(USAGE)
         return 0

@@ -84,6 +84,14 @@ crates run on. Its tests cover what the scheduler decides and the waiting of
 locks, channels and executors, but not register switching or interrupt timing,
 which take a test on the hardware.
 
+Clippy checks the crates for a target, and on the host with their tests:
+
+```sh
+cd examples/hello
+devkit clippy pico devkit soc_rp2040 board_raspberrypi_pico
+devkit clippy --tests
+```
+
 The rules of the evaluation of `devkit.ncl` have tests of their own:
 
 ```sh
