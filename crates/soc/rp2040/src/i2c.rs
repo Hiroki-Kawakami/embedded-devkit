@@ -105,7 +105,7 @@ impl I2c {
         id.controller().init();
         let pull = if config.pull_up { Pull::Up } else { Pull::None };
         for pin in [&mut sda, &mut scl] {
-            pin.set_pull(pull);
+            pin.set_pull(pull)?;
             pin.set_function(Function::I2c);
         }
         interrupt.set_priority(config.priority);

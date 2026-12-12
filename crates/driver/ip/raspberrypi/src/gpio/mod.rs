@@ -7,20 +7,22 @@
  */
 
 mod regs;
+mod share;
+#[cfg(raspberrypi_gpio = "v0")]
+pub mod v0;
+#[cfg(raspberrypi_gpio = "v0")]
+use v0 as generation;
 #[cfg(raspberrypi_gpio = "v1")]
 pub mod v1;
 #[cfg(raspberrypi_gpio = "v1")]
 use v1 as generation;
-#[cfg(raspberrypi_gpio = "v2")]
-pub mod v2;
-#[cfg(raspberrypi_gpio = "v2")]
-use v2 as generation;
 
 use devkit::reg::{RW, Reg};
 
 use crate::AliasBits;
 pub use generation::MAX_PINS;
 use generation::regs::{IoBank, Pads, Sio};
+pub use share::Shares;
 
 /// Where the SoC has them.
 #[derive(Clone, Copy)]
@@ -82,12 +84,24 @@ impl Gpio {
         });
         self.io_bank.gpio_ctrl(pin).write(|w| w.set_funcsel(function));
         // Pads keep their state until this is cleared.
-        #[cfg(raspberrypi_gpio = "v2")]
+        #[cfg(raspberrypi_gpio = "v1")]
         self.pads.gpio(pin).clear_bits(|w| w.set_iso(true));
     }
 
     pub fn disconnect(self, pin: usize) {
         self.io_bank.gpio_ctrl(pin).write(|w| w.set_funcsel(FUNCTION_NONE));
+    }
+
+    /// Turns the pad's input on, for peripherals that read the pin whatever it
+    /// is connected to.
+    pub fn enable_input(self, pin: usize) {
+        self.pads.gpio(pin).modify(|w| w.set_ie(true));
+        #[cfg(raspberrypi_gpio = "v1")]
+        self.pads.gpio(pin).clear_bits(|w| w.set_iso(true));
+    }
+
+    pub fn disable_input(self, pin: usize) {
+        self.pads.gpio(pin).modify(|w| w.set_ie(false));
     }
 
     pub fn set_pull(self, pin: usize, pull: Pull) {

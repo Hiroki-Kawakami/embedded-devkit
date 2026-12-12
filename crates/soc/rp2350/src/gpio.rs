@@ -8,9 +8,9 @@ use core::ptr::null_mut;
 use devkit::claim::{Claim, Claims, InUse};
 use devkit::hal::gpio::{InputPin, OutputPin, SyncOutputPin, Trigger, WaitPin};
 use devkit::hal::{self, Error};
-use devkit::sync::{OnceLock, Signal};
+use devkit::sync::{OnceLock, Signal, Spinlock};
 pub use driver_raspberrypi::gpio::Pull;
-use driver_raspberrypi::gpio::{Gpio, Instance, Interrupt as PinInterrupt};
+use driver_raspberrypi::gpio::{Gpio, Instance, Interrupt as PinInterrupt, Shares};
 
 use crate::cores::core;
 use crate::interrupt::{Interrupt, Irq};
@@ -25,6 +25,7 @@ pub(crate) const GPIO: Gpio =
     unsafe { Gpio::new(Instance { io_bank: 0x4002_8000, pads: 0x4003_8000, sio: 0xd000_0000 }) };
 
 static CLAIMS: Claims<{ PIN_COUNT.div_ceil(32) }> = Claims::new();
+static SHARES: Spinlock<Shares<PIN_COUNT>> = Spinlock::new(Shares::new());
 static BANK_INTERRUPT: OnceLock<Interrupt> = OnceLock::new();
 static WAKE: [Signal<()>; PIN_COUNT] = [const { Signal::new() }; PIN_COUNT];
 
@@ -76,8 +77,19 @@ impl Pin {
         GPIO.connect(self.number, function as u32);
     }
 
-    pub fn set_pull(&mut self, pull: Pull) {
+    /// `InUse` if `Reader`s keep another pull.
+    pub fn set_pull(&mut self, pull: Pull) -> hal::Result<()> {
+        SHARES.with(|shares| shares.set_owner_pull(self.number, pull))?;
         GPIO.set_pull(self.number, pull);
+        Ok(())
+    }
+
+    /// Turns the pad's input off, as analog functions want. `InUse` while
+    /// `Reader`s have the pin, and they cannot until it is dropped.
+    pub fn disable_input(&mut self) -> hal::Result<()> {
+        SHARES.with(|shares| shares.turn_input_off(self.number))?;
+        GPIO.disable_input(self.number);
+        Ok(())
     }
 
     /// What the pad reads, whatever drives it.
@@ -99,6 +111,46 @@ impl Pin {
 impl Drop for Pin {
     fn drop(&mut self) {
         GPIO.disconnect(self.number);
+        SHARES.with(|shares| shares.release_owner(self.number));
+    }
+}
+
+/// A pin that is read without owning it, which its owner and any number of
+/// others may do, too. Its input stays on until this is dropped, whatever the
+/// pin is connected to.
+pub struct Reader {
+    number: usize,
+    pull: Option<Pull>,
+}
+
+impl Reader {
+    /// `InvalidArgument` if there is no such pin, `InUse` if its owner turned
+    /// the input off, or others keep another pull.
+    pub fn new(number: usize, pull: Option<Pull>) -> hal::Result<Self> {
+        if number >= PIN_COUNT {
+            return Err(Error::InvalidArgument);
+        }
+        SHARES.with(|shares| shares.add_reader(number, pull))?;
+        release_banks();
+        if let Some(pull) = pull {
+            GPIO.set_pull(number, pull);
+        }
+        GPIO.enable_input(number);
+        Ok(Self { number, pull })
+    }
+
+    pub fn number(&self) -> usize {
+        self.number
+    }
+
+    pub fn is_high(&self) -> bool {
+        GPIO.level(self.number)
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        SHARES.with(|shares| shares.remove_reader(self.number, self.pull));
     }
 }
 
@@ -162,7 +214,7 @@ impl Input {
     pub fn new(number: usize, pull: Pull) -> hal::Result<Self> {
         let mut pin = Pin::new(number)?;
         bank_interrupt()?;
-        pin.set_pull(pull);
+        pin.set_pull(pull)?;
         pin.set_output_enable(false);
         pin.set_function(Function::Sio);
         Ok(Self { pin })

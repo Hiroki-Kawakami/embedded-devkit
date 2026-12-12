@@ -16,14 +16,15 @@ bootloader and the runners are those of [`soc_rp2`](../rp2/README.md).
 | I2C | partly | see [I2C](#i2c); controller only, without DMA |
 | UART | partly | see [UART](#uart); no DMA, flow control or other formats than 8N1 |
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
-| PSRAM, DMA, SPI, PIO, HSTX, USB, ADC, PWM | no | |
+| PIO | yes | see [PIO](#pio); without DMA |
+| PSRAM, DMA, SPI, HSTX, USB, ADC, PWM | no | |
 | Non-secure state, TrustZone, security features | no | |
 | User mode, Hazard3's bit manipulation and code size extensions | no | |
 | Low-power modes | no | idle cores wait for interrupts (WFI) |
 
 `regs` defines the registers of the peripherals, including unsupported ones,
 but those of shared IPs: the crystal oscillator, the PLLs, the timers, the GPIO
-bank and the FIFOs between the cores are in
+bank, the FIFOs between the cores and the PIOs are in
 [`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md), the UARTs are
 PL011s of [`driver_arm`](../../driver/ip/arm/README.md), I2C DW_apb_i2cs of
 [`driver_synopsys`](../../driver/ip/synopsys/README.md). This crate gives them
@@ -163,6 +164,10 @@ no such pin, and with `InUse` if something else has it. It is connected to
 nothing until `set_function`, and after it is dropped. `set_function` also ends
 the isolation of the pad, which the pads have after a reset.
 
+`gpio::Reader`, and the pulls that pins and readers share, are as
+[those of the RP2040](../rp2040/README.md#registers-and-pins). A reader also ends
+the isolation of the pad.
+
 `regs` was generated from `RP2350.svd` of pico-sdk 2.3.1, taking only facts. For
 the peripherals that the bus has set and clear aliases
 for, `AliasBits`, of `driver_raspberrypi`, changes single bits through them,
@@ -216,3 +221,18 @@ are in assembly and in RAM, as nothing can run from the flash in between.
 Meanwhile, the other core waits in RAM, and only interrupts of priority 0 whose
 handlers are in RAM are handled, or none in debug builds. For them, `init()`
 copies the vector table of the Cortex-M33s to RAM with `xip`.
+
+## PIO
+
+PIO0, PIO1 and PIO2, of PIO version 1, are those of
+[`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md#pio), as
+[on the RP2040](../rp2040/README.md#pio), with `PioId::Pio2` and `Rp2350`, the
+`Chip`. Programs of both versions run here.
+
+- The state machines run from clk_sys, `sys_clock_hz`.
+- All 8 flags can interrupt the system. The interrupts are `Pio00` to `Pio21`,
+  with priority 1 of 0 to 15 by default.
+- With `qfn60`, the PIOs see GPIOs 0 to 29. With `qfn80`, a PIO sees GPIOs 0 to
+  31 or 16 to 47, whichever the pins of its first claim fit, 0 to 31 if both;
+  it keeps that window while it has state machines.
+- `rx_register` and `set_rx_register` read and write the RX FIFO's entries.

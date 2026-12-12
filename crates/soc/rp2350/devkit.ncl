@@ -33,8 +33,9 @@ fun devkit => devkit.soc {
     xosc_hz = devkit.int { range = [1000000, 15000000] },
   },
   config.driver_raspberrypi = {
-    gpio = devkit.fixed "v2",
-    timer = devkit.fixed "v2",
+    gpio = devkit.fixed "v1",
+    pio = devkit.fixed "v1",
+    timer = devkit.fixed "v1",
   },
   rustc.cfg.rp2350_package = devkit.options.self.package,
 }

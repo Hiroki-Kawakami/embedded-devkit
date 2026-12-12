@@ -38,8 +38,6 @@ pub mod otp_data_raw;
 #[rustfmt::skip]
 pub mod pads_qspi;
 #[rustfmt::skip]
-pub mod pio;
-#[rustfmt::skip]
 pub mod powman;
 #[rustfmt::skip]
 pub mod psm;
@@ -89,9 +87,6 @@ pub const IO_QSPI: io_qspi::IoQspi = unsafe { io_qspi::IoQspi::new(0x4003_0000) 
 pub const OTP_DATA: otp_data::OtpData = unsafe { otp_data::OtpData::new(0x4013_0000) };
 pub const OTP_DATA_RAW: otp_data_raw::OtpDataRaw = unsafe { otp_data_raw::OtpDataRaw::new(0x4013_4000) };
 pub const PADS_QSPI: pads_qspi::PadsQspi = unsafe { pads_qspi::PadsQspi::new(0x4004_0000) };
-pub const PIO0: pio::Pio = unsafe { pio::Pio::new(0x5020_0000) };
-pub const PIO1: pio::Pio = unsafe { pio::Pio::new(0x5030_0000) };
-pub const PIO2: pio::Pio = unsafe { pio::Pio::new(0x5040_0000) };
 pub const POWMAN: powman::Powman = unsafe { powman::Powman::new(0x4010_0000) };
 pub const PSM: psm::Psm = unsafe { psm::Psm::new(0x4001_8000) };
 pub const PWM: pwm::Pwm = unsafe { pwm::Pwm::new(0x400a_8000) };

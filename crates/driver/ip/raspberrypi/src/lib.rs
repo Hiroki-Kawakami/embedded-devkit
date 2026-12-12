@@ -8,9 +8,12 @@
 
 #![no_std]
 
+extern crate alloc;
+
 mod alias;
 pub mod fifo;
 pub mod gpio;
+pub mod pio;
 pub mod pll;
 pub mod timer;
 pub mod xosc;

@@ -116,7 +116,7 @@ impl Drop for Interrupt {
 pub const PRIORITIES: u32 = 4;
 pub(crate) const LOWEST_PRIORITY: u32 = PRIORITIES - 1;
 const TOP_PRIORITY: u32 = 0;
-const DEFAULT_PRIORITY: u32 = 1;
+pub(crate) const DEFAULT_PRIORITY: u32 = 1;
 const PRIORITY_SHIFT: u32 = 8 - PRIORITIES.ilog2();
 
 fn set_nvic_priority(irq: usize, priority: u32) {

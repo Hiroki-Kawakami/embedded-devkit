@@ -11,24 +11,28 @@ interrupts, and owns them; see [the shared IPs](../../../../docs/architecture.md
 | `timer` | the 64-bit microsecond timer and its four alarms |
 | `gpio` | the user GPIO bank: functions, pads, levels and interrupts of its pins |
 | `fifo` | the FIFOs between the two cores |
+| `pio` | PIO: programs assembled at build time, and state machines that run them |
 | `AliasBits` | the aliases of the bus that set or clear bits of a register in one write |
 
 ## Layout
 
 Each peripheral is a module with its registers in `regs.rs`, written by hand
-from the SVD files of pico-sdk, and only those that the driver uses; the header
-of the file names them. Nothing else here names a SoC. Where the registers of a
-peripheral differ between SoCs, the SoC chooses its version with a setting,
-which it fixes in its `devkit.ncl` ([configuration](../../../../docs/configuration.md)).
-The setting `gpio` becomes the cfg `raspberrypi_gpio`, and `timer` becomes
-`raspberrypi_timer`.
+from the SVD files of pico-sdk or the datasheets, and only those that the
+driver uses; the header of the file names them. Nothing else here names a SoC.
+Where the registers of a peripheral differ between SoCs, the SoC chooses its
+version with a setting, which it fixes in its `devkit.ncl`
+([configuration](../../../../docs/configuration.md)). The setting `gpio` becomes
+the cfg `raspberrypi_gpio`, `pio` becomes `raspberrypi_pio`, and `timer`
+becomes `raspberrypi_timer`.
 
 | setting | value | |
 |---|---|---|
-| `gpio` | `v1` | up to 30 pins, from `RP2040.svd` |
-| `gpio` | `v2` | up to 48 pins, with SIO's registers for pins from 32 on, and pads that stay isolated until they are connected, from `RP2350.svd` |
-| `timer` | `v1` | from `RP2040.svd` |
-| `timer` | `v2` | with the interrupt registers 8 bytes later, from `RP2350.svd` |
+| `gpio` | `v0` | up to 30 pins, from `RP2040.svd` |
+| `gpio` | `v1` | up to 48 pins, with SIO's registers for pins from 32 on, and pads that stay isolated until they are connected, from `RP2350.svd` |
+| `pio` | `v0` | PIO version 0, from the RP2040 datasheet |
+| `pio` | `v1` | PIO version 1, with its instructions, the RX FIFOs' registers, all flags as interrupts and `GPIOBASE`, from the RP2350 datasheet |
+| `timer` | `v0` | from `RP2040.svd` |
+| `timer` | `v1` | with the interrupt registers 8 bytes later, from `RP2350.svd` |
 
 `AliasBits` writes to the register's address plus `0x2000` to set bits, or plus
 `0x3000` to clear them, and leaves the other bits alone. It is for registers on
@@ -61,8 +65,176 @@ of an `Interrupt` for a core. `take_fired`, in the handler, turns off all bits
 of the pins that fired, as a level would fire again right away, clears their
 edges and reports each pin.
 
+All peripherals see the level of every pin whose input is on, whatever it is
+connected to. `enable_input` turns it on for readers that do not own the pin.
+`Shares` keeps, for the SoC, who uses a pin besides its owner: any number of
+readers, and the pull that they and the owner share. A reader that wants
+another pull than the others, or a pin whose owner turned its input off for
+analog use, is `InUse`.
+
 ## FIFOs
 
 `Fifo` is the calling core's view: words to the other core and from it. Writing
 to a full FIFO or reading an empty one sets an error flag, which raises the
 interrupt as words do until `clear_errors`.
+
+## PIO
+
+`pio!` assembles a program at build time into a `Program`, or a `Program<V1>`
+if it uses what PIO version 1 added. A `Builder` gives the first GPIO of each
+group of pins that the program uses, and `claim` finds a state machine, room in
+the instruction memory and the IRQ flags in one of the PIOs. The SoC's crate
+gives its PIOs, pins and interrupts as a `pio::Chip`, and exports these types
+for it, so applications use them as `soc::pio`.
+
+```rust
+use soc::pio::{self, Builder, Program, pio};
+
+const fn spi<const CPHA: bool>() -> Program {
+    pio! {
+        .side_set: low;
+        .out: low;
+        .in;
+        .osr left auto 8;
+        .isr left auto 8;
+        .wrap_target;
+        if CPHA {
+            out x, 1            side 0;
+            mov pins, x         side 1 [1];
+            in pins, 1          side 0;
+        } else {
+            out pins, 1         side 0 [1];
+            in pins, 1          side 1;
+        }
+        .wrap;
+    }
+}
+
+const SPI: Program = spi::<false>();
+
+let mut sm = Builder::new(&SPI).side_set_pin(2).out_pin(3).in_pin(4).frequency_hz(2_000_000).claim()?;
+sm.start();
+sm.put(0xa5 << 24).await;
+let byte = sm.get().await;
+```
+
+### Syntax
+
+Statements end with `;`, and comments are those of Rust. Instructions are those
+of pioasm, `nop` included, with `side v` and `[delay]` after them, in either
+order. A value is a literal, a name, or `{ expression }`: a Rust expression of
+constants, such as the parameters of a `const fn`, which the build evaluates. A
+value out of range, or anything else that the hardware cannot do, is a build
+error that names the statement and its line.
+
+- **Labels** are `name:`. A jump to something that is not a label is to an
+  offset in the program. `public name:` can be found with `PROGRAM.label("name")`,
+  for `Builder::start` and `StateMachine::jump`; a misspelled name in a `const`
+  is a build error.
+- **`if` and `for`** are Rust's, and the build unrolls them: `if c { } else { }`
+  keeps one branch, and `for i in a..b { }`, or `a..=b`, repeats its body. A
+  label in a loop is that of its own iteration, and the code around it does not
+  see it. `name[i]:` is a label with an index, which can be jumped to from
+  anywhere as `jmp name[{i + 1}]`. Loops cannot have `public` labels or `.irq`.
+
+| directive | |
+|---|---|
+| `.out`, `.set`, `.side_set`, `.in`, `.jmp` | pins; see below |
+| `.side_set opt pindirs;` | side-set that instructions may leave out, and that drives directions; either word alone |
+| `.gpio[n]: pull up;` | the pull of GPIO `n`, which `wait gpio` waits for, or `pull down` |
+| `.osr` and `.isr`, `[left\|right] [auto] [threshold]` | the shift: right, without autopull or autopush, and 32 if left out |
+| `.fifo txrx\|tx\|rx\|txput\|txget\|putget` | how the FIFOs are joined; the last three are of version 1 |
+| `.mov_status txfifo < n;`, `rxfifo < n;` or `irq [prev\|next] set f;` | what `mov x, status` reads; flags are of version 1 |
+| `.origin n;` | where it has to be loaded, for programs that jump to computed addresses |
+| `.wrap_target;`, `.wrap;` | the loop without a jump: from after the instruction before `.wrap` to the one after `.wrap_target`; the whole program by default |
+| `.irq name;`, `.irq public name;` | a name of an IRQ flag; see below |
+| `.word value;` | an instruction as it is, which is not relocated |
+
+Version 1 is needed by `mov rxfifo[..]`, `mov pindirs`, `wait jmppin`, `prev`
+and `next`, `.fifo` with put or get, and `.mov_status irq`, even in branches that
+are left out. A `Program<V1>` cannot be given to a `Builder` of a SoC of version
+0: that is a build error.
+
+### Pins
+
+`.out[range]: state [pull up|down];` declares pins of a group, by their position
+in it, which `[i]`, `[a..b]`, `[..b]`, `[a..=b]` or `[..=b]` give as Rust ranges
+do. Without `[...]`, the group has that one pin. The number of pins of a group is
+the end of its ranges. A program that writes OUT or SET pins, reads IN pins or
+has side-set has to declare them; positions beyond what a group has are build
+errors.
+
+| state | |
+|---|---|
+| `low`, `high` | an output from the start, of that level |
+| `float` | an input from the start, whose level is 0: for pins that the program drives by direction, such as open drain |
+| `extern` | only counted: the program leaves the pin to Rust |
+
+The output groups, `.out`, `.set` and `.side_set`, need a state. The claim takes
+their pins but those that are `extern`, sets their states, and connects them to
+the PIO. `.in` and `.jmp` have no state: their pins are only read, so the claim
+keeps their input on without connecting them, and any number of state machines,
+of any PIO, may read a pin that another drives. So are the GPIOs of `wait gpio`,
+which is the GPIO's number. A pull is shared by those that ask for the same
+one. `jmp pin` and `wait jmppin + n` without `.jmp` use the pins, which are not
+taken. Pins left to Rust are connected to `sm.function()` with the SoC's GPIO
+API.
+
+### IRQ flags
+
+A flag is a number, `irq 3`, which is used as it is, or a name of `.irq`, which
+gets a free flag when the program is loaded. A name used with `rel` gets the
+first of four flags. Names are the program's own, but programs claimed together
+by `claim_group` share those of the same name. Numbers are not taken, as
+programs may share them on purpose, but names do not get them. Flags of other
+PIOs, `prev` and `next`, are numbers. `public` names get flags that can
+interrupt the system, which `PROGRAM.irq("name")` finds for the `StateMachine`.
+
+### Claims
+
+`Builder::new(&PROGRAM)` takes the first GPIO of each group, `.out_pin`,
+`.set_pin`, `.side_set_pin`, `.in_pin` and `.jmp_pin`, as numbers of the SoC,
+and optionally `.pio(id)`, `.frequency_hz(hz)` or `.divider(int, frac)` (the
+later wins, 1 by default), `.start(label)`, and `.core(..)` and `.priority(..)`
+of the interrupt of its FIFOs and flags. `claim` returns a stopped
+`StateMachine`, whose initial states are set; `start` runs it.
+
+- A program that is loaded in the PIO already is shared. Others go into the
+  smallest gap that fits them, at its end, or at their `.origin`. Programs are
+  not moved to make room.
+- A PIO sees 32 GPIOs from its window, which the SoC may let move; all pins of a
+  claim have to be in one window. Groups wrap around within it.
+- The interrupts of a PIO are two lines; state machines of the same core and
+  priority share one.
+- `claim_group([...])` puts all of its builders in one PIO, or fails for all.
+  `start_in_sync([&mut a, &mut b])` starts machines of one PIO at once, with
+  their clock dividers in step.
+- It fails with `InvalidArgument` if a builder does not give the first pin of
+  exactly the groups that the program has, if the pins fit no window, or for a
+  divider out of range, and with `InUse` if no PIO has room, or a pin or a pull
+  is taken.
+
+### State machines
+
+| | |
+|---|---|
+| `start`, `stop`, `restart` | `restart` clears the shift counts, the ISR, delays and waits |
+| `try_put`, `put`, `write` | to the TX FIFO; `put` and `write` wait for room |
+| `try_get`, `get`, `read` | from the RX FIFO; `get` and `read` wait for words |
+| `fifos()` | `Tx` and `Rx`, to use both at once, as in `join!` |
+| `wait_irq`, `take_irq` | wait for a `public` flag; `take_irq` clears it then |
+| `clear_irq`, `force_irq` | a machine that waits after `irq wait` goes on when the flag is cleared |
+| `exec(pio_instr!(...))` | runs an instruction, whose side-set and delay are encoded for this program; a jump is to an address |
+| `address(label)`, `jump(label)` | `address` is for jumps that the program takes from data |
+| `set_pins`, `set_pindirs` | levels or directions of any GPIOs of the window, as bit masks of GPIO numbers |
+| `set_divider`, `set_frequency_hz` | as those of the `Builder` |
+| `rx_register`, `set_rx_register` | the RX FIFO's entries, with `.fifo txput` or `txget`; version 1 |
+| `pio()`, `function()` | the PIO it is in, and what its pins are connected to |
+
+Waits turn on the interrupt of their source, which the handler turns off again
+before it wakes them; the copying is done by the future. `jump`, `set_pins` and
+`set_pindirs` change the pin mapping of the machine while they run: use them
+while it is stopped. Dropping a `StateMachine` stops it, turns its output pins
+to inputs and lets them go, and frees what it took; it must be done in a
+thread. A machine should not `wait 1 irq` for a flag that the system waits for
+too, as the datasheets warn.

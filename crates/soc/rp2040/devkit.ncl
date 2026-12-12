@@ -33,8 +33,9 @@ fun devkit => devkit.soc {
     xosc_hz = devkit.int { range = [1000000, 15000000] },
   },
   config.driver_raspberrypi = {
-    gpio = devkit.fixed "v1",
-    timer = devkit.fixed "v1",
+    gpio = devkit.fixed "v0",
+    pio = devkit.fixed "v0",
+    timer = devkit.fixed "v0",
   },
   rustc.cfg.rp2040_flash_type = devkit.options.self.flash_type,
 }

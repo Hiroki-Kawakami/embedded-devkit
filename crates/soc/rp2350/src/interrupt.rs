@@ -27,7 +27,7 @@ const WORDS: usize = COUNT.div_ceil(32);
 pub const PRIORITIES: u32 = 16;
 pub(crate) const LOWEST_PRIORITY: u32 = PRIORITIES - 1;
 const TOP_PRIORITY: u32 = 0;
-const DEFAULT_PRIORITY: u32 = 1;
+pub(crate) const DEFAULT_PRIORITY: u32 = 1;
 
 /// The interrupt that makes a trap for the arch to switch threads in, on each
 /// core. It has no handler.

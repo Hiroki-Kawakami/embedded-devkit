@@ -18,6 +18,7 @@ pub mod i2c;
 pub mod interrupt;
 #[cfg(devkit_arch = "armv8m")]
 mod nvic;
+pub mod pio;
 mod platform;
 #[cfg(devkit_arch = "rv32imac")]
 mod pmp;

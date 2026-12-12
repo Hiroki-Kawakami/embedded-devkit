@@ -20,8 +20,6 @@ pub mod irq;
 #[rustfmt::skip]
 pub mod pads_qspi;
 #[rustfmt::skip]
-pub mod pio;
-#[rustfmt::skip]
 pub mod ppb;
 #[rustfmt::skip]
 pub mod psm;
@@ -58,8 +56,6 @@ pub const CLOCKS: clocks::Clocks = unsafe { clocks::Clocks::new(0x4000_8000) };
 pub const DMA: dma::Dma = unsafe { dma::Dma::new(0x5000_0000) };
 pub const IO_QSPI: io_qspi::IoQspi = unsafe { io_qspi::IoQspi::new(0x4001_8000) };
 pub const PADS_QSPI: pads_qspi::PadsQspi = unsafe { pads_qspi::PadsQspi::new(0x4002_0000) };
-pub const PIO0: pio::Pio = unsafe { pio::Pio::new(0x5020_0000) };
-pub const PIO1: pio::Pio = unsafe { pio::Pio::new(0x5030_0000) };
 pub const PPB: ppb::Ppb = unsafe { ppb::Ppb::new(0xe000_0000) };
 pub const PSM: psm::Psm = unsafe { psm::Psm::new(0x4001_0000) };
 pub const PWM: pwm::Pwm = unsafe { pwm::Pwm::new(0x4005_0000) };

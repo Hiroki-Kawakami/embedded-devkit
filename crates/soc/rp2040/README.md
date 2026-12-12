@@ -15,12 +15,13 @@ bootloader and the runners are those of [`soc_rp2`](../rp2/README.md).
 | I2C | partly | see [I2C](#i2c); controller only, without DMA |
 | UART | partly | see [UART](#uart); no DMA, flow control or other formats than 8N1 |
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
-| DMA, SPI, PIO, USB, ADC, PWM, RTC | no | |
+| PIO | yes | see [PIO](#pio); without DMA |
+| DMA, SPI, USB, ADC, PWM, RTC | no | |
 | Low-power modes | no | idle cores wait for interrupts (WFI) |
 
 `regs` defines the registers of all peripherals, including unsupported ones,
 but those of shared IPs: the crystal oscillator, the PLLs, the timer, the GPIO
-bank and the FIFOs between the cores are in
+bank, the FIFOs between the cores and the PIOs are in
 [`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md), the UARTs are
 PL011s of [`driver_arm`](../../driver/ip/arm/README.md), I2C and the SSI of the
 flash DW_apb_i2cs and a DW_apb_ssi of
@@ -130,6 +131,13 @@ call with `arg` on that core until the `Interrupt` is dropped.
 such pin, and with `InUse` if something else has it. It is connected to nothing
 until `set_function`, and after it is dropped. `set_function` also ends the
 overrides of the IO bank for the pin.
+
+`gpio::Reader::new(number, pull)` reads a pin without owning it, as the PIOs do
+with pins that they only read: any number of readers, and the pin's owner, can
+have it, and its input stays on while they do. `set_pull` of a `Pin` and the
+pull of a `Reader` are shared: one that differs from what others keep fails with
+`InUse`. So do readers of a pin whose owner turned its input off with
+`disable_input`, for analog use, and that call while there are readers.
 
 `regs` was generated from `RP2040.svd` of pico-sdk 2.3.1, taking only facts. For
 the peripherals that the bus has set and clear aliases
@@ -243,6 +251,32 @@ Meanwhile, the other core waits in RAM, and only interrupts of priority 0 whose
 handlers are in RAM are handled, or none in debug builds. For them, `init()`
 copies the vector table to RAM with `xip`. The others wait for one sector or
 page at a time; see [Measurements](#flash-1).
+
+## PIO
+
+```rust
+use soc::pio::{Builder, PioId, Program, pio};
+
+let mut sm = Builder::new(&PROGRAM).out_pin(2).pio(PioId::Pio1).claim()?;
+sm.start();
+```
+
+PIO0 and PIO1, of PIO version 0, are those of
+[`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md#pio), which has the
+syntax of `pio!` and what a `StateMachine` does. `pio` exports them for this
+SoC: `Builder`, `StateMachine`, `Tx`, `Rx`, `claim_group`, `start_in_sync`,
+`PioId`, and `Rp2040`, the `Chip`.
+
+- The state machines run from clk_sys, `sys_clock_hz`.
+- They see GPIOs 0 to 29. Flags 0 to 3 can interrupt the system, so `public`
+  names get those.
+- The interrupts are `Pio00` to `Pio11`, which claims take when they first need
+  them, with the `core` and `priority` of their `Builder`, or the calling core
+  and priority 1. A PIO fails with `InUse` once both of its lines have other
+  settings.
+- A PIO is reset when it is first claimed.
+
+Version 1 programs, `Program<V1>`, are build errors here.
 
 ## Measurements
 

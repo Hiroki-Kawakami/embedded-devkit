@@ -112,6 +112,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_evaluate.py
 | [`arch_rv32imac`](crates/arch/rv32imac/README.md) | RV32IMAC |
 | [`arch_rv32imafc`](crates/arch/rv32imafc/README.md) | RV32IMAFC |
 | [`driver_raspberrypi`](crates/driver/ip/raspberrypi/README.md) | peripherals that Raspberry Pi designs and its SoCs share |
+| [`driver_raspberrypi_macros`](crates/driver/ip/raspberrypi/macros/README.md) | the PIO assembler's macros |
 | [`driver_espressif`](crates/driver/ip/espressif/README.md) | peripherals that Espressif designs and its SoCs share |
 | [`driver_arm`](crates/driver/ip/arm/README.md) | peripherals that Arm designs and SoC vendors license |
 | [`driver_synopsys`](crates/driver/ip/synopsys/README.md) | peripherals of Synopsys' DesignWare that SoC vendors license |
