@@ -20,6 +20,9 @@ pub trait DeviceClass: Sized + 'static {
     type Info: 'static;
 
     fn info(driver: &Self::Dyn) -> &Self::Info;
+
+    /// The driver as it was registered.
+    fn as_any(driver: &Self::Dyn) -> &dyn Any;
 }
 
 pub(crate) type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -34,6 +37,13 @@ pub(crate) trait Cast<T>: DeviceClass {
 /// Given at registration, and not to another device after.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct DeviceId(u16);
+
+#[cfg(test)]
+impl DeviceId {
+    pub(crate) fn for_test(id: u16) -> Self {
+        Self(id)
+    }
+}
 
 pub(crate) struct Entry<C, T: ?Sized> {
     id: DeviceId,
@@ -103,6 +113,11 @@ impl<C: DeviceClass> Device<C> {
 
     pub fn info(&self) -> &C::Info {
         C::info(&self.0.driver)
+    }
+
+    /// The driver, if it is a `T`: for what only that driver has.
+    pub fn downcast_ref<T: 'static>(&self) -> Option<&T> {
+        C::as_any(&self.0.driver).downcast_ref()
     }
 
     pub(crate) fn driver(&self) -> &C::Dyn {

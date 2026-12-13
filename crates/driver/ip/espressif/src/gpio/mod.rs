@@ -114,6 +114,11 @@ impl Gpio {
         });
     }
 
+    /// From 0, the weakest, to 3.
+    pub fn set_drive_strength(&self, pin: usize, strength: u32) {
+        self.io_mux.gpio(pin).modify(|w| w.set_fun_drv(strength.min(3)));
+    }
+
     /// Drives the pin only low, as I2C needs.
     pub fn set_open_drain(&self, pin: usize, open_drain: bool) {
         self.gpio.pin(pin).modify(|w| w.set_pin_pad_driver(open_drain));

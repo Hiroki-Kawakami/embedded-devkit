@@ -9,6 +9,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::any::Any;
 use core::future::Future;
 use core::pin::Pin;
 
@@ -107,6 +108,8 @@ pub trait Driver: Send + Sync + 'static {
 pub trait DynDriver: Send + Sync {
     fn info(&self) -> &Info;
 
+    fn as_any(&self) -> &dyn Any;
+
     fn samples(&self) -> &Samples;
 
     fn run(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
@@ -120,6 +123,10 @@ struct Bound<T> {
 impl<T: Driver> DynDriver for Bound<T> {
     fn info(&self) -> &Info {
         self.driver.info()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        &self.driver
     }
 
     fn samples(&self) -> &Samples {
@@ -195,6 +202,10 @@ impl DeviceClass for TouchClass {
 
     fn info(driver: &Self::Dyn) -> &Info {
         driver.info()
+    }
+
+    fn as_any(driver: &Self::Dyn) -> &dyn Any {
+        driver.as_any()
     }
 }
 

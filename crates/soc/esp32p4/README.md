@@ -31,13 +31,14 @@ addresses, clocks, pins and interrupts.
 | LDOs | yes | see [LDOs](#ldos); VO1 to VO4 |
 | LEDC | partly | see [LEDC](#ledc); PWM outputs from the crystal, without fades |
 | MIPI DSI | partly | see [MIPI DSI](#mipi-dsi); video from memory in burst mode, and DCS commands |
+| SD/MMC | partly | see [SD/MMC](#sdmmc); two slots of one or four data lines, up to 40 MHz |
 | LP core, LP memory | no | |
 | DMA of other peripherals, SPI, MIPI CSI, PPA, JPEG, H.264 and others | no | |
 | Low-power modes | no | an idle core waits for interrupts (WFI) |
 
 `regs` defines the registers of the peripherals that this crate controls itself
 or does not support yet, of the revision of the target, in `regs/v1/`; those of
-`driver_espressif` are there, and those of `driver_synopsys` are not. GPIO, I2C, LEDC and MIPI DSI implement the traits of
+`driver_espressif` are there, and those of `driver_synopsys` are not. GPIO, I2C, LEDC, MIPI DSI and SD/MMC implement the traits of
 [the HAL](../../devkit/README.md#hal); the rest of the APIs here are specific to
 this SoC and may change.
 
@@ -327,6 +328,37 @@ On the Tab5, video streamed at 61 frames per second with the ILI9881C at 75 MHz,
 56 with the ST7121 at 77 MHz and 60 with the ST7123 at 74 MHz, in RGB565 and
 RGB888, after power-on and after resets, with panels that reported their power
 mode back over the link as on and out of sleep.
+
+## SD/MMC
+
+```rust
+let pins = Pins { clk: 12, cmd: 13, data: [11, 10, 9, 8] };
+let host = SharedHost::new(Sdmmc::new(&Config { slot0: false, slot1: Some(pins), pull_up: true })?);
+let card = sdio::Card::init(host, sdmmc::Config { slot: 1, width: Width::Four, frequency_hz: 40_000_000 }).await?;
+```
+
+`sdmmc::Sdmmc` is a host of [the HAL](../../devkit/README.md#hal), set up as
+ESP-IDF's `sd_host_sdmmc` does it. The controller is the DW_mshc of
+[`driver_synopsys`](../../driver/ip/synopsys/README.md#mobile-storage-host);
+this crate clocks it, routes its pins and gives it its descriptors.
+
+- **Slots.** Slot 0 is on its pins of the IO MUX, GPIO43 (CLK), GPIO44 (CMD) and
+  GPIO39 to GPIO42 (DAT0 to DAT3), at the strongest drive; slot 1 is on any
+  pins, through the GPIO matrix. Both have one or four data lines; eight, the
+  switch to 1.8 V and the clocks of UHS-I are not supported yet, nor are card
+  detection and write protection: a card is taken to be there, and writable.
+- **Clocks.** The controller runs at 40 MHz from the 160 MHz PLL, and each slot
+  divides it for its card, so that the slots do not change each other's clock:
+  40 MHz, 20 MHz, and from there down by even dividers, to 400 kHz for cards
+  that start. A command sets the divider and the width of its slot when they
+  change.
+- **Data.** Buffers are of internal memory or PSRAM that the DMA reaches, of up
+  to 64 KB, through 16 descriptors in internal memory that are written through
+  its address without the cache. Transfers of 4 KB and more wait for the
+  interrupt; shorter ones, and commands, poll, as they end before the
+  interrupt would wake a thread.
+- **SDIO interrupts.** `CardInterrupt::wait` returns at once while DAT1 is low,
+  and otherwise waits for the interrupt of its falling edge.
 
 ## Registers
 

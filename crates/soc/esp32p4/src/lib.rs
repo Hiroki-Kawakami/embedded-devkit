@@ -28,6 +28,7 @@ mod psram;
 mod regi2c;
 pub mod regs;
 mod rom;
+pub mod sdmmc;
 mod sync;
 mod time;
 pub mod uart;

@@ -5,6 +5,7 @@
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
+use core::any::Any;
 use core::fmt::{self, Arguments, Write};
 
 use super::registry::{self, Cast, Entry, Task};
@@ -16,7 +17,7 @@ use crate::thread;
 pub struct Info {}
 
 /// A port that sends bytes as they are.
-pub trait Driver: Send + Sync + 'static {
+pub trait Driver: Any + Send + Sync {
     fn info(&self) -> &Info;
 
     /// From a thread, one at a time. Returns once `bytes` are taken, waiting
@@ -56,6 +57,10 @@ impl DeviceClass for SerialClass {
 
     fn info(port: &Self::Dyn) -> &Info {
         port.driver.info()
+    }
+
+    fn as_any(port: &Self::Dyn) -> &dyn Any {
+        &port.driver
     }
 }
 

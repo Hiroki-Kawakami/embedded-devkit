@@ -78,15 +78,18 @@ impl Systimer {
     #[code(kernel)]
     fn ticks(self) -> u64 {
         // Another context may take a snapshot between reading the halves: the low
-        // half is read again until it is the same.
+        // half is read again until it is the same. Without a new snapshot, as
+        // cores that each took one again would keep spoiling each other's.
+        self.regs.unit_op(0).write(|w| w.set_timer_unit_update(true));
+        while !self.regs.unit_op(0).read().timer_unit_value_valid() {}
+        let mut low = self.regs.unit_value_lo(0).read().timer_unit_value_lo();
         loop {
-            self.regs.unit_op(0).write(|w| w.set_timer_unit_update(true));
-            while !self.regs.unit_op(0).read().timer_unit_value_valid() {}
-            let low = self.regs.unit_value_lo(0).read().timer_unit_value_lo();
             let high = self.regs.unit_value_hi(0).read().timer_unit_value_hi();
-            if self.regs.unit_value_lo(0).read().timer_unit_value_lo() == low {
+            let again = self.regs.unit_value_lo(0).read().timer_unit_value_lo();
+            if again == low {
                 return (high as u64) << 32 | low as u64;
             }
+            low = again;
         }
     }
 }

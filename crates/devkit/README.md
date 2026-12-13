@@ -298,6 +298,18 @@ board makes the concrete types and hands them to the drivers.
   whole transfers of packets, one at a time per endpoint, from any task. They
   end with `Closed` while the endpoint is not open, such as after a reset. The
   stack on top is [`usb_device`](../usb_device/README.md).
+- **SD buses.** An `sdmmc::Host` runs a `Command` on one of its slots, with
+  the slot's `Config`: its width and frequency, which it sets up for each
+  command, as slots may share a clock. Data moves in a `Buffer`, which the
+  host's `Layout` allocates, or `Buffer::from_box` takes from memory allocated
+  as the layout asks. The transfer owns it and gives it back however it ends:
+  a future that is forgotten keeps it, so DMA never writes memory that was
+  freed. `card_interrupt` waits for an SDIO card's
+  interrupt without the host, while other commands run. `sdmmc::SharedHost`
+  lets slots share a host, each as an `sdmmc::Slot`. `sdio::Card` brings an SDIO
+  card up on a slot, from 400 kHz on one data line to the width and frequency
+  of its `Config`, with high speed above 25 MHz, and reads and writes its
+  registers and its functions' data.
 - **Dropping a future** stops what it does. Nothing touches its buffers after
   that, and the next call starts on hardware that is ready, or fails. An I2C
   transaction's buffers are not touched once its future is forgotten instead,

@@ -10,10 +10,12 @@ mod error;
 mod grid;
 pub mod input;
 pub mod led;
+pub mod netif;
 mod registry;
 pub mod serial;
 mod service;
 pub mod touch;
+pub mod wireless;
 
 pub use error::{Error, Result};
 pub use grid::{Grid, Position};

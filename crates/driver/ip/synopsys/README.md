@@ -10,6 +10,7 @@ and interrupts, and owns them; see [the shared IPs](../../../../docs/architectur
 | `dw_apb_ssi` | the SSI, as an SPI master by polling |
 | `dw_axi_dmac` | the AXI DMA controller: one block from memory to a peripheral |
 | `dw_mipi_dsi` | the MIPI DSI host and its PHY: commands and video |
+| `dw_mshc` | the mobile storage host: SD commands and their data by its internal DMA |
 
 ## Layout
 
@@ -45,6 +46,28 @@ handshake, through a linked list item that the SoC places where the DMAC can rea
 it and the CPU can write it without the caches. `start` rewrites the item for the
 next block, `take_done` tells whether a block ended, from the channel's
 interrupt, and `abort` stops it. Channels are numbered from 1.
+
+## Mobile storage host
+
+`Controller` has the registers, a `Signal` for commands and one for the SDIO
+interrupt of each slot, which its handler, `handler`, wakes. The SoC resets and
+clocks it, sets the divider of each slot's card clock with `set_clock` after the
+clock it gives the controller, and its width with `set_width`. Slot `n` uses
+divider `n`, and its clock stops between commands.
+
+`command` runs one command, with data in memory that does not share cache lines,
+which it writes back or invalidates. The data goes through descriptors of up to
+4 KB that the SoC places where the controller reads them and the CPU writes them
+without the caches. The DMA stays on between commands, and tells that it is
+done by handing the last descriptor back; IDSTS does not tell it while its
+interrupts are off. `command` polls for the end unless the data asks for the
+interrupt, and reads the time only once every 4096 polls. After an error of a
+command with data, or when the future of one is dropped, it stops the DMA and
+resets the FIFO and the DMA.
+
+`wait_card_interrupt` waits for the edge of an SDIO interrupt after
+`clear_card_interrupt`; a card that already holds DAT1 low makes no edge, which
+the SoC checks on the pin.
 
 ## MIPI DSI
 

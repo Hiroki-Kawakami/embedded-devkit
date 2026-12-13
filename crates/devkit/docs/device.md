@@ -11,6 +11,8 @@ by which driver or how many there are.
 | `serial` | ports that send bytes, such as UARTs and USB serial ports |
 | `display` | screens that show layers of pixels from buffers in memory |
 | `touch` | touch panels and pads, which report where fingers are |
+| `netif` | network interfaces, which send and receive frames |
+| `wireless` | radio modules and chips, with the wireless protocols that each has |
 
 ## Devices
 
@@ -24,10 +26,11 @@ same for all kinds:
 | `find(cond)` | the devices whose `Info` `cond` is true for, in the order of registration |
 | `first()` | the first one registered |
 | `id()` | a `DeviceId`, not given to another device after |
+| `downcast_ref::<T>()` | the driver, if it is a `T`: for what only that driver has |
 
 Handles are clones of one entry, which holds the driver itself. Registered
 devices stay for good. Errors are `InvalidArgument`, `Unsupported`, `NoMemory`,
-and `Hardware` with the HAL's error.
+`InUse`, and `Hardware` with the HAL's error.
 
 `start(Config)` starts a thread for the drivers, with priority 5 and 4 KB of
 stack by default; on the host, too. `devkit::entry!` calls it with the defaults
@@ -216,6 +219,58 @@ A driver has `info` and `run`, which reads the chip and reports each sample with
 `Samples::emit`, with the time it was read. When it reads is up to the driver,
 as its chip tells of new samples, and how it learns of them, by an interrupt or
 by polling, is the driver's type.
+
+## Network interfaces
+
+A network interface sends and receives frames, whose `Medium` is Ethernet or
+IP, of payloads up to the `mtu` of its `Info`. `mac` is the address of an
+Ethernet interface, once the driver knows it.
+
+One `Receiver` at a time, usually a network stack, gets what it receives:
+`attach` returns `InUse` while another is attached, and the `Attachment` it
+returns detaches it when dropped. The receiver hears whether the link is up as
+it attaches, and of each change after. It gets each frame as a `Frame`, in
+memory of the driver until the frame is dropped, on the driver's thread, which
+it must not hold up. `transmit` copies a frame and does not wait: it fails with
+`Busy` while the driver has no room, until the receiver hears
+`transmit_ready`, and with `Down` while the link is down.
+
+### Drivers
+
+A driver has `info`, `mac`, `transmit`, and `attach`, which is called once as
+the device is registered with the `Frames` it reports to: `deliver`, `set_up`
+and `transmit_ready`, from any thread. The device forwards them to the receiver,
+so that drivers do not depend on who uses them.
+
+## Wireless
+
+A wireless device is a radio module or chip, with the protocols it has: its
+`Info` has Wi-Fi if it has it. What is not about a protocol, such as the
+firmware of a module, is the driver's, and reached through its type.
+
+### Wi-Fi
+
+```rust
+let wifi = Wifi::first().unwrap();
+wifi.start().await?;
+let networks = wifi.scan().await?;
+wifi.connect(&StationConfig::new("ssid", "password")).await?;
+let station = wifi.station().unwrap();
+```
+
+`wifi::Info` has the network interface of the station, as a `DeviceId`, and the
+`Modes`, `Bands` and `Securities` the radio has. The radio is `Stopped` until
+`start`. `connect` returns once it joined the network, or with how it failed,
+leaving the network it is in first; `disconnect` leaves it. The station's
+network interface is up while it is `Connected`. `Wifi::subscribe` calls back
+with each change of `State`, as `Input::subscribe` does, on the drivers' thread.
+Handles carry out one operation of a device at a time.
+
+A driver of a device with Wi-Fi returns a `wifi::Driver` from `wifi`. Handles
+call its operations one at a time, and only `start` and `set_power_save` while
+it is stopped. `connect` only asks: the driver reports joining and leaving
+through the `Events` that `attach` gets, from a thread, and the device ignores
+them while the radio is stopped.
 
 ## Tests
 

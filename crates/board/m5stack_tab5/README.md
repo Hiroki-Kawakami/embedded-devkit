@@ -18,6 +18,8 @@ That of [`generic_esp32p4`](../generic_esp32p4/README.md#console).
 | GPIO22 | the backlight, by PWM |
 | GPIO23 | the interrupt of the touch controller |
 | GPIO24, GPIO25 | USB |
+| GPIO12, GPIO13, GPIO11 to GPIO8 | CLK, CMD and DAT0 to DAT3 of the ESP32-C6, on slot 1 of the SD/MMC host |
+| GPIO15 | EN of the ESP32-C6, low in reset |
 | LDO VO3 | the PHY of MIPI DSI, at 2.5 V |
 
 | IO expander 0x43 | | IO expander 0x44 | |
@@ -35,8 +37,13 @@ The other pins are inputs.
 ## Devices
 
 `init` moves the console to a [device](../../devkit/docs/device.md), sets up the
-IO expanders, resets the LCD and the touch panel, and registers the display and
-the touch panel.
+IO expanders, resets the LCD and the touch panel, and registers the display, the
+touch panel and the Wi-Fi of the ESP32-C6 with its station's network interface.
+
+The ESP32-C6 is [`driver_esp_hosted`](../../driver/device/esp_hosted/README.md),
+on four data lines at 40 MHz with the internal pull-ups. The second IO expander
+powers it, and GPIO15 holds it in reset until its Wi-Fi starts. Its firmware
+has to speak esp-hosted 2.12.
 
 The LCD is one of three, told apart by the touch panel that comes with it:
 

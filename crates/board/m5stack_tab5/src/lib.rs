@@ -14,12 +14,16 @@ use alloc::sync::Arc;
 pub use board_generic_esp32p4::{init_bootloader, init_early};
 use devkit::device;
 use devkit::device::display::{Display, Size};
+use devkit::device::netif::Netif;
 use devkit::device::touch::{Axis, ChipAxis, Mapping, Touch};
+use devkit::device::wireless::Wireless;
 use devkit::executor::{join, sleep};
 use devkit::hal::gpio::OutputPin;
 use devkit::hal::i2c::{Address, Config as I2cConfig, Device, SharedBus};
+use devkit::hal::sdmmc::{Config as SlotConfig, SharedHost, Width};
 use devkit::hal::{self, Error};
 use devkit::time::Duration;
+use driver_esp_hosted::EspHosted;
 use driver_gt911::Gt911;
 use driver_ili9881c::Ili9881c;
 use driver_mipi_dsi_display::{MipiDsiDisplay, Panel};
@@ -31,6 +35,7 @@ use soc_esp32p4::i2c::{Config as BusConfig, I2c};
 use soc_esp32p4::ldo::Ldo;
 use soc_esp32p4::ledc::{Config as PwmConfig, Pwm};
 use soc_esp32p4::mipi_dsi::Dsi;
+use soc_esp32p4::sdmmc::{Config as SdmmcConfig, Pins, Sdmmc};
 
 type Bus = Arc<SharedBus<I2c>>;
 
@@ -51,6 +56,10 @@ const BACKLIGHT: PwmConfig = PwmConfig { pin: 22, frequency_hz: 5000, bits: 12 }
 // on: below this duty, at 5 kHz, it gets no dimmer.
 const BACKLIGHT_MIN_DUTY: u32 = 1300;
 
+const C6_PINS: Pins = Pins { clk: 12, cmd: 13, data: [11, 10, 9, 8] };
+const C6_SLOT: SlotConfig = SlotConfig { slot: 1, width: Width::Four, frequency_hz: 40_000_000 };
+const C6_RESET: usize = 15;
+
 /// Awaited by `devkit::entry!` before the application's `main`.
 pub async fn init() {
     board_generic_esp32p4::init().await;
@@ -68,6 +77,9 @@ pub async fn init() {
             return;
         }
     };
+    if let Err(error) = wireless() {
+        devkit::error!("wireless: {error:?}");
+    }
     let (display, lcd) = match display(&bus, &expander).await {
         Ok(display) => display,
         Err(error) => {
@@ -153,6 +165,16 @@ async fn touch(bus: &Bus, lcd: Lcd, display: &Display) -> device::Result<()> {
             Touch::register(Gt911::new(device, mapping).await?.with_interrupt(int))?;
         }
     }
+    Ok(())
+}
+
+/// The ESP32-C6, powered by the second IO expander, stays in reset until its
+/// Wi-Fi starts.
+fn wireless() -> hal::Result<()> {
+    let host = SharedHost::new(Sdmmc::new(&SdmmcConfig { slot0: false, slot1: Some(C6_PINS), pull_up: true })?);
+    let hosted = EspHosted::new(host, C6_SLOT, Output::new(C6_RESET, false)?);
+    let station = Netif::register(hosted.station());
+    Wireless::register(hosted.with_station(station.id()));
     Ok(())
 }
 

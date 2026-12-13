@@ -31,8 +31,8 @@ in their `devkit.ncl` ([configuration](../../../../docs/configuration.md)), as
 `Gpio::new(Instance)` takes the addresses of the GPIO matrix and the IO MUX, the
 output signal through which software drives a pin, and the IO MUX function that
 connects a pin to the matrix. It covers pins 0 to 63: connecting them to the
-matrix or to a function of the IO MUX, routing peripheral signals, pulls,
-open-drain outputs, levels and interrupts. Pins from 32 are in the second bank
+matrix or to a function of the IO MUX, routing peripheral signals, pulls, drive
+strengths, open-drain outputs, levels and interrupts. Pins from 32 are in the second bank
 of the registers that have a bit for each pin.
 
 | `gpio` | |
@@ -148,5 +148,8 @@ as a fade of one step; the other steps of the channel are cleared when it starts
 ## SYSTIMER
 
 `Systimer` counts with unit 0, which the SoC clocks at 16 MHz, in microseconds
-since it started. Each of the three comparators can be an alarm, which interrupts
+since it started. Reading the count takes a snapshot of it, which all cores
+share: a reader takes one, and reads its halves again until another core's
+snapshot no longer comes in between, without taking another, so that cores that
+read at once do not keep spoiling each other's. Each of the three comparators can be an alarm, which interrupts
 once at a time in microseconds, or as soon as it can if that has passed.

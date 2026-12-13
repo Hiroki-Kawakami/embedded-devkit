@@ -10,6 +10,8 @@ pub mod gpio;
 pub mod i2c;
 pub mod mipi_dsi;
 pub mod pwm;
+pub mod sdio;
+pub mod sdmmc;
 pub mod usb;
 
 #[cfg(test)]

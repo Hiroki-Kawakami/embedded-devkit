@@ -20,6 +20,7 @@ reg_fields! {
         fun_pd[7],
         fun_pu[8],
         fun_ie[9],
+        fun_drv[11:10],
         mcu_sel[14:12],
     }
 }

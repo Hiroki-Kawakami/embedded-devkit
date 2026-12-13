@@ -14,6 +14,8 @@ pub enum Error {
     Unsupported,
     /// Not enough memory of what was asked for.
     NoMemory,
+    /// Something else has the part of the device.
+    InUse,
     /// The hardware that drives the device failed.
     Hardware(hal::Error),
 }

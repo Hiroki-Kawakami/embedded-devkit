@@ -13,6 +13,7 @@ mod recognizer;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::any::Any;
 use core::future::{Future, poll_fn};
 use core::pin::{Pin, pin};
 use core::task::Poll;
@@ -152,6 +153,8 @@ pub trait Driver: Send + Sync + 'static {
 pub trait DynDriver: Send + Sync {
     fn info(&self) -> &Info;
 
+    fn as_any(&self) -> &dyn Any;
+
     fn events(&self) -> &Events;
 
     fn configure(&self);
@@ -167,6 +170,10 @@ struct Bound<T> {
 impl<T: Driver> DynDriver for Bound<T> {
     fn info(&self) -> &Info {
         self.driver.info()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        &self.driver
     }
 
     fn events(&self) -> &Events {
@@ -201,6 +208,10 @@ impl DeviceClass for InputClass {
 
     fn info(driver: &Self::Dyn) -> &Info {
         driver.info()
+    }
+
+    fn as_any(driver: &Self::Dyn) -> &dyn Any {
+        driver.as_any()
     }
 }
 

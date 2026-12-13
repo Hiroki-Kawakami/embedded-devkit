@@ -12,3 +12,4 @@ pub mod dw_apb_i2c;
 pub mod dw_apb_ssi;
 pub mod dw_axi_dmac;
 pub mod dw_mipi_dsi;
+pub mod dw_mshc;

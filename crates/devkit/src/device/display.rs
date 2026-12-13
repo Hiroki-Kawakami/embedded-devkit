@@ -9,6 +9,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::alloc::{Allocator, Layout as MemoryLayout};
+use core::any::Any;
 use core::future::Future;
 use core::pin::Pin;
 use core::ptr::NonNull;
@@ -295,6 +296,8 @@ type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub trait DynDriver: Send + Sync {
     fn info(&self) -> &Info;
 
+    fn as_any(&self) -> &dyn Any;
+
     fn layout(&self, layer: usize, format: Format, size: Size) -> Result<Layout>;
 
     fn start(&self) -> BoxFuture<'_, Result<()>>;
@@ -326,6 +329,10 @@ struct Bound<T> {
 impl<T: Driver> DynDriver for Bound<T> {
     fn info(&self) -> &Info {
         self.driver.info()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        &self.driver
     }
 
     fn layout(&self, layer: usize, format: Format, size: Size) -> Result<Layout> {
@@ -369,6 +376,10 @@ impl DeviceClass for DisplayClass {
 
     fn info(driver: &Self::Dyn) -> &Info {
         driver.info()
+    }
+
+    fn as_any(driver: &Self::Dyn) -> &dyn Any {
+        driver.as_any()
     }
 }
 

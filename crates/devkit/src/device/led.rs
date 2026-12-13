@@ -7,6 +7,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::any::Any;
 use core::future::Future;
 use core::pin::Pin;
 
@@ -77,6 +78,8 @@ pub trait Driver: Send + Sync + 'static {
 pub trait DynDriver: Send + Sync {
     fn info(&self) -> &Info;
 
+    fn as_any(&self) -> &dyn Any;
+
     fn write<'a>(&'a self, start: u16, values: Values<'a>) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
     fn run(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
@@ -85,6 +88,10 @@ pub trait DynDriver: Send + Sync {
 impl<T: Driver> DynDriver for T {
     fn info(&self) -> &Info {
         Driver::info(self)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
     }
 
     fn write<'a>(&'a self, start: u16, values: Values<'a>) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
@@ -104,6 +111,10 @@ impl DeviceClass for LedClass {
 
     fn info(driver: &Self::Dyn) -> &Info {
         driver.info()
+    }
+
+    fn as_any(driver: &Self::Dyn) -> &dyn Any {
+        driver.as_any()
     }
 }
 
