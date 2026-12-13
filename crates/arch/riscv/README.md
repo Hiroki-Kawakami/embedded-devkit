@@ -8,7 +8,7 @@ its `devkit.ncl` ([configuration](../../../docs/configuration.md)):
 
 | setting | default | cfg | |
 |---|---|---|---|
-| `clic` | `false` | `riscv_clic` | traps in the mode of the CLIC rather than of the core's own interrupts |
+| `riscv.clic` | `false` | `riscv_clic` | traps in the mode of the CLIC rather than of the core's own interrupts |
 
 Nothing here is specific to a vendor. Registers are saved with the width of the
 target's, so that 64-bit cores can use the same code.

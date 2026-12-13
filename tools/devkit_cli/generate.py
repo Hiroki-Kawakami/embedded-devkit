@@ -1,8 +1,10 @@
 # What the CLI writes for a build: memory.x, code.x, places.x and copy.x, which
 # the linker script of the arch includes, and the source of `devkit_config`.
 import json
+import re
 from dataclasses import replace
 
+from .error import Error
 from .image import HEADER_SIZE
 from .target import section_group
 
@@ -113,17 +115,14 @@ def constant(name, value):
     return f"pub const {name}: &str = {json.dumps(str(value))};"
 
 
-def target_module(resolved):
+def target_module(resolved, settings):
     def span(memory):
         return f"{memory.origin:#x}..{memory.end:#x}"
 
     def spans(xip):
         return ", ".join(span(m) for m in resolved.memory.values() if m.xip == xip)
 
-    return [
-        "pub mod target {",
-        "    use core::ops::Range;",
-        "",
+    lines = [
         f"    {constant('arch', resolved.arch_name)}",
         f"    {constant('soc', resolved.soc_name)}",
         f"    {constant('board', resolved.board_name)}",
@@ -150,6 +149,17 @@ def target_module(resolved):
         "",
         *(f"        pub const {region(m).upper()}: Range<usize> = {span(m)};" for m in resolved.memory.values()),
         "    }",
+    ]
+    names = {m.group(1).upper() for line in lines if (m := re.match(r"    pub (?:const|mod) (\w+)", line))}
+    for key in settings:
+        if key.upper() in names:
+            raise Error(f"config `target.{key}` is also a value of the target in `devkit_config::target`")
+    return [
+        "pub mod target {",
+        "    use core::ops::Range;",
+        "",
+        *lines,
+        *(f"    {constant(k, v)}" for k, v in sorted(settings.items())),
         "}",
         "",
     ]
@@ -158,14 +168,13 @@ def target_module(resolved):
 def devkit_config(evaluation, crates, resolved):
     """The constants of the settings of `crates`, and of the target if there
     is one (`resolved`)."""
+    spaces = {}
+    for crate in crates:
+        for space, options in evaluation.crates[crate]["options"].items():
+            spaces.setdefault(space, {}).update({k: evaluation.config[space][k] for k in options})
     lines = ["#![no_std]", ""]
     if resolved is not None:
-        lines += target_module(resolved)
-    for crate in sorted(crates):
-        values = evaluation.config.get(crate, {})
-        lines += [f"pub mod {crate} {{", *(f"    {constant(k, v)}" for k, v in sorted(values.items())), "}", ""]
-    if resolved is not None:
-        for alias, name in (("arch", resolved.arch_name), ("soc", resolved.soc_name), ("board", resolved.board_name)):
-            if f"{alias}_{name}" in crates:
-                lines.append(f"pub use {alias}_{name} as {alias};")
+        lines += target_module(resolved, spaces.pop("target", {}))
+    for space, values in sorted(spaces.items()):
+        lines += [f"pub mod {space} {{", *(f"    {constant(k, v)}" for k, v in sorted(values.items())), "}", ""]
     return "\n".join(lines) + "\n"

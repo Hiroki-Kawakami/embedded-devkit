@@ -3,7 +3,7 @@ fun devkit => devkit.board {
   extends = "generic_rp2350",
   dependencies = ["driver_cyw43", "driver_gpio_led", "soc_rp2350"],
   options = {
-    wireless = devkit.bool { default = false },
+    board.wireless = devkit.bool { default = false },
   },
-  rustc.cfg.raspberrypi_pico2_wireless = devkit.config.self.wireless,
+  rustc.cfg.raspberrypi_pico2_wireless = devkit.config.board.wireless,
 }

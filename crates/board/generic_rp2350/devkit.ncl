@@ -5,7 +5,7 @@ fun devkit => devkit.board {
   memory.flash.length = 0x400000,
   config.soc.xosc_hz = 12000000,
   options = {
-    console = devkit.choice ["uart0", "usb", "none"] { default = "uart0" },
+    board.console = devkit.choice ["uart0", "usb", "none"] { default = "uart0" },
   },
-  rustc.cfg.generic_rp2350_console = devkit.options.self.console,
+  rustc.cfg.generic_rp2350_console = devkit.options.board.console,
 }

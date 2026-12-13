@@ -11,7 +11,7 @@ use core::ptr::with_exposed_provenance_mut;
 
 use devkit::heap::{self, Caps, HeapRegion};
 use devkit::reg::{RW, Reg, get, set};
-use devkit_config::soc_esp32p4::PSRAM_CLOCK_HZ;
+use devkit_config::soc::PSRAM_CLOCK_HZ;
 
 use crate::flash::MMU_PAGE_SIZE;
 use crate::regs::iomux_mspi_pin::PsramDPin0;

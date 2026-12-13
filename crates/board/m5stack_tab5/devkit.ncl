@@ -14,6 +14,6 @@ fun devkit => devkit.board {
   memory.flash.length = 0x1000000,
   config = {
     soc.psram_type = "ap-hex",
-    board_generic_esp32p4.console = "usb",
+    board.console = "usb",
   },
 }

@@ -29,7 +29,7 @@ fun devkit => devkit.soc {
   code_memory = { ram = "sram", tcm = "tcm" },
   code = { kernel = "ram", uart_isr = "normal" },
 
-  options = {
+  options.soc = {
     revision = devkit.choice ["v1"] { default = "v1" },
     flash_type = devkit.choice ["generic"] { default = "generic" },
     cpu_clock_hz = devkit.choice [360000000] { default = 360000000 },
@@ -37,14 +37,14 @@ fun devkit => devkit.soc {
     psram_clock_hz = devkit.choice [20000000, 200000000] { default = 200000000 },
   },
   config = {
-    arch_riscv.clic = devkit.fixed true,
-    driver_espressif = {
+    riscv.clic = devkit.fixed true,
+    espressif = {
       gpio = devkit.fixed "v2",
       ledc = devkit.fixed "v2",
     },
   },
   rustc.cfg = {
-    esp32p4_revision = devkit.options.self.revision,
-    esp32p4_psram_type = devkit.options.self.psram_type,
+    esp32p4_revision = devkit.options.soc.revision,
+    esp32p4_psram_type = devkit.options.soc.psram_type,
   },
 }

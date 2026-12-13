@@ -9,7 +9,7 @@
 use core::ptr::null_mut;
 
 use devkit::code;
-use devkit_config::soc_rp2350::XOSC_HZ;
+use devkit_config::soc::XOSC_HZ;
 use driver_raspberrypi::timer::Timer;
 
 use crate::cores::core;

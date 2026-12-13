@@ -1,12 +1,12 @@
 fun devkit => devkit.crate {
   name = "driver_espressif",
   dependencies = ["devkit"],
-  options = {
+  options.espressif = {
     gpio = devkit.choice ["v1", "v2"] {},
     ledc = devkit.choice ["v1", "v2"] {},
   },
   rustc.cfg = {
-    espressif_gpio = devkit.options.self.gpio,
-    espressif_ledc = devkit.options.self.ledc,
+    espressif_gpio = devkit.options.espressif.gpio,
+    espressif_ledc = devkit.options.espressif.ledc,
   },
 }

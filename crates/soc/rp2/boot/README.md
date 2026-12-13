@@ -33,7 +33,7 @@ Only the RP2040's bootloader has it.
 
 ## RP2040: flash
 
-| `soc_rp2040.flash_type` | |
+| `soc.flash_type` | |
 |---|---|
 | `generic` | keeps the slow 03h reads, for any chip |
 | `w25q` | quad reads with continuous read mode (EBh), at half of clk_sys |

@@ -17,7 +17,7 @@ it and use its crate.
 
 | setting | values | default | |
 |---|---|---|---|
-| `console` | `uart0`, `usb`, `none` | `uart0` | where logs and panics go; cfg `generic_rp2350_console` |
+| `board.console` | `uart0`, `usb`, `none` | `uart0` | where logs and panics go; cfg `generic_rp2350_console` |
 
 ## Console
 

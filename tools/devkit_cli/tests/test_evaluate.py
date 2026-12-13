@@ -13,17 +13,17 @@ SOC = """fun devkit => devkit.soc {
   archs = ["a1", "a2"], arch = "a1",
   memory = { flash = { origin = 0x100, xip = true } },
   has = ["soc"],
-  options = {
+  options.soc = {
     cores = devkit.choice [1, 2] { default = 2 },
     clock = devkit.int { range = [1, 100] },
   },
   config.driver_d.generation = devkit.fixed "v1",
-  rustc.cfg.s_multicore = devkit.config.self.cores > 1,
+  rustc.cfg.s_multicore = devkit.config.soc.cores > 1,
 }"""
 DRIVER = """fun devkit => devkit.crate {
   name = "driver_d",
-  options = { generation = devkit.choice ["v1", "v2"] {} },
-  rustc.cfg.d_generation = devkit.options.self.generation,
+  options = { driver_d.generation = devkit.choice ["v1", "v2"] {} },
+  rustc.cfg.d_generation = devkit.options.driver_d.generation,
 }"""
 ARCH = 'fun devkit => devkit.crate { name = "arch_a1", triple = "t1" }'
 ARCH2 = 'fun devkit => devkit.crate { name = "arch_a2", triple = "t2" }'
@@ -52,7 +52,7 @@ def evaluate(files, root="app", target="t", kind="targets"):
     source = nickel.entry(
         f"let r = devkit.evaluate {{ files = {record}, root = {nickel.literal(root)}, "
         f"target = {nickel.literal(target)}, kind = {nickel.literal(kind)} }} in "
-        "{ target = r.target, config = r.config, crates = r.crates, layers = r.layers }")
+        "{ target = r.target, config = r.config, declared = r.declared, crates = r.crates, layers = r.layers }")
     with tempfile.TemporaryDirectory() as dir:
         return nickel.export(source, Path(dir) / "test.ncl")
 
@@ -63,10 +63,10 @@ class Evaluate(unittest.TestCase):
 
     def test_later_layers_override(self):
         r = self.build()
-        self.assertEqual(r["config"]["soc_s"], {"cores": 2, "clock": 20})
+        self.assertEqual(r["config"]["soc"], {"cores": 2, "clock": 20})
         self.assertEqual(r["target"]["memory"]["flash"], {"origin": 0x100, "xip": True, "length": 0x1000})
         r = self.build('t = { board = "b", config.soc.clock = 30 }', 'config.soc.clock = 25,')
-        self.assertEqual(r["config"]["soc_s"]["clock"], 30)
+        self.assertEqual(r["config"]["soc"]["clock"], 30)
 
     def test_boards_extending_come_after_their_base(self):
         r = self.build()
@@ -104,10 +104,27 @@ class Evaluate(unittest.TestCase):
             evaluate(files)
 
     def test_same_priority_has_to_agree(self):
-        other = 'fun devkit => devkit.crate { name = "other", config.soc_s.clock = 5 }'
-        files = {**FILES, "other": other, "driver_d": DRIVER.replace("options =", "config.soc_s.clock = 6, options =")}
+        other = 'fun devkit => devkit.crate { name = "other", config.soc.clock = 5 }'
+        files = {**FILES, "other": other, "driver_d": DRIVER.replace("options =", "config.soc.clock = 6, options =")}
         files["app"] = app('t = { board = "b" }')
         with self.assertRaisesRegex(Error, "layers of the same priority"):
+            evaluate(files)
+
+    def test_settings_are_set_by_their_namespace(self):
+        base = BASE.replace("has =", 'options.board.console = devkit.choice ["a", "b"] { default = "a" }, has =')
+        files = {**FILES, "board_base": base, "app": app('t = { board = "b", config.board.console = "b" }')}
+        self.assertEqual(evaluate(files)["config"]["board"], {"console": "b"})
+
+    def test_a_setting_has_a_namespace(self):
+        files = {**FILES, "driver_d": DRIVER.replace("driver_d.generation =", "generation ="),
+                 "app": app('t = { board = "b" }')}
+        with self.assertRaisesRegex(Error, "options.generation has to be in a namespace"):
+            evaluate(files)
+
+    def test_a_setting_has_one_declaration(self):
+        files = {**FILES, "board_b": BOARD.replace("has =", "options.soc.clock = devkit.int {}, has ="),
+                 "app": app('t = { board = "b" }')}
+        with self.assertRaisesRegex(Error, "config `soc.clock` is declared by both crate `board_b` and crate `soc_s`"):
             evaluate(files)
 
     def test_reserved_names_are_the_target_crates(self):

@@ -22,18 +22,18 @@ from the SVD files of pico-sdk or the datasheets, and only those that the
 driver uses; the header of the file names them. Nothing else here names a SoC.
 Where the registers of a peripheral differ between SoCs, the SoC chooses its
 version with a setting, which it fixes in its `devkit.ncl`
-([configuration](../../../../docs/configuration.md)). The setting `gpio` becomes
-the cfg `raspberrypi_gpio`, `pio` becomes `raspberrypi_pio`, and `timer`
-becomes `raspberrypi_timer`.
+([configuration](../../../../docs/configuration.md)). The setting
+`raspberrypi.gpio` becomes the cfg `raspberrypi_gpio`, `raspberrypi.pio`
+becomes `raspberrypi_pio`, and `raspberrypi.timer` becomes `raspberrypi_timer`.
 
 | setting | value | |
 |---|---|---|
-| `gpio` | `v0` | up to 30 pins, from `RP2040.svd` |
-| `gpio` | `v1` | up to 48 pins, with SIO's registers for pins from 32 on, and pads that stay isolated until they are connected, from `RP2350.svd` |
-| `pio` | `v0` | PIO version 0, from the RP2040 datasheet |
-| `pio` | `v1` | PIO version 1, with its instructions, the RX FIFOs' registers, all flags as interrupts and `GPIOBASE`, from the RP2350 datasheet |
-| `timer` | `v0` | from `RP2040.svd` |
-| `timer` | `v1` | with the interrupt registers 8 bytes later, from `RP2350.svd` |
+| `raspberrypi.gpio` | `v0` | up to 30 pins, from `RP2040.svd` |
+| `raspberrypi.gpio` | `v1` | up to 48 pins, with SIO's registers for pins from 32 on, and pads that stay isolated until they are connected, from `RP2350.svd` |
+| `raspberrypi.pio` | `v0` | PIO version 0, from the RP2040 datasheet |
+| `raspberrypi.pio` | `v1` | PIO version 1, with its instructions, the RX FIFOs' registers, all flags as interrupts and `GPIOBASE`, from the RP2350 datasheet |
+| `raspberrypi.timer` | `v0` | from `RP2040.svd` |
+| `raspberrypi.timer` | `v1` | with the interrupt registers 8 bytes later, from `RP2350.svd` |
 
 `AliasBits` writes to the register's address plus `0x2000` to set bits, or plus
 `0x3000` to clear them, and leaves the other bits alone. It is for registers on

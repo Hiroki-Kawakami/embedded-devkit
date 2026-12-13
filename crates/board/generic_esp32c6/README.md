@@ -14,7 +14,7 @@ crystal, and nothing else, with the defaults of ESP-IDF. Boards with an ESP32-C6
 
 | setting | values | default | |
 |---|---|---|---|
-| `console` | `usb`, `uart0` | `uart0` | where logs and panics go; cfg `generic_esp32c6_console` |
+| `board.console` | `usb`, `uart0` | `uart0` | where logs and panics go; cfg `generic_esp32c6_console` |
 
 ## Console
 

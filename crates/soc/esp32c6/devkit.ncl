@@ -27,11 +27,11 @@ fun devkit => devkit.soc {
   code_memory = { ram = "sram" },
   code = { kernel = "ram", uart_isr = "normal" },
 
-  options = {
+  options.soc = {
     flash_type = devkit.choice ["generic"] { default = "generic" },
     cpu_clock_hz = devkit.choice [80000000, 160000000] { default = 160000000 },
   },
-  config.driver_espressif = {
+  config.espressif = {
     gpio = devkit.fixed "v1",
     ledc = devkit.fixed "v1",
   },

@@ -15,8 +15,10 @@ class Evaluation:
     # The root and, for a target, its bootloader.
     roots: list
     target: dict
-    # The settings of each crate, by name.
+    # The value of each setting, by namespace.
     config: dict
+    # The crate that declares each setting, by namespace.
+    declared: dict
     # Each crate: kind, dependencies ([{crate, name}]), options and rustc.
     crates: dict
     layers: dict
@@ -63,10 +65,11 @@ def evaluate(index, work, root, target, kind="targets"):
     else:
         raise Error(f"the crates of `{root}` do not settle; a dependency depends on what it changes")
 
-    select = "{ target = r.target, config = r.config, crates = r.crates, layers = r.layers }"
+    select = "{ target = r.target, config = r.config, declared = r.declared, crates = r.crates, layers = r.layers }"
     data = nickel.export(source(paths, root, target, kind, select), work / "evaluate.ncl")
-    evaluation = Evaluation(root, roots, data["target"], data["config"], data["crates"], data["layers"])
-    check_config(index, evaluation)
+    evaluation = Evaluation(root, roots, data["target"], data["config"], data["declared"], data["crates"],
+                            data["layers"])
+    check_config(evaluation)
     return evaluation
 
 
@@ -87,18 +90,14 @@ def check_value(where, option, value):
         raise Error(f"config `{where}` is `{value}`; expected {expected}")
 
 
-def check_config(index, evaluation):
-    for crate, values in evaluation.config.items():
-        if crate not in evaluation.crates:
-            index.get(crate)
-            continue
-        options = evaluation.crates[crate]["options"]
+def check_config(evaluation):
+    for space, values in evaluation.config.items():
         for key in values:
-            if key not in options:
-                raise Error(f"config `{crate}.{key}`: crate `{crate}` has no such option")
-    for crate, info in evaluation.crates.items():
-        values = evaluation.config.get(crate, {})
-        for key, option in info["options"].items():
+            if key not in evaluation.declared.get(space, {}):
+                raise Error(f"config `{space}.{key}`: no crate of the build declares it")
+    for space, crates in evaluation.declared.items():
+        values = evaluation.config.get(space, {})
+        for key, crate in crates.items():
             if key not in values:
-                raise Error(f"config `{crate}.{key}` is not set")
-            check_value(f"{crate}.{key}", option, values[key])
+                raise Error(f"config `{space}.{key}` is not set")
+            check_value(f"{space}.{key}", evaluation.crates[crate]["options"][space][key], values[key])

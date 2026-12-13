@@ -6,7 +6,7 @@
  * from PLL_SYS, clk_peri from clk_sys, and clk_usb from PLL_USB.
  */
 
-use devkit_config::soc_rp2040::{SYS_CLOCK_HZ, XOSC_HZ};
+use devkit_config::soc::{SYS_CLOCK_HZ, XOSC_HZ};
 use driver_raspberrypi::pll::{Pll, Settings};
 use driver_raspberrypi::xosc::Xosc;
 

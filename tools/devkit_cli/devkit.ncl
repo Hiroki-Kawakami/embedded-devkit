@@ -15,7 +15,6 @@ let META = ["name", "extends", "targets", "test_targets", "default_target"] in
 # Fields of a file that belong to its own crate.
 let OWN = ["kind", "options", "dependencies", "rustc"] in
 let RESERVED = ["arch", "soc", "board"] in
-let ALIASES = ["self", "arch", "soc", "board"] in
 
 let unwrap = fun value =>
   if has FIXED value then value."%{FIXED}" else if has REPLACE value then value."%{REPLACE}" else value
@@ -177,46 +176,24 @@ let functions = library in
   # `target`, or null for none.
   evaluate = fun { files, root, target, kind } =>
     let rec result =
+      let view_options =
+        std.record.map
+          (fun space items =>
+            std.record.map
+              (fun k declared =>
+                {
+                  "%{VIEW}" = true,
+                  kind = option_kind declared.decl,
+                  values = get_or "values" null declared.decl,
+                  value = result.config."%{space}"."%{k}",
+                })
+              items)
+          result.declarations
+      in
       let loaded =
         std.record.map
           (fun name file =>
-            let view_config =
-              let aliases =
-                (if std.record.has_field name result.config then { self = result.config."%{name}" } else { self = {} })
-                & (
-                  RESERVED
-                  |> std.array.filter (fun r => reserved_crate result.target r != null && std.record.has_field (reserved_crate result.target r) result.config)
-                  |> std.array.fold_left (fun acc r => std.record.insert r result.config."%{reserved_crate result.target r}" acc) {}
-                )
-              in
-              result.config & aliases
-            in
-            let view_options =
-              let views =
-                std.record.map
-                  (fun c own =>
-                    std.record.map
-                      (fun k decl =>
-                        {
-                          "%{VIEW}" = true,
-                          kind = option_kind decl,
-                          values = get_or "values" null decl,
-                          value = result.config."%{c}"."%{k}",
-                        })
-                      (get_or "options" {} own))
-                  result.crates
-              in
-              let aliases =
-                (if std.record.has_field name views then { self = views."%{name}" } else { self = {} })
-                & (
-                  RESERVED
-                  |> std.array.filter (fun r => reserved_crate result.target r != null && std.record.has_field (reserved_crate result.target r) views)
-                  |> std.array.fold_left (fun acc r => std.record.insert r views."%{reserved_crate result.target r}" acc) {}
-                )
-              in
-              views & aliases
-            in
-            let made = file (functions & { config = view_config, options = view_options, target = result.target }) in
+            let made = file (functions & { config = result.config, options = view_options, target = result.target }) in
             if !(has LAYER made) then
               std.fail_with "crate `%{name}`: devkit.ncl has to return devkit.crate, devkit.soc, devkit.board or devkit.app"
             else if made.body.name != name then
@@ -245,35 +222,23 @@ let functions = library in
           0
       in
 
-      # What a part of a file sets, in the coordinates of the whole build.
-      let alias_name = fun crate key =>
-        if key == "self" then
-          crate
-        else if std.array.elem key RESERVED then
-          let c = reserved_crate result.target key in
-          if c == null then std.fail_with "config.%{key}: the target has no %{key} yet" else c
-        else
-          key
-      in
       let contribution = fun crate body implicit =>
         let options = get_or "options" {} body in
         let defaults =
           std.record.fields options
-          |> std.array.filter (fun k => std.record.has_field "default" options."%{k}".spec)
-          |> std.array.fold_left (fun acc k => std.record.insert k options."%{k}".spec.default acc) {}
-        in
-        let set = get_or "config" {} body in
-        let config_set =
-          std.record.fields set
+          |> std.array.filter (fun space => std.is_record options."%{space}" && !(has OPTION options."%{space}"))
           |> std.array.fold_left
-            (fun acc key =>
-              let c = alias_name crate key in
-              if std.record.has_field c acc then
-                std.record.update c (merge_same ["config", c] acc."%{c}" set."%{key}") acc
-              else
-                std.record.insert c set."%{key}" acc)
-            (if defaults == {} then {} else { "%{crate}" = defaults })
+            (fun acc space =>
+              let items = options."%{space}" in
+              let values =
+                std.record.fields items
+                |> std.array.filter (fun k => has OPTION items."%{k}" && std.record.has_field "default" items."%{k}".spec)
+                |> std.array.fold_left (fun a k => std.record.insert k items."%{k}".spec.default a) {}
+              in
+              if values == {} then acc else std.record.insert space values acc)
+            {}
         in
+        let config_set = merge_same ["config"] defaults (get_or "config" {} body) in
         let own = pick OWN body in
         let deps =
           (if implicit then implicit_dependencies loaded."%{crate}".layer body else [])
@@ -321,7 +286,33 @@ let functions = library in
           { config = {}, target = {}, crates = {} }
       in
       let stripped = strip merged in
+      let settings =
+        std.record.to_array stripped.crates
+        |> std.array.fold_left
+          (fun acc { field = owner, value = own } =>
+            let options = get_or "options" {} own in
+            std.record.fields options
+            |> std.array.fold_left
+              (fun acc space =>
+                let items = options."%{space}" in
+                if !(std.is_record items) || has OPTION items then
+                  std.fail_with "crate `%{owner}`: options.%{space} has to be in a namespace, as options.<namespace>.%{space}"
+                else
+                  std.record.fields items
+                  |> std.array.fold_left
+                    (fun acc k =>
+                      let here = get_or space {} acc in
+                      if std.record.has_field k here then
+                        std.fail_with "config `%{space}.%{k}` is declared by both crate `%{here."%{k}".crate}` and crate `%{owner}`"
+                      else
+                        let entry = std.record.insert k { crate = owner, decl = items."%{k}" } here in
+                        if std.record.has_field space acc then std.record.update space entry acc else std.record.insert space entry acc)
+                    acc)
+              acc)
+          {}
+      in
       {
+        declarations = settings,
         config = stripped.config,
         target = stripped.target,
         crates = stripped.crates,
@@ -346,6 +337,7 @@ let functions = library in
       },
       target = result.target,
       config = result.config,
+      declared = std.record.map (fun _space items => std.record.map (fun _k d => d.crate) items) result.declarations,
       layers = result.layers,
       crates =
         std.record.map
@@ -356,11 +348,14 @@ let functions = library in
               dependencies = resolve_dependencies result.target (get_or "dependencies" [] own),
               options =
                 std.record.map
-                  (fun k decl =>
-                    { kind = option_kind decl }
-                    & (if std.record.has_field "values" decl then { values = decl.values } else {})
-                    & (if std.record.has_field "range" decl.spec then { range = decl.spec.range } else {})
-                    & (if std.record.has_field "default" decl.spec then { default = decl.spec.default } else {}))
+                  (fun _space items =>
+                    std.record.map
+                      (fun k decl =>
+                        { kind = option_kind decl }
+                        & (if std.record.has_field "values" decl then { values = decl.values } else {})
+                        & (if std.record.has_field "range" decl.spec then { range = decl.spec.range } else {})
+                        & (if std.record.has_field "default" decl.spec then { default = decl.spec.default } else {}))
+                      items)
                   (get_or "options" {} own),
               rustc =
                 drop ["cfg"] rustc_own

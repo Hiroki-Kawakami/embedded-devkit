@@ -51,9 +51,9 @@ Boards and applications choose them in their `devkit.ncl`
 
 | setting | values | default | |
 |---|---|---|---|
-| `soc_rp2350.package` | `qfn60`, `qfn80` | `qfn60` | 30 GPIOs (RP2350A) or 48 (RP2350B); cfg `rp2350_package` |
-| `soc_rp2350.sys_clock_hz` | 48000000 to 150000000 | 150000000 | the clock of the cores and peripherals |
-| `soc_rp2350.xosc_hz` | 1000000 to 15000000 | none | the crystal, which the board sets |
+| `soc.package` | `qfn60`, `qfn80` | `qfn60` | 30 GPIOs (RP2350A) or 48 (RP2350B); cfg `rp2350_package` |
+| `soc.sys_clock_hz` | 48000000 to 150000000 | 150000000 | the clock of the cores and peripherals |
+| `soc.xosc_hz` | 1000000 to 15000000 | none | the crystal, which the board sets |
 
 The build fails if the PLL cannot make `sys_clock_hz` exactly. `xosc_hz` has to be
 a whole number of MHz, and at least 5 MHz for the PLL.

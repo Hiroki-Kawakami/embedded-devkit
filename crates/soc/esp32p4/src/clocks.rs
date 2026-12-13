@@ -6,7 +6,7 @@
  */
 
 use devkit::time::{Duration, Instant};
-use devkit_config::soc_esp32p4::CPU_CLOCK_HZ;
+use devkit_config::soc::CPU_CLOCK_HZ;
 
 use crate::regi2c::{self, CPLL};
 use crate::regs::{HP_SYS_CLKRST, LP_AON_CLKRST, PMU};

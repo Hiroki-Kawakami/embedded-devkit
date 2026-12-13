@@ -27,15 +27,15 @@ fun devkit => devkit.soc {
   code_memory = { ram = "sram" },
   code = { kernel = "ram", uart_isr = "normal" },
 
-  options = {
+  options.soc = {
     package = devkit.choice ["qfn60", "qfn80"] { default = "qfn60" },
     sys_clock_hz = devkit.int { range = [48000000, 150000000], default = 150000000 },
     xosc_hz = devkit.int { range = [1000000, 15000000] },
   },
-  config.driver_raspberrypi = {
+  config.raspberrypi = {
     gpio = devkit.fixed "v1",
     pio = devkit.fixed "v1",
     timer = devkit.fixed "v1",
   },
-  rustc.cfg.rp2350_package = devkit.options.self.package,
+  rustc.cfg.rp2350_package = devkit.options.soc.package,
 }

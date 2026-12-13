@@ -6,11 +6,11 @@ and a 12 MHz crystal, and Pico W, which adds a CYW43439 for Wi-Fi. It extends
 
 | setting | values | default | |
 |---|---|---|---|
-| `board_raspberrypi_pico.wireless` | `true`, `false` | `false` | a Pico W; cfg `raspberrypi_pico_wireless` |
+| `board.wireless` | `true`, `false` | `false` | a Pico W; cfg `raspberrypi_pico_wireless` |
 
 ```nickel
 targets = {
-  pico_w = { board = "raspberrypi_pico", config.board_raspberrypi_pico.wireless = true },
+  pico_w = { board = "raspberrypi_pico", config.board.wireless = true },
 },
 ```
 

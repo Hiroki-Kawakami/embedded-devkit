@@ -7,7 +7,7 @@
 
 use devkit::hal::{self, Error};
 use devkit::sync::Mutex;
-use devkit_config::soc_rp2350::SYS_CLOCK_HZ;
+use devkit_config::soc::SYS_CLOCK_HZ;
 use devkit_config::target::CORES;
 use driver_raspberrypi::gpio::Pull;
 use driver_raspberrypi::pio::{self as driver, Chip};

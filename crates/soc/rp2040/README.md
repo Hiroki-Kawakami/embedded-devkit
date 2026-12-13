@@ -49,9 +49,9 @@ Boards and applications choose them in their `devkit.ncl`
 
 | setting | values | default | |
 |---|---|---|---|
-| `soc_rp2040.flash_type` | `generic`, `w25q` | `generic` | how [the bootloader](../rp2/boot/README.md#rp2040-flash) sets up the flash; cfg `rp2040_flash_type` |
-| `soc_rp2040.sys_clock_hz` | 48000000 to 133000000 | 125000000 | the clock of the cores and peripherals |
-| `soc_rp2040.xosc_hz` | 1000000 to 15000000 | none | the crystal, which the board sets |
+| `soc.flash_type` | `generic`, `w25q` | `generic` | how [the bootloader](../rp2/boot/README.md#rp2040-flash) sets up the flash; cfg `rp2040_flash_type` |
+| `soc.sys_clock_hz` | 48000000 to 133000000 | 125000000 | the clock of the cores and peripherals |
+| `soc.xosc_hz` | 1000000 to 15000000 | none | the crystal, which the board sets |
 
 The build fails if the PLL cannot make `sys_clock_hz` exactly. `xosc_hz` has to be
 a whole number of MHz, and at least 5 MHz for the PLL.

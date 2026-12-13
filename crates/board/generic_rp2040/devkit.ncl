@@ -8,7 +8,7 @@ fun devkit => devkit.board {
     xosc_hz = 12000000,
   },
   options = {
-    console = devkit.choice ["uart0", "usb", "none"] { default = "uart0" },
+    board.console = devkit.choice ["uart0", "usb", "none"] { default = "uart0" },
   },
-  rustc.cfg.generic_rp2040_console = devkit.options.self.console,
+  rustc.cfg.generic_rp2040_console = devkit.options.board.console,
 }

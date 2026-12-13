@@ -4,7 +4,7 @@ fun devkit => devkit.board {
   soc = "esp32p4",
   memory.flash.length = 0x200000,
   options = {
-    console = devkit.choice ["usb", "uart0"] { default = "uart0" },
+    board.console = devkit.choice ["usb", "uart0"] { default = "uart0" },
   },
-  rustc.cfg.generic_esp32p4_console = devkit.options.self.console,
+  rustc.cfg.generic_esp32p4_console = devkit.options.board.console,
 }

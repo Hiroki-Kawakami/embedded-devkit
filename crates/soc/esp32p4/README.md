@@ -57,13 +57,13 @@ Boards and applications choose them in their `devkit.ncl`
 
 | setting | values | default | |
 |---|---|---|---|
-| `soc_esp32p4.revision` | `v1` | `v1` | the revision of the chip: `v1` is those before 3; cfg `esp32p4_revision` |
-| `soc_esp32p4.flash_type` | `generic` | `generic` | the flash is read as the boot ROM set it up |
-| `soc_esp32p4.cpu_clock_hz` | 360000000 | 360000000 | the clock of the cores |
-| `soc_esp32p4.psram_type` | `none`, `ap-hex` | `none` | the PSRAM in the package: `ap-hex` is AP Memory's, or compatible, with 16 data lines; cfg `esp32p4_psram_type` |
-| `soc_esp32p4.psram_clock_hz` | 20000000, 200000000 | 200000000 | the clock of the PSRAM |
+| `soc.revision` | `v1` | `v1` | the revision of the chip: `v1` is those before 3; cfg `esp32p4_revision` |
+| `soc.flash_type` | `generic` | `generic` | the flash is read as the boot ROM set it up |
+| `soc.cpu_clock_hz` | 360000000 | 360000000 | the clock of the cores |
+| `soc.psram_type` | `none`, `ap-hex` | `none` | the PSRAM in the package: `ap-hex` is AP Memory's, or compatible, with 16 data lines; cfg `esp32p4_psram_type` |
+| `soc.psram_clock_hz` | 20000000, 200000000 | 200000000 | the clock of the PSRAM |
 
-It fixes `arch_riscv.clic` to `true`.
+It fixes `riscv.clic` to `true`.
 
 | `code` | default | |
 |---|---|---|

@@ -44,7 +44,7 @@ mod wireless {
     use devkit::device::wireless::Wireless;
     use devkit::hal::Result;
     use devkit::hal::spi::{Config, Device, Mode, SharedBus};
-    use devkit_config::soc_rp2350::SYS_CLOCK_HZ;
+    use devkit_config::soc::SYS_CLOCK_HZ;
     use driver_cyw43::{CYW43439_CLM, CYW43439_WIFI, Cyw43, Firmware};
     use driver_gpio_led::GpioLed;
     use soc_rp2350::gpio::{Output, Reader};

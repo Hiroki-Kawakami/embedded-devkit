@@ -7,11 +7,11 @@ its console.
 
 | setting | values | default | |
 |---|---|---|---|
-| `board_raspberrypi_pico2.wireless` | `true`, `false` | `false` | a Pico 2 W; cfg `raspberrypi_pico2_wireless` |
+| `board.wireless` | `true`, `false` | `false` | a Pico 2 W; cfg `raspberrypi_pico2_wireless` |
 
 ```nickel
 targets = {
-  pico2_w = { board = "raspberrypi_pico2", config.board_raspberrypi_pico2.wireless = true },
+  pico2_w = { board = "raspberrypi_pico2", config.board.wireless = true },
 },
 ```
 

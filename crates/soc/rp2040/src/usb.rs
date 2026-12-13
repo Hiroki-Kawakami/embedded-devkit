@@ -10,7 +10,7 @@ use core::ptr;
 use devkit::claim::{Claim, Claims};
 use devkit::hal::usb::{DeviceController, EndpointType, Event, Speed};
 use devkit::hal::{self, Error};
-use devkit_config::soc_rp2040::SYS_CLOCK_HZ;
+use devkit_config::soc::SYS_CLOCK_HZ;
 use driver_raspberrypi::usb::{Controller, handler};
 
 use crate::clocks::{self, USB_CLOCK_HZ};

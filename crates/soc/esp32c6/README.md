@@ -46,8 +46,8 @@ Boards and applications choose them in their `devkit.ncl`
 
 | setting | values | default | |
 |---|---|---|---|
-| `soc_esp32c6.flash_type` | `generic` | `generic` | the flash is read in DIO mode at 40 MHz |
-| `soc_esp32c6.cpu_clock_hz` | 80000000, 160000000 | 160000000 | the clock of the core |
+| `soc.flash_type` | `generic` | `generic` | the flash is read in DIO mode at 40 MHz |
+| `soc.cpu_clock_hz` | 80000000, 160000000 | 160000000 | the clock of the core |
 
 | `code` | default | |
 |---|---|---|

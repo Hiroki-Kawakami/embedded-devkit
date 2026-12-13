@@ -13,11 +13,12 @@ fun devkit => devkit.soc {
     sram = { origin = 0x20000000, length = 0x42000 },
     flash = { origin = 0x10000000, xip = true },
   },
-  options = {
+  options.soc = {
+    flash_type = devkit.choice ["generic", "w25q"] { default = "generic" },
     xosc_hz = devkit.int { range = [1000000, 15000000] },
   },
-  config.driver_raspberrypi.gpio = devkit.fixed "v0",
-  rustc.cfg.rp2040_flash_type = devkit.options.self.flash_type,
+  config.raspberrypi.gpio = devkit.fixed "v0",
+  rustc.cfg.rp2040_flash_type = devkit.options.soc.flash_type,
 }
 ```
 
@@ -61,8 +62,8 @@ and `devkit.target` are those of the whole build, after the merge.
 | `kind` | `lib` (default, `bin` for apps) or `proc-macro` |
 | `dependencies` | the crates it uses; `arch`, `soc` and `board` are the target's, under those names |
 | `extends` | of a board: the board it is based on, by the name after `board_` |
-| `options` | its settings |
-| `config` | values of settings, by crate |
+| `options` | its settings, by namespace |
+| `config` | values of settings, by namespace |
 | `rustc` | how rustc builds it |
 | `targets`, `default_target` | of an app: its targets, by name |
 | `test_targets` | the targets of its tests, by name |
@@ -74,20 +75,25 @@ A target's name, and that of a setting, is in `snake_case`. A crate's `options`,
 
 ## Settings
 
-A crate declares its settings in `options`, with a default or without:
+A crate declares its settings in `options`, each as `<namespace>.<setting>`,
+with a default or without:
 
 ```nickel
-options = {
-  sched_stats = devkit.bool { default = false },
+options.soc = {
   sys_clock_hz = devkit.int { range = [48000000, 133000000], default = 125000000 },
   flash_type = devkit.choice ["generic", "w25q"] { default = "generic" },
   xosc_hz = devkit.int { range = [1000000, 15000000] },
 },
 ```
 
+The crate chooses the namespace: SoCs use `soc`, boards `board`, and other
+crates the word that starts their cfgs, their name without its layer:
+`raspberrypi`, `riscv`, `devkit`. Two crates of a build cannot declare the same setting, but
+crates that are never in the same build can, so that a setting of the target's
+SoC or board has the same name for every target.
+
 The default is the crate's value, at the priority of its layer. Others set it in
-`config`, by the crate's name, or by `soc`, `board` or `arch` for those of the
-target:
+`config`, by the same name:
 
 ```nickel
 config.soc = {
@@ -96,13 +102,17 @@ config.soc = {
 },
 ```
 
-After the merge, each setting of each crate of the build has a value, of what
-its declaration allows. A setting without a default has to be set by another
-layer. The README of each crate lists its settings.
+After the merge, each setting of the build has a value, of what its declaration
+allows. A setting without a default has to be set by another layer, and setting
+one that no crate of the build declares is an error. The README of each crate
+lists its settings.
 
-`devkit.config.<crate>.<setting>` is the value; `devkit.config.self` is the
-crate's own. `devkit.options.<crate>.<setting>` is the declaration with its
-value.
+`devkit.config.<namespace>.<setting>` is the value, and
+`devkit.options.<namespace>.<setting>` the declaration with its value.
+
+Nickel's records are recursive: inside `options = { devkit.x = ... }`, `devkit`
+is that field, not the library. Such a namespace is declared with the full path,
+`options.devkit.x = devkit.bool { ... }`.
 
 ## The target
 
@@ -157,7 +167,7 @@ Each entry of `cfg` is one of:
 | | cfg |
 |---|---|
 | a bool | `#[cfg(name)]` if it is true |
-| a setting, `devkit.options.self.flash_type` | `#[cfg(name = "w25q")]`, with the values that the setting allows |
+| a setting, `devkit.options.soc.flash_type` | `#[cfg(name = "w25q")]`, with the values that the setting allows |
 | `{ value, values }` | `#[cfg(name = "value")]`, one of `values` |
 
 A crate's cfgs are also those of the crates that depend on it, so that they can
@@ -184,12 +194,12 @@ gets:
 
 | | |
 |---|---|
-| `devkit_config::<crate>::<SETTING>` | each setting of each crate of the build: `devkit_config::soc_rp2040::XOSC_HZ` |
-| `devkit_config::soc`, `board`, `arch` | those of the target's crates |
+| `devkit_config::<namespace>::<SETTING>` | each setting of the build: `devkit_config::soc::XOSC_HZ` |
 | `devkit_config::target` | `ARCH`, `SOC`, `BOARD`, `BOOT_MODE`, `CORES`, `MAIN_STACK_SIZE`, `INTERRUPT_STACK_SIZE`; `FLASH`, `PARTITION_TABLE`, `BOOTLOADER_FLASH`, `BOOTLOADER_SRAM`, `XIP` and `RAM`, which are address ranges; and `memory`, with the range of each memory under its name: `target::memory::SRAM` |
 
 Settings are `bool`, `u32` or `&str`. Tests on the host have no target, so no
-`devkit_config::target`.
+values of the target in `devkit_config::target`. Settings in the namespace
+`target` are there too, and cannot have the name of one of those values.
 
 ## Generated files
 

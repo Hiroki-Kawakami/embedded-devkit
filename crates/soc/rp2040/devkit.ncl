@@ -27,15 +27,15 @@ fun devkit => devkit.soc {
   code_memory = { ram = "sram" },
   code = { kernel = "ram", uart_isr = "normal" },
 
-  options = {
+  options.soc = {
     flash_type = devkit.choice ["generic", "w25q"] { default = "generic" },
     sys_clock_hz = devkit.int { range = [48000000, 133000000], default = 125000000 },
     xosc_hz = devkit.int { range = [1000000, 15000000] },
   },
-  config.driver_raspberrypi = {
+  config.raspberrypi = {
     gpio = devkit.fixed "v0",
     pio = devkit.fixed "v0",
     timer = devkit.fixed "v0",
   },
-  rustc.cfg.rp2040_flash_type = devkit.options.self.flash_type,
+  rustc.cfg.rp2040_flash_type = devkit.options.soc.flash_type,
 }
