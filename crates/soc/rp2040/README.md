@@ -16,19 +16,21 @@ bootloader and the runners are those of [`soc_rp2`](../rp2/README.md).
 | UART | partly | see [UART](#uart); no DMA, flow control or other formats than 8N1 |
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
 | PIO | yes | see [PIO](#pio); without DMA |
-| DMA, SPI, USB, ADC, PWM, RTC | no | |
+| USB | partly | see [USB](#usb); device only |
+| Reboot | yes | `reboot`: into the program in flash or BOOTSEL mode |
+| DMA, SPI, ADC, PWM, RTC | no | |
 | Low-power modes | no | idle cores wait for interrupts (WFI) |
 
 `regs` defines the registers of all peripherals, including unsupported ones,
 but those of shared IPs: the crystal oscillator, the PLLs, the timer, the GPIO
-bank, the FIFOs between the cores and the PIOs are in
+bank, the FIFOs between the cores, the PIOs and the USB controller are in
 [`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md), the UARTs are
 PL011s of [`driver_arm`](../../driver/ip/arm/README.md), I2C and the SSI of the
 flash DW_apb_i2cs and a DW_apb_ssi of
 [`driver_synopsys`](../../driver/ip/synopsys/README.md). This crate gives them
 addresses, clocks, pins and interrupts. The SPI
 controllers, PL022s, have no registers here yet. Drivers share resets, pins and
-interrupts through this crate. GPIO and I2C
+interrupts through this crate. GPIO, I2C and USB
 implement the traits of [the HAL](../../devkit/README.md#hal); the rest of the
 APIs here are specific to this SoC and may change.
 
@@ -86,7 +88,8 @@ OpenOCD and `target/rp2040.cfg`.
 
 clk_ref is the crystal. clk_sys is PLL_SYS, with those of the possible settings
 that have the fastest VCO, for the least jitter. They are found at build time.
-clk_peri, for UARTs, is clk_sys.
+clk_peri, for UARTs, is clk_sys. clk_usb is 48 MHz from PLL_USB, which
+`usb::Usb::new` starts.
 
 The bootloader sets clk_sys to 125 MHz (`clocks::DEFAULT_SYS_CLOCK_HZ`), whatever
 `sys_clock_hz` is. `soc::init()` changes it to `sys_clock_hz` if the registers
@@ -277,6 +280,23 @@ SoC: `Builder`, `StateMachine`, `Tx`, `Rx`, `claim_group`, `start_in_sync`,
 - A PIO is reset when it is first claimed.
 
 Version 1 programs, `Program<V1>`, are build errors here.
+
+## USB
+
+`usb::Usb::new()` starts clk_usb, resets the controller and handles its
+interrupt on the calling core. It is the
+[`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md#usb) controller as a
+full-speed `DeviceController` of [the HAL](../../devkit/README.md#hal), for
+[`usb_device`](../../usb_device/README.md). It fails with `Unsupported` if
+`sys_clock_hz` is below 52.8 MHz: the controller loses events unless clk_sys is
+at least 10% faster than clk_usb (RP2040-E16). Dropping it disconnects and
+resets the controller. RP2040-E5, a device that does not leave the reset state
+on a busy bus, is only on RP2040B0 and B1, and is not worked around.
+
+`reboot::into_bootsel(disabled)` reboots into the boot ROM's USB boot, without
+its mass storage (`DISABLE_MASS_STORAGE`) or PICOBOOT (`DISABLE_PICOBOOT`)
+interface if `disabled` says so. `reboot::into_application()` resets all but the
+oscillators with the watchdog, which starts the program in flash.
 
 ## Measurements
 

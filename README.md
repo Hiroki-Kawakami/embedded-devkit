@@ -106,6 +106,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_evaluate.py
 | [`devkit_macros`](crates/macros/README.md) | attribute macros |
 | [`devkit_boot`](crates/boot/README.md) | the part of bootloaders that is the same for all SoCs |
 | [`devkit_nvs`](crates/nvs/README.md) | keys and values kept in a partition of the flash |
+| [`usb_device`](crates/usb_device/README.md) | a USB device stack on the controllers of the HAL, with CDC ACM |
 | [`arch_armv6m`](crates/arch/armv6m/README.md) | ARMv6-M: startup, interrupts, thread switching, atomics |
 | [`arch_armv8m`](crates/arch/armv8m/README.md) | ARMv8-M Mainline with the FPU: startup, interrupts, thread switching, stack limits |
 | [`arch_riscv`](crates/arch/riscv/README.md) | RISC-V: startup, traps, thread switching, for the crates of each ISA |

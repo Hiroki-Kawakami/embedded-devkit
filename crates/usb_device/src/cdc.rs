@@ -1,0 +1,308 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * CDC ACM: a serial port of the host, with buffers both ways.
+ */
+
+use alloc::boxed::Box;
+use alloc::sync::Arc;
+use alloc::vec;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use devkit::device::serial;
+use devkit::executor::join;
+use devkit::sync::{Signal, Spinlock};
+use devkit::time::Duration;
+use devkit::RingBuffer;
+
+use crate::{ConfigBuilder, DeviceController, Endpoint, EndpointType, Function, Setup, Speed, Task};
+
+/// How long a full buffer is waited for before output is dropped.
+const TIMEOUT: Duration = Duration::from_millis(50);
+
+const CLASS_COMM: u8 = 0x02;
+const SUBCLASS_ACM: u8 = 0x02;
+const CLASS_DATA: u8 = 0x0a;
+const CS_INTERFACE: u8 = 0x24;
+const FUNCTIONAL_HEADER: u8 = 0x00;
+const FUNCTIONAL_CALL_MANAGEMENT: u8 = 0x01;
+const FUNCTIONAL_ACM: u8 = 0x02;
+const FUNCTIONAL_UNION: u8 = 0x06;
+/// SET_LINE_CODING, GET_LINE_CODING, SET_CONTROL_LINE_STATE and SERIAL_STATE.
+const ACM_LINE_REQUESTS: u8 = 0x02;
+const NOTIFY_MAX_PACKET: u16 = 8;
+
+const REQ_TYPE_MASK: u8 = 0x60;
+const REQ_TYPE_CLASS: u8 = 0x20;
+const SET_LINE_CODING: u8 = 0x20;
+const GET_LINE_CODING: u8 = 0x21;
+const SET_CONTROL_LINE_STATE: u8 = 0x22;
+const SEND_BREAK: u8 = 0x23;
+
+/// What the host set for the port, which only matters to a bridge to a UART.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LineCoding {
+    pub baud_rate: u32,
+    /// 0 for 1 stop bit, 1 for 1.5, 2 for 2.
+    pub stop_bits: u8,
+    /// 0 none, 1 odd, 2 even, 3 mark, 4 space.
+    pub parity: u8,
+    pub data_bits: u8,
+}
+
+impl LineCoding {
+    fn to_bytes(self) -> [u8; 7] {
+        let [a, b, c, d] = self.baud_rate.to_le_bytes();
+        [a, b, c, d, self.stop_bits, self.parity, self.data_bits]
+    }
+}
+
+/// The sizes of the buffers: `tx` to the host, which is not 0, and `rx` from
+/// it. Without `rx`, what the host sends is never taken.
+#[derive(Clone, Copy, Debug)]
+pub struct Buffers {
+    pub tx: usize,
+    pub rx: usize,
+}
+
+pub struct Cdc<C> {
+    out: Option<Endpoint<C>>,
+    input: Option<Endpoint<C>>,
+    packet: usize,
+    configured: AtomicBool,
+    dropping: AtomicBool,
+    dtr: AtomicBool,
+    rts: AtomicBool,
+    line: Spinlock<LineCoding>,
+    tx: Spinlock<RingBuffer>,
+    rx: Option<Spinlock<RingBuffer>>,
+    /// For the tasks: data to send, room for what comes, or the configuration.
+    to_send: Signal<()>,
+    to_receive: Signal<()>,
+    /// For the users: room in `tx`, data in `rx`.
+    writable: Signal<()>,
+    readable: Signal<()>,
+}
+
+impl<C: DeviceController> Cdc<C> {
+    /// `None` if there is no memory for the buffers.
+    pub fn new(buffers: Buffers) -> Option<Self> {
+        let rx = match buffers.rx {
+            0 => None,
+            size => Some(Spinlock::new(RingBuffer::new(size).ok()?)),
+        };
+        Some(Self {
+            out: None,
+            input: None,
+            packet: 0,
+            configured: AtomicBool::new(false),
+            dropping: AtomicBool::new(false),
+            dtr: AtomicBool::new(false),
+            rts: AtomicBool::new(false),
+            line: Spinlock::new(LineCoding { baud_rate: 115_200, stop_bits: 0, parity: 0, data_bits: 8 }),
+            tx: Spinlock::new(RingBuffer::new(buffers.tx).ok()?),
+            rx,
+            to_send: Signal::new(),
+            to_receive: Signal::new(),
+            writable: Signal::new(),
+            readable: Signal::new(),
+        })
+    }
+
+    /// A serial device driver for it, for `devkit::device::serial`.
+    pub fn serial_port(self: &Arc<Self>) -> SerialPort<C> {
+        SerialPort(self.clone())
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.configured.load(Ordering::Relaxed)
+    }
+
+    /// Whether the host says that a terminal has the port open, which not all
+    /// of them do.
+    pub fn dtr(&self) -> bool {
+        self.dtr.load(Ordering::Relaxed)
+    }
+
+    pub fn rts(&self) -> bool {
+        self.rts.load(Ordering::Relaxed)
+    }
+
+    pub fn line_coding(&self) -> LineCoding {
+        self.line.with(|line| *line)
+    }
+
+    /// Returns how much of `data` there was room for.
+    pub fn try_write(&self, data: &[u8]) -> usize {
+        let written = self.tx.with(|tx| tx.write(data));
+        if written > 0 {
+            self.to_send.signal(());
+        }
+        written
+    }
+
+    /// From one thread at a time. Returns once all of `data` is in the buffer,
+    /// or is dropped: at once while the host has not configured the device,
+    /// and after waiting 50 ms for room while it does not read, until it reads
+    /// again.
+    pub fn write(&self, data: &[u8]) {
+        if !self.is_configured() {
+            return;
+        }
+        let mut written = self.try_write(data);
+        while written < data.len() {
+            if self.dropping.load(Ordering::Relaxed) || self.writable.wait_timeout(TIMEOUT).is_none() {
+                self.dropping.store(true, Ordering::Relaxed);
+                return;
+            }
+            written += self.try_write(&data[written..]);
+        }
+    }
+
+    /// Returns what there was of what the host sent, up to `buffer`'s length.
+    pub fn try_read(&self, buffer: &mut [u8]) -> usize {
+        let Some(rx) = &self.rx else { return 0 };
+        let read = rx.with(|rx| rx.read(buffer));
+        if read > 0 {
+            self.to_receive.signal(());
+        }
+        read
+    }
+
+    /// From one thread or future at a time. Waits until the host sent
+    /// something, unless `buffer` is empty or there is no `rx` buffer.
+    pub fn read(&self, buffer: &mut [u8]) -> usize {
+        loop {
+            let read = self.try_read(buffer);
+            if read > 0 || buffer.is_empty() || self.rx.is_none() {
+                return read;
+            }
+            self.readable.wait();
+        }
+    }
+
+    pub async fn read_async(&self, buffer: &mut [u8]) -> usize {
+        loop {
+            let read = self.try_read(buffer);
+            if read > 0 || buffer.is_empty() || self.rx.is_none() {
+                return read;
+            }
+            self.readable.wait_async().await;
+        }
+    }
+
+    async fn transmit(&self) {
+        let Some(input) = &self.input else { return };
+        let mut packet = vec![0; self.packet];
+        loop {
+            let len = if self.is_configured() { self.tx.with(|tx| tx.read(&mut packet)) } else { 0 };
+            if len == 0 {
+                self.to_send.wait_async().await;
+                continue;
+            }
+            self.dropping.store(false, Ordering::Relaxed);
+            self.writable.signal(());
+            // A full packet does not end what the host reads, so the last one
+            // is followed by an empty one.
+            let last = self.tx.with(|tx| tx.is_empty());
+            // Fails only as the configuration goes, which takes the data with it.
+            let _ = input.write(&packet[..len], last).await;
+        }
+    }
+
+    async fn receive(&self) {
+        let (Some(out), Some(rx)) = (&self.out, &self.rx) else { return };
+        let mut packet = vec![0; self.packet];
+        loop {
+            let room = rx.with(|rx| rx.capacity() - rx.len());
+            if !self.is_configured() || room < packet.len() {
+                self.to_receive.wait_async().await;
+                continue;
+            }
+            if let Ok(len) = out.read(&mut packet).await {
+                rx.with(|rx| rx.write(&packet[..len]));
+                self.readable.signal(());
+            }
+        }
+    }
+}
+
+impl<C: DeviceController> Function<C> for Cdc<C> {
+    fn describe(&mut self, config: &mut ConfigBuilder<'_, C>) {
+        let high_speed = config.speed() == Speed::High;
+        self.packet = if high_speed { 512 } else { 64 };
+        // 16 ms, in frames at full speed and in 2^(n - 1) microframes at high.
+        let notify_interval = if high_speed { 8 } else { 16 };
+
+        let comm = config.interface(CLASS_COMM, SUBCLASS_ACM, 0, "");
+        let data = comm + 1;
+        config.append(&[5, CS_INTERFACE, FUNCTIONAL_HEADER, 0x10, 0x01]);
+        config.append(&[5, CS_INTERFACE, FUNCTIONAL_CALL_MANAGEMENT, 0, data]);
+        config.append(&[4, CS_INTERFACE, FUNCTIONAL_ACM, ACM_LINE_REQUESTS]);
+        config.append(&[5, CS_INTERFACE, FUNCTIONAL_UNION, comm, data]);
+        config.endpoint(EndpointType::Interrupt, true, NOTIFY_MAX_PACKET, notify_interval);
+        config.interface(CLASS_DATA, 0, 0, "");
+        self.out = Some(config.endpoint(EndpointType::Bulk, false, self.packet as u16, 0));
+        self.input = Some(config.endpoint(EndpointType::Bulk, true, self.packet as u16, 0));
+    }
+
+    fn run(self: Arc<Self>) -> Option<Task> {
+        Some(Box::pin(async move {
+            join!(self.transmit(), self.receive());
+        }))
+    }
+
+    fn configured(&self) {
+        self.configured.store(true, Ordering::Relaxed);
+        self.to_send.signal(());
+        self.to_receive.signal(());
+    }
+
+    fn unconfigured(&self) {
+        self.configured.store(false, Ordering::Relaxed);
+        self.dtr.store(false, Ordering::Relaxed);
+        self.rts.store(false, Ordering::Relaxed);
+    }
+
+    fn control(&self, request: &Setup, data: &mut [u8]) -> Option<usize> {
+        if request.request_type & REQ_TYPE_MASK != REQ_TYPE_CLASS {
+            return None;
+        }
+        match request.request {
+            SET_LINE_CODING => {
+                let bytes: [u8; 7] = data.get(..7)?.try_into().ok()?;
+                let baud_rate = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                let coding = LineCoding { baud_rate, stop_bits: bytes[4], parity: bytes[5], data_bits: bytes[6] };
+                self.line.with(|line| *line = coding);
+                Some(0)
+            }
+            GET_LINE_CODING => {
+                let bytes = self.line_coding().to_bytes();
+                let len = bytes.len().min(data.len());
+                data[..len].copy_from_slice(&bytes[..len]);
+                Some(len)
+            }
+            SET_CONTROL_LINE_STATE => {
+                self.dtr.store(request.value & 1 != 0, Ordering::Relaxed);
+                self.rts.store(request.value & 2 != 0, Ordering::Relaxed);
+                Some(0)
+            }
+            SEND_BREAK => Some(0),
+            _ => None,
+        }
+    }
+}
+
+/// A `Cdc` as a serial device driver: `write` is `Cdc::write`.
+pub struct SerialPort<C>(Arc<Cdc<C>>);
+
+impl<C: DeviceController> serial::Driver for SerialPort<C> {
+    fn info(&self) -> &serial::Info {
+        &serial::Info {}
+    }
+
+    fn write(&self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
+}

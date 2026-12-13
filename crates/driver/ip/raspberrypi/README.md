@@ -12,6 +12,7 @@ interrupts, and owns them; see [the shared IPs](../../../../docs/architecture.md
 | `gpio` | the user GPIO bank: functions, pads, levels and interrupts of its pins |
 | `fifo` | the FIFOs between the two cores |
 | `pio` | PIO: programs assembled at build time, and state machines that run them |
+| `usb` | the USB controller as a full-speed device |
 | `AliasBits` | the aliases of the bus that set or clear bits of a register in one write |
 
 ## Layout
@@ -238,3 +239,28 @@ while it is stopped. Dropping a `StateMachine` stops it, turns its output pins
 to inputs and lets them go, and frees what it took; it must be done in a
 thread. A machine should not `wait 1 irq` for a flag that the system waits for
 too, as the datasheets warn.
+
+## USB
+
+`usb::Controller` has the registers, the DPSRAM and what the interrupt wakes,
+whose handler is `usb::handler` with a pointer to it. Its methods are those of
+the HAL's `usb::DeviceController`, which the SoC implements with them. `init`
+sets up a controller that the SoC has just reset, with clk_usb at 48 MHz, as a
+device: VBUS detection is forced on, as boards do not connect VBUS to the
+controller, and it stays off the bus until `connect` turns on the pull-up.
+
+Every endpoint is single-buffered, with an interrupt per buffer. EP0 has the
+buffer at 0x100 for both directions; `open` gives the others buffers of their
+max packet size, rounded up to 64 bytes, from 0x180, which they keep until the
+next reset. Bulk and interrupt endpoints take up to 64 bytes, isochronous ones
+up to 1023. The handler only records what happened and wakes the futures, which
+copy packets to and from the DPSRAM and arm the next buffer. The other bits of
+a buffer's control are written at least one clk_usb before AVAILABLE, as the
+datasheet asks, by spinning for as many cycles of clk_sys as `new` is told.
+
+A SETUP clears the buffers of EP0, which also ends a stall, and ends a control
+transfer in progress. The address of a SET_ADDRESS is set once the status stage
+has gone. A write or a read on an endpoint that is still armed from one that
+was dropped waits for it to finish. A stall from the host keeps a transfer
+waiting; clearing it re-arms the buffer with DATA0. EP_ABORT is not used: on
+RP2040B0 and B1, it makes the controller NAK for good (RP2040-E2).

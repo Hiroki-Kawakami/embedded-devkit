@@ -6,7 +6,8 @@ which has these, and its console.
 
 ## Console
 
-That of [`generic_rp2350`](../generic_rp2350/README.md#console), on UART0:
+That of [`generic_rp2350`](../generic_rp2350/README.md#console), whose `usb`
+module this crate exports. On UART0:
 
 | | Pico 2 | Pico as a debugprobe |
 |---|---|---|

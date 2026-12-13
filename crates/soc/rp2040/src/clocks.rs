@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * Clocks (RP2040 datasheet, 2.15 to 2.18): clk_ref from the crystal, clk_sys
- * from PLL_SYS and clk_peri from clk_sys.
+ * from PLL_SYS, clk_peri from clk_sys, and clk_usb from PLL_USB.
  */
 
 use devkit_config::soc_rp2040::{SYS_CLOCK_HZ, XOSC_HZ};
@@ -18,17 +18,22 @@ pub const PERI_CLOCK_HZ: u32 = SYS_CLOCK_HZ;
 /// What bootloaders set up, whatever `sys-clock-hz` is.
 pub const DEFAULT_SYS_CLOCK_HZ: u32 = 125_000_000;
 
+pub const USB_CLOCK_HZ: u32 = 48_000_000;
+
 const XOSC: Xosc = unsafe { Xosc::new(0x4002_4000) };
 const PLL_SYS: Pll = unsafe { Pll::new(0x4002_8000) };
+const PLL_USB: Pll = unsafe { Pll::new(0x4002_c000) };
 
 const CLK_REF_SRC_XOSC: u32 = 2;
 const CLK_SYS_SRC_CLK_REF: u32 = 0;
 const CLK_SYS_SRC_AUX: u32 = 1;
 const CLK_SYS_AUXSRC_PLL_SYS: u32 = 0;
 const CLK_PERI_AUXSRC_CLK_SYS: u32 = 0;
+const CLK_USB_AUXSRC_PLL_USB: u32 = 0;
 
 const PLL: Settings = Settings::new(XOSC_HZ, SYS_CLOCK_HZ);
 const DEFAULT_PLL: Settings = Settings::new(XOSC_HZ, DEFAULT_SYS_CLOCK_HZ);
+const USB_PLL: Settings = Settings::new(XOSC_HZ, USB_CLOCK_HZ);
 
 /// For bootloaders: clk_sys at `DEFAULT_SYS_CLOCK_HZ`.
 pub(crate) fn init_defaults() {
@@ -77,6 +82,24 @@ pub(crate) fn peri_hz() -> Option<u32> {
         return None;
     }
     Some(PLL_SYS.output_hz(XOSC_HZ)? / div.int())
+}
+
+/// clk_usb at `USB_CLOCK_HZ` from PLL_USB, unless it already is.
+pub(crate) fn start_usb() {
+    let ctrl = CLOCKS.clk_usb_ctrl().read();
+    if PLL_USB.runs_with(&USB_PLL)
+        && ctrl.enable()
+        && ctrl.auxsrc() == CLK_USB_AUXSRC_PLL_USB
+        && CLOCKS.clk_usb_div().read().int() == 1
+    {
+        return;
+    }
+    CLOCKS.clk_usb_ctrl().clear_bits(|w| w.set_enable(true));
+    resets::cycle(|w| w.set_pll_usb(true));
+    PLL_USB.start(&USB_PLL);
+    CLOCKS.clk_usb_div().write(|w| w.set_int(1));
+    CLOCKS.clk_usb_ctrl().write(|w| w.set_auxsrc(CLK_USB_AUXSRC_PLL_USB));
+    CLOCKS.clk_usb_ctrl().set_bits(|w| w.set_enable(true));
 }
 
 fn set_up(pll: &Settings) {

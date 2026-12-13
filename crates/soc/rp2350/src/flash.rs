@@ -35,7 +35,7 @@ const XIP_SETUP_WORDS: usize = 64;
 /// The Thumb bit of the addresses of functions, on Arm.
 const CODE_ADDRESS: u32 = if cfg!(devkit_arch = "armv8m") { 1 } else { 0 };
 
-fn rom_function(code: [u8; 2]) -> u32 {
+pub(crate) fn rom_function(code: [u8; 2]) -> u32 {
     let (address, flags) = ROM_TABLE_LOOKUP;
     unsafe {
         let lookup = with_exposed_provenance::<u16>(address).read_volatile();

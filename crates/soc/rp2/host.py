@@ -158,13 +158,17 @@ class Rp2Soc(Soc):
     @flasher("usb")
     def flash_usb(self, elf):
         origin = self.resolved.memory["flash"].origin
-        for offset, path in self.write_files(self.contents(elf)):
+        for i, (offset, path) in enumerate(self.write_files(self.contents(elf))):
             address = origin + offset
+            # The first load reboots a program with the reset interface into
+            # BOOTSEL mode, where the device then stays.
+            force = ["-F"] if i == 0 else []
             try:
-                process.run([process.tool("picotool"), "load", "-u", "-v", path, "-t", "bin", "-o", f"{address:#x}"])
+                process.run([process.tool("picotool"), "load", "-u", "-v", path, "-t", "bin", "-o", f"{address:#x}",
+                             *force])
             except Error as e:
-                raise Error(f"{e}; the board has to be in BOOTSEL mode: "
-                            "hold its BOOTSEL button while connecting it to USB")
+                raise Error(f"{e}; the board has to run a program with the reset interface, such as the USB "
+                            "console, or be in BOOTSEL mode: hold its BOOTSEL button while connecting it to USB")
 
     @runner("usb", default=True)
     def run_usb(self, elf):

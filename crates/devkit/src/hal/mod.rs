@@ -10,6 +10,7 @@ pub mod gpio;
 pub mod i2c;
 pub mod mipi_dsi;
 pub mod pwm;
+pub mod usb;
 
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,9 @@ pub enum Error {
     Timeout,
     /// The hardware reported another error.
     Bus,
+    /// The endpoint is not open, or was closed during the transfer: by the
+    /// host, a reset or a control transfer that came first.
+    Closed,
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

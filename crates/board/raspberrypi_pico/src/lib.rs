@@ -7,7 +7,7 @@
 
 #![no_std]
 
-pub use board_generic_rp2040::{init_bootloader, init_early};
+pub use board_generic_rp2040::{init_bootloader, init_early, usb};
 use devkit::device::led::Led;
 use driver_gpio_led::GpioLed;
 use soc_rp2040::gpio::Output;

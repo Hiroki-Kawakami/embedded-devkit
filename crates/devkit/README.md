@@ -11,7 +11,7 @@ the devices that applications use.
 | `executor` | futures, tasks and timers ([design](docs/executor.md)) |
 | `time` | `Instant`, in microseconds since boot, and `Duration` |
 | `heap` | the global allocator, and memory with certain properties ([design](docs/heap.md)) |
-| `hal` | I2C buses, GPIO pins, PWMs and MIPI DSI hosts for drivers, whatever implements them ([HAL](#hal)) |
+| `hal` | I2C buses, GPIO pins, PWMs, MIPI DSI hosts and USB device controllers for drivers, whatever implements them ([HAL](#hal)) |
 | `device` | the devices of a board, such as LEDs, buttons and displays, whatever drives them ([design](docs/device.md)) |
 | `cache` | memory that hardware reads or writes past the CPU's data caches ([caches](#caches)) |
 | `partition` | the [partitions](../../docs/partitions.md) of the flash |
@@ -290,6 +290,14 @@ board makes the concrete types and hands them to the drivers.
   memory, whose rows follow each other without gaps. `start_video` returns a
   `Scanout`, which changes the address that frames come from and waits for a
   frame to start: once it has, the memory of the one before is no longer read.
+- **USB device.** A `usb::DeviceController` connects to the bus and reports
+  resets, suspends, resumes and SETUP packets as `usb::Event`s. One task answers
+  them on EP0: the data stage of a control read or write, then the status
+  stage, or a stall; a SETUP or a reset that comes first ends the transfer with
+  `Closed`. Other endpoints are opened by address, and `write` and `read` move
+  whole transfers of packets, one at a time per endpoint, from any task. They
+  end with `Closed` while the endpoint is not open, such as after a reset. The
+  stack on top is [`usb_device`](../usb_device/README.md).
 - **Dropping a future** stops what it does. Nothing touches its buffers after
   that, and the next call starts on hardware that is ready, or fails. An I2C
   transaction's buffers are not touched once its future is forgotten instead,

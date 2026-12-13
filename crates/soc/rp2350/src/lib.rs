@@ -22,11 +22,13 @@ pub mod pio;
 mod platform;
 #[cfg(devkit_arch = "rv32imac")]
 mod pmp;
+pub mod reboot;
 pub mod regs;
 mod resets;
 mod sync;
 mod time;
 pub mod uart;
+pub mod usb;
 #[cfg(devkit_arch = "rv32imac")]
 mod xh3irq;
 

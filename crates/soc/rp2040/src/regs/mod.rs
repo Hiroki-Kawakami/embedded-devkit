@@ -40,10 +40,6 @@ pub mod sysinfo;
 #[rustfmt::skip]
 pub mod tbman;
 #[rustfmt::skip]
-pub mod usb;
-#[rustfmt::skip]
-pub mod usb_device_dpram;
-#[rustfmt::skip]
 pub mod vreg_and_chip_reset;
 #[rustfmt::skip]
 pub mod watchdog;
@@ -66,8 +62,6 @@ pub const SIO: sio::Sio = unsafe { sio::Sio::new(0xd000_0000) };
 pub const SYSCFG: syscfg::Syscfg = unsafe { syscfg::Syscfg::new(0x4000_4000) };
 pub const SYSINFO: sysinfo::Sysinfo = unsafe { sysinfo::Sysinfo::new(0x4000_0000) };
 pub const TBMAN: tbman::Tbman = unsafe { tbman::Tbman::new(0x4006_c000) };
-pub const USB: usb::Usb = unsafe { usb::Usb::new(0x5011_0000) };
-pub const USB_DEVICE_DPRAM: usb_device_dpram::UsbDeviceDpram = unsafe { usb_device_dpram::UsbDeviceDpram::new(0x5010_0000) };
 pub const VREG_AND_CHIP_RESET: vreg_and_chip_reset::VregAndChipReset = unsafe { vreg_and_chip_reset::VregAndChipReset::new(0x4006_4000) };
 pub const WATCHDOG: watchdog::Watchdog = unsafe { watchdog::Watchdog::new(0x4005_8000) };
 pub const XIP_CTRL: xip_ctrl::XipCtrl = unsafe { xip_ctrl::XipCtrl::new(0x1400_0000) };

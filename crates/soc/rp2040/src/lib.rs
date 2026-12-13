@@ -17,11 +17,13 @@ pub mod i2c;
 pub mod interrupt;
 pub mod pio;
 mod platform;
+pub mod reboot;
 pub mod regs;
 mod resets;
 mod sync;
 mod time;
 pub mod uart;
+pub mod usb;
 
 pub use driver_raspberrypi::AliasBits;
 

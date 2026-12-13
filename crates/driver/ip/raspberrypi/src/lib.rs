@@ -16,6 +16,7 @@ pub mod gpio;
 pub mod pio;
 pub mod pll;
 pub mod timer;
+pub mod usb;
 pub mod xosc;
 
 pub use alias::AliasBits;

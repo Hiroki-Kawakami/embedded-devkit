@@ -17,21 +17,23 @@ bootloader and the runners are those of [`soc_rp2`](../rp2/README.md).
 | UART | partly | see [UART](#uart); no DMA, flow control or other formats than 8N1 |
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
 | PIO | yes | see [PIO](#pio); without DMA |
-| PSRAM, DMA, SPI, HSTX, USB, ADC, PWM | no | |
+| USB | partly | see [USB](#usb); device only |
+| Reboot | yes | `reboot`: into the program in flash or BOOTSEL mode |
+| PSRAM, DMA, SPI, HSTX, ADC, PWM | no | |
 | Non-secure state, TrustZone, security features | no | |
 | User mode, Hazard3's bit manipulation and code size extensions | no | |
 | Low-power modes | no | idle cores wait for interrupts (WFI) |
 
 `regs` defines the registers of the peripherals, including unsupported ones,
 but those of shared IPs: the crystal oscillator, the PLLs, the timers, the GPIO
-bank, the FIFOs between the cores and the PIOs are in
+bank, the FIFOs between the cores, the PIOs and the USB controller are in
 [`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md), the UARTs are
 PL011s of [`driver_arm`](../../driver/ip/arm/README.md), I2C DW_apb_i2cs of
 [`driver_synopsys`](../../driver/ip/synopsys/README.md). This crate gives them
 addresses, clocks, pins and interrupts. The SPI controllers, PL022s, the TRNG and
 the OTP controller have no registers here, and neither have the Cortex-M33
 registers (PPB) or the CSRs of the Hazard3s. Drivers share resets, pins and interrupts through this crate.
-GPIO and I2C implement the traits of [the HAL](../../devkit/README.md#hal); the rest
+GPIO, I2C and USB implement the traits of [the HAL](../../devkit/README.md#hal); the rest
 of the APIs here are specific to this SoC and may change.
 
 ## Settings
@@ -102,7 +104,8 @@ flash driver at the cores of `arch`.
 
 clk_ref is the crystal. clk_sys is PLL_SYS, with those of the possible settings
 that have the fastest VCO, for the least jitter. They are found at build time.
-clk_peri, for UARTs and I2C, is clk_sys.
+clk_peri, for UARTs and I2C, is clk_sys. clk_usb is 48 MHz from PLL_USB, which
+`usb::Usb::new` starts.
 
 The bootloader sets clk_sys to 150 MHz (`clocks::DEFAULT_SYS_CLOCK_HZ`), whatever
 `sys_clock_hz` is. `soc::init()` changes it to `sys_clock_hz` if the registers
@@ -236,3 +239,10 @@ PIO0, PIO1 and PIO2, of PIO version 1, are those of
   31 or 16 to 47, whichever the pins of its first claim fit, 0 to 31 if both;
   it keeps that window while it has state machines.
 - `rx_register` and `set_rx_register` read and write the RX FIFO's entries.
+
+## USB
+
+`usb::Usb` and `reboot` are as [on the RP2040](../rp2040/README.md#usb), but for
+the clock check: `Usb::new` takes any `sys_clock_hz`. Writing MAIN_CTRL in
+`init` also clears its PHY_ISO, which isolates the PHY from reset.
+`reboot::into_bootsel` calls the boot ROM's `reboot`, which reboots 10 ms later.

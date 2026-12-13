@@ -32,7 +32,7 @@ const PAGE_SIZE: usize = 0x100;
 const BLOCK_SIZE: u32 = 0x1_0000;
 const BLOCK_ERASE: u32 = 0xd8;
 
-fn rom_function(code: [u8; 2]) -> u32 {
+pub(crate) fn rom_function(code: [u8; 2]) -> u32 {
     unsafe {
         let table = with_exposed_provenance::<u16>(0x14).read_volatile();
         let lookup = with_exposed_provenance::<u16>(0x18).read_volatile();

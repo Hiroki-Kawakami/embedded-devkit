@@ -11,9 +11,21 @@ it and use its crate.
 | `init_bootloader` | for the bootloader: starts the console |
 | `init_early` | for `entry!`, before the SoC: logs to the bootloader's console |
 | `init` | for `entry!`, once the [device](../../devkit/docs/device.md) thread runs: moves the console to a serial device |
+| `usb` | the USB device, and the console on it ([USB](#usb)) |
+
+## Settings
+
+| setting | values | default | |
+|---|---|---|---|
+| `console` | `uart0`, `usb`, `none` | `uart0` | where logs and panics go; cfg `generic_rp2350_console` |
 
 ## Console
 
-As [that of `generic_rp2040`](../generic_rp2040/README.md#console): UART0 at 115200
-baud, 8N1, TX on GP0 and RX on GP1, with a buffer of 1 KB once `init` has run.
-Applications get `InUse` for `Uart0`, GP0 and GP1.
+As [that of `generic_rp2040`](../generic_rp2040/README.md#console). With `uart0`:
+UART0 at 115200 baud, 8N1, TX on GP0 and RX on GP1, with a buffer of 1 KB once
+`init` has run. Applications get `InUse` for `Uart0`, GP0 and GP1.
+
+## USB
+
+As [that of `generic_rp2040`](../generic_rp2040/README.md#usb), with pico-sdk's
+IDs for the RP2350 (`2e8a:0009`) and the product string "RP2350".

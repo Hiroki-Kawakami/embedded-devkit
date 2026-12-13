@@ -30,8 +30,11 @@ and the code of the wait loop.
 | `usb` (default) | writes the flash with picotool | also reboots the board |
 | `swd` | writes the flash with OpenOCD | also resets the chip; with `lrun`, loads the bootloader and the application to SRAM instead |
 
-- **`usb`** needs the board in BOOTSEL mode: hold its BOOTSEL button while
-  connecting it to USB.
+- **`usb`** needs the board in BOOTSEL mode, or a program on it with the reset
+  interface of pico-sdk, such as the USB console of the generic boards. The
+  first write reboots such a program into BOOTSEL mode, where `devkit flash`
+  leaves the board. Otherwise, hold its BOOTSEL button while connecting it to
+  USB.
 - **`swd`** works with any CMSIS-DAP adapter, such as a Pico with Raspberry Pi's
   debugprobe firmware. It uses 5 MHz. This is the only one that can run `lrun`
   without writing the application to the flash.
