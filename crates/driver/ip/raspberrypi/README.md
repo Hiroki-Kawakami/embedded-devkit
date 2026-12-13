@@ -11,7 +11,7 @@ interrupts, and owns them; see [the shared IPs](../../../../docs/architecture.md
 | `timer` | the 64-bit microsecond timer and its four alarms |
 | `gpio` | the user GPIO bank: functions, pads, levels and interrupts of its pins |
 | `fifo` | the FIFOs between the two cores |
-| `pio` | PIO: programs assembled at build time, and state machines that run them |
+| `pio` | PIO: programs assembled at build time, state machines that run them, and an SPI bus with a single data line on them |
 | `usb` | the USB controller as a full-speed device |
 | `AliasBits` | the aliases of the bus that set or clear bits of a register in one write |
 
@@ -239,6 +239,22 @@ while it is stopped. Dropping a `StateMachine` stops it, turns its output pins
 to inputs and lets them go, and frees what it took; it must be done in a
 thread. A machine should not `wait 1 irq` for a flag that the system waits for
 too, as the datasheets warn.
+
+### SPI with a single data line
+
+`HalfDuplexSpi::new(clock, data)` claims a state machine for an SPI bus whose
+data line goes both ways, and implements the HAL's `spi::Bus`; the SoC exports
+it for its PIOs. It drives both pins low until the first transaction. The
+writes of a transaction go out, then its reads come in, on the same pin; a
+write after a read starts the next segment, under the same chip select.
+Transfers are `Unsupported`, and so are modes other than mode 0 and
+frequencies above a sixth of the system clock.
+
+A bit is two PIO cycles with the clock low and one high. The data pin is
+sampled as the clock rises, without the input synchronizer of the PIO, so that
+it is not two cycles early. The CPU moves the words: while it falls behind, the
+machine waits with the clock low, which a device that changes data on the
+rising edge does not notice either.
 
 ## USB
 

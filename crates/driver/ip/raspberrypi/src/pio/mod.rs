@@ -11,6 +11,7 @@
 mod asm;
 mod program;
 pub mod regs;
+mod spi;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ use devkit::reg::{RW, Reg};
 use devkit::sync::{Mutex, Signal};
 
 pub use program::{Instr, Irq, Label, Loadable, Program, V0, V1, Version};
+pub use spi::HalfDuplexSpi;
 use program::{Body, Fifo, GROUPS, GroupId, MAX_LEN, NONE};
 use regs::Bits;
 use state::{BlockState, GroupNames, Line, MAX_PIOS, SMS};
@@ -532,6 +534,7 @@ pub struct StateMachine<C: Chip> {
     fifo: Fifo,
     map: [u8; FLAGS],
     names: u8,
+    bypassed: u32,
     held: Held<C>,
 }
 
@@ -619,6 +622,7 @@ impl<C: Chip> StateMachine<C> {
             fifo: body.fifo,
             map: loaded.map,
             names: body.irqs.len() as u8,
+            bypassed: 0,
             held: Held { pins: Vec::new(), readers: Vec::new() },
         };
         let mut states = PinStates { mask: 0, outputs: 0, highs: 0 };
@@ -810,6 +814,23 @@ impl<C: Chip> StateMachine<C> {
         self.regs.instr(self.sm as usize).write_value(word as u32);
     }
 
+    /// Reads a GPIO of the window without the two cycles of its input
+    /// synchronizer, for inputs that are stable when sampled. Undone when
+    /// dropped.
+    fn bypass_input_sync(&mut self, gpio: usize) {
+        let bit = 1 << (gpio - self.window as usize);
+        self.bypassed |= bit;
+        self.regs.input_sync_bypass().set_bits(|w| w.0 = bit);
+    }
+
+    /// Empties both FIFOs, as joining them and back does.
+    fn clear_fifos(&self) {
+        let shiftctrl = self.regs.shiftctrl(self.sm as usize);
+        let value = shiftctrl.read();
+        shiftctrl.modify(|w| w.set_fjoin_rx(!w.fjoin_rx()));
+        shiftctrl.write_value(value);
+    }
+
     /// Its FIFOs, to be used at the same time.
     pub fn fifos(&mut self) -> (Tx<'_, C>, Rx<'_, C>) {
         let port = Port { regs: self.regs, index: self.index, sm: self.sm, line: self.line };
@@ -913,6 +934,9 @@ impl<C: Chip> Drop for StateMachine<C> {
     fn drop(&mut self) {
         self.stop();
         self.regs.inte(self.line as usize).clear_bits(|w| w.0 = 0x11 << self.sm);
+        if self.bypassed != 0 {
+            self.regs.input_sync_bypass().clear_bits(|w| w.0 = self.bypassed);
+        }
         let outputs = self.held.pins.iter().fold(0, |m, (gpio, _)| m | 1u64 << gpio);
         let states = PinStates { mask: outputs, outputs: 0, highs: 0 };
         self.with_set_pins(|m| m.apply_directions(&states));

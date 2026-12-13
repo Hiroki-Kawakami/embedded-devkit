@@ -12,6 +12,7 @@ pub mod mipi_dsi;
 pub mod pwm;
 pub mod sdio;
 pub mod sdmmc;
+pub mod spi;
 pub mod usb;
 
 #[cfg(test)]

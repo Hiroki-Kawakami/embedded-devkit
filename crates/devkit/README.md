@@ -265,6 +265,12 @@ board makes the concrete types and hands them to the drivers.
   a row. An `i2c::Address` is always within its width: `seven` and `ten` are
   for constants, and fail the build in a `const`; `try_seven` and `try_ten`
   are for values from elsewhere.
+- **SPI.** An implementation has `spi::Bus::transaction`: the operations in
+  turn, most significant bit first, at the `Config`'s frequency and mode. A bus
+  with a single data line writes and reads, and fails with `Unsupported` for a
+  transfer. `spi::SharedBus` lets devices share a bus, each as an `spi::Device`
+  with its config and its chip select, a `SyncOutputPin` that is low while the
+  device's transactions run, and high again if one is dropped.
 - **GPIO.** `OutputPin`, `InputPin` and `WaitPin` are async, as pins of an I/O
   expander take a transaction. `WaitPin` is for pins that can wait without
   polling. A wait for a level ends at once if the pin is at it; an edge counts

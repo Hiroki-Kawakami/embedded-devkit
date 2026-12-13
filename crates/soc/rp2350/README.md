@@ -180,8 +180,9 @@ none. `write` starts from 0, not from the reset value.
 ## GPIO
 
 As [that of the RP2040](../rp2040/README.md#gpio): `Output` and `Input`, which
-implement `OutputPin`, `SyncOutputPin`, `InputPin` and `WaitPin`. The first
-`Input` takes `IoBank0` on the calling core for good. Pins from 32 on, of
+implement `OutputPin`, `SyncOutputPin`, `InputPin` and `WaitPin`, and `Reader`,
+which waits too. The first `Input`, or the first wait of a `Reader`, takes
+`IoBank0` on the calling core for good. Pins from 32 on, of
 `qfn80`, use the upper registers of SIO.
 
 ## I2C
@@ -230,7 +231,7 @@ copies the vector table of the Cortex-M33s to RAM with `xip`.
 PIO0, PIO1 and PIO2, of PIO version 1, are those of
 [`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md#pio), as
 [on the RP2040](../rp2040/README.md#pio), with `PioId::Pio2` and `Rp2350`, the
-`Chip`. Programs of both versions run here.
+`Chip`, and `HalfDuplexSpi`. Programs of both versions run here.
 
 - The state machines run from clk_sys, `sys_clock_hz`.
 - All 8 flags can interrupt the system. The interrupts are `Pio00` to `Pio21`,

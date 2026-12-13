@@ -147,3 +147,87 @@ fn transactions_are_send() {
     assert_send(&device.write_read(&[0], &mut read));
     assert_send(&device.bus().lock());
 }
+
+mod spi {
+    use std::pin::pin;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::task::Poll;
+    use std::vec::Vec;
+
+    use super::super::gpio::SyncOutputPin;
+    use super::super::spi::{Bus, Config, Device, Mode, Operation, SharedBus};
+    use super::super::{Error, Result};
+    use super::poll_once;
+
+    #[derive(Clone, Default)]
+    struct Select(Arc<AtomicBool>);
+
+    impl SyncOutputPin for Select {
+        fn set(&self, high: bool) {
+            self.0.store(high, Ordering::SeqCst);
+        }
+    }
+
+    /// Records whether the device was selected, and finishes once `open` is
+    /// set.
+    struct FakeBus {
+        select: Select,
+        selected: Arc<Mutex<Vec<bool>>>,
+        open: Arc<AtomicBool>,
+    }
+
+    impl Bus for FakeBus {
+        async fn transaction(&mut self, _: &Config, operations: &mut [Operation<'_>]) -> Result<()> {
+            self.selected.lock().unwrap().push(!self.select.0.load(Ordering::SeqCst));
+            std::future::poll_fn(|_| if self.open.load(Ordering::SeqCst) { Poll::Ready(()) } else { Poll::Pending })
+                .await;
+            for operation in operations.iter_mut() {
+                if let Operation::Read(data) = operation {
+                    data.fill(0x5a);
+                }
+                if let Operation::Transfer { read, write } = operation
+                    && read.len() != write.len()
+                {
+                    return Err(Error::InvalidArgument);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    const CONFIG: Config = Config { frequency_hz: 1_000_000, mode: Mode::Mode0 };
+
+    fn device() -> (Device<FakeBus, Select>, Select, Arc<Mutex<Vec<bool>>>, Arc<AtomicBool>) {
+        let select = Select::default();
+        let selected = Arc::new(Mutex::new(Vec::new()));
+        let open = Arc::new(AtomicBool::new(false));
+        let bus = FakeBus { select: select.clone(), selected: selected.clone(), open: open.clone() };
+        (Device::new(SharedBus::new(bus), CONFIG, select.clone()), select, selected, open)
+    }
+
+    #[test]
+    fn a_device_is_selected_only_during_its_transactions() {
+        let (device, select, selected, open) = device();
+        assert!(select.0.load(Ordering::SeqCst));
+        open.store(true, Ordering::SeqCst);
+        let mut read = [0; 2];
+        assert_eq!(poll_once(pin!(device.write_read(&[1], &mut read))), Poll::Ready(Ok(())));
+        assert_eq!(read, [0x5a, 0x5a]);
+        assert_eq!(*selected.lock().unwrap(), [true]);
+        assert!(select.0.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_dropped_transaction_deselects_the_device() {
+        let (device, select, _, open) = device();
+        {
+            let future = pin!(device.write(&[1]));
+            assert!(poll_once(future).is_pending());
+            assert!(!select.0.load(Ordering::SeqCst));
+        }
+        assert!(select.0.load(Ordering::SeqCst));
+        open.store(true, Ordering::SeqCst);
+        assert!(poll_once(pin!(device.write(&[2]))).is_ready());
+    }
+}

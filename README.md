@@ -8,7 +8,7 @@ its `devkit.ncl`, and runs the result. Nix provides the tools.
 
 | SoC | boards |
 |---|---|
-| [RP2040](crates/soc/rp2040/README.md) | [generic](crates/board/generic_rp2040/README.md), [Raspberry Pi Pico](crates/board/raspberrypi_pico/README.md) |
+| [RP2040](crates/soc/rp2040/README.md) | [generic](crates/board/generic_rp2040/README.md), [Raspberry Pi Pico and Pico W](crates/board/raspberrypi_pico/README.md) |
 | [RP2350](crates/soc/rp2350/README.md), Arm or RISC-V cores | [generic](crates/board/generic_rp2350/README.md), [Raspberry Pi Pico 2](crates/board/raspberrypi_pico2/README.md) |
 | [ESP32-C6](crates/soc/esp32c6/README.md) | [generic](crates/board/generic_esp32c6/README.md), [Seeed Studio XIAO ESP32C6](crates/board/xiao_esp32c6/README.md) |
 | [ESP32-P4](crates/soc/esp32p4/README.md), revisions before 3 | [generic](crates/board/generic_esp32p4/README.md), [M5Stack Tab5](crates/board/m5stack_tab5/README.md) |
@@ -131,7 +131,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_evaluate.py
 | [`board_generic_rp2350`](crates/board/generic_rp2350/README.md) | an RP2350 with nothing else, the base of its boards |
 | [`board_generic_esp32c6`](crates/board/generic_esp32c6/README.md) | an ESP32-C6 with nothing else, the base of its boards |
 | [`board_generic_esp32p4`](crates/board/generic_esp32p4/README.md) | an ESP32-P4 with nothing else, the base of its boards |
-| [`board_raspberrypi_pico`](crates/board/raspberrypi_pico/README.md) | Raspberry Pi Pico |
+| [`board_raspberrypi_pico`](crates/board/raspberrypi_pico/README.md) | Raspberry Pi Pico and Pico W |
 | [`board_raspberrypi_pico2`](crates/board/raspberrypi_pico2/README.md) | Raspberry Pi Pico 2 |
 | [`board_xiao_esp32c6`](crates/board/xiao_esp32c6/README.md) | Seeed Studio XIAO ESP32C6 |
 | [`board_m5stack_tab5`](crates/board/m5stack_tab5/README.md) | M5Stack Tab5 |

@@ -169,6 +169,11 @@ The first `Input` takes the interrupt of all pins, `IoBank0`, on the calling cor
 and keeps it for good. Making one fails with `InUse` if something else has it. A
 wait turns the pin's interrupt on, and the handler turns it off when it comes.
 
+`Reader` reads a pin without owning it, whatever drives it, such as a state
+machine of a PIO, and implements `InputPin` and `WaitPin`. Its first wait takes
+`IoBank0` as the first `Input` does, or fails with `InUse`. A pin is waited for
+by one `Input` or `Reader` at a time.
+
 ## I2C
 
 ```rust
@@ -268,7 +273,7 @@ PIO0 and PIO1, of PIO version 0, are those of
 [`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md#pio), which has the
 syntax of `pio!` and what a `StateMachine` does. `pio` exports them for this
 SoC: `Builder`, `StateMachine`, `Tx`, `Rx`, `claim_group`, `start_in_sync`,
-`PioId`, and `Rp2040`, the `Chip`.
+`HalfDuplexSpi`, `PioId`, and `Rp2040`, the `Chip`.
 
 - The state machines run from clk_sys, `sys_clock_hz`.
 - They see GPIOs 0 to 29. Flags 0 to 3 can interrupt the system, so `public`

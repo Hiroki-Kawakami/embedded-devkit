@@ -241,23 +241,40 @@ impl InputPin for Input {
 
 impl WaitPin for Input {
     async fn wait(&mut self, trigger: Trigger) -> hal::Result<()> {
-        let interrupt = match trigger {
-            Trigger::Low if !self.is_high() => return Ok(()),
-            Trigger::High if self.is_high() => return Ok(()),
-            Trigger::Low => PinInterrupt::Low,
-            Trigger::High => PinInterrupt::High,
-            Trigger::Falling => PinInterrupt::Falling,
-            Trigger::Rising => PinInterrupt::Rising,
-            Trigger::AnyEdge => PinInterrupt::AnyEdge,
-        };
-        let number = self.pin.number;
-        let Some(bank) = BANK_INTERRUPT.get() else { unreachable!() };
-        let armed = Armed { core: bank.core() as usize, pin: number };
-        WAKE[number].try_take();
-        GPIO.listen(armed.core, number, interrupt);
-        WAKE[number].wait_async().await;
-        Ok(())
+        wait(self.pin.number, trigger).await
     }
+}
+
+impl InputPin for Reader {
+    async fn get(&mut self) -> hal::Result<bool> {
+        Ok(self.is_high())
+    }
+}
+
+/// The first wait takes `IoBank0` as `Input::new` does, or fails with `InUse`.
+impl WaitPin for Reader {
+    async fn wait(&mut self, trigger: Trigger) -> hal::Result<()> {
+        wait(self.number, trigger).await
+    }
+}
+
+/// One at a time for a pin, whatever waits for it.
+async fn wait(number: usize, trigger: Trigger) -> hal::Result<()> {
+    let interrupt = match trigger {
+        Trigger::Low if !GPIO.level(number) => return Ok(()),
+        Trigger::High if GPIO.level(number) => return Ok(()),
+        Trigger::Low => PinInterrupt::Low,
+        Trigger::High => PinInterrupt::High,
+        Trigger::Falling => PinInterrupt::Falling,
+        Trigger::Rising => PinInterrupt::Rising,
+        Trigger::AnyEdge => PinInterrupt::AnyEdge,
+    };
+    let bank = bank_interrupt()?;
+    let armed = Armed { core: bank.core() as usize, pin: number };
+    WAKE[number].try_take();
+    GPIO.listen(armed.core, number, interrupt);
+    WAKE[number].wait_async().await;
+    Ok(())
 }
 
 /// Turns the interrupt of a wait off if the handler did not.

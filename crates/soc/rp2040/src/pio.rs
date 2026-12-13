@@ -35,6 +35,7 @@ pub type Builder<'a> = driver::Builder<'a, Rp2040>;
 pub type StateMachine = driver::StateMachine<Rp2040>;
 pub type Tx<'a> = driver::Tx<'a, Rp2040>;
 pub type Rx<'a> = driver::Rx<'a, Rp2040>;
+pub type HalfDuplexSpi = driver::HalfDuplexSpi<Rp2040>;
 
 /// See `driver_raspberrypi::pio::claim_group`.
 pub fn claim_group<const N: usize>(builders: [Builder<'_>; N]) -> hal::Result<[StateMachine; N]> {
