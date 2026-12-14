@@ -131,7 +131,8 @@ def resolve(evaluation, project_root):
         raise Error("bootloader `partition_table` is not within bootloader `flash`")
 
     align = t["partition_align"]
-    check_keys("partition_align", align, set(partitions.KINDS), required=set(partitions.KINDS))
+    kinds = set(partitions.ALIGNED_AS.values())
+    check_keys("partition_align", align, kinds, required=kinds)
     entries = t.get("partitions")
     if entries is not None:
         entries = [{**e, "image": project_root / e["image"]} if "image" in e else e for e in entries]

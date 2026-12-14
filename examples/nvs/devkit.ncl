@@ -2,7 +2,7 @@ fun devkit => devkit.app {
   name = "nvs",
   dependencies = ["devkit_nvs"],
   partitions = [
-    { name = "nvs", type = "data", size = 0x6000 },
+    { name = "nvs", type = "nvs", size = 0x6000 },
     { name = "app", type = "app" },
   ],
   default_target = "pico",

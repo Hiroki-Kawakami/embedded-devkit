@@ -34,11 +34,13 @@ fn crc_is_zlibs() {
 
 #[test]
 fn parses_entries() {
-    let bytes = table(&[entry("kvs", 1, 0x4000, 0x6000), entry("app", 0, 0x10000, 0x1f0000)]);
+    let bytes =
+        table(&[entry("kvs", 1, 0x4000, 0x6000), entry("app", 0, 0x10000, 0x1f0000), entry("nvs", 2, 0x200000, 0x6000)]);
     let parts: Vec<_> = Table::parse(&bytes).unwrap().iter().collect();
-    assert_eq!(parts.len(), 2);
+    assert_eq!(parts.len(), 3);
     assert_eq!((parts[0].name(), parts[0].kind(), parts[0].offset(), parts[0].size()), ("kvs", Kind::Data, 0x4000, 0x6000));
     assert_eq!((parts[1].name(), parts[1].kind(), parts[1].offset(), parts[1].size()), ("app", Kind::App, 0x10000, 0x1f0000));
+    assert_eq!((parts[2].name(), parts[2].kind(), parts[2].offset(), parts[2].size()), ("nvs", Kind::Nvs, 0x200000, 0x6000));
 }
 
 #[test]
@@ -64,7 +66,7 @@ fn rejects_changed_bytes() {
 
 #[test]
 fn rejects_bad_entries() {
-    for bad in [entry("", 1, 0, 0x1000), entry("app", 2, 0, 0x1000), {
+    for bad in [entry("", 1, 0, 0x1000), entry("app", 3, 0, 0x1000), {
         let mut e = entry("a", 1, 0, 0x1000);
         e[2] = b'b';
         e

@@ -16,6 +16,11 @@ A crate depends only on those to its left:
 devkit_macros <- devkit <- arch_*, driver_* <- soc_* <- board_* <- application
 ```
 
+The drivers of devices, in `crates/driver/device/` and `crates/driver/generic/`,
+may also use `soc`, for a device that is part of some SoCs or what works better
+on one; such a driver is between `soc_*` and `board_*`, and works only with the
+SoCs it is written for. Those of shared IPs, in `crates/driver/ip/`, stay to the
+left of `soc_*`.
 Within the arch and SoC layers, the crate of a family, as `arch_riscv` or `soc_esp`, is to
 the left of those of its members. `devkit_boot` depends on nothing; a SoC's
 bootloader is a separate program that depends on it, on `devkit` and on the

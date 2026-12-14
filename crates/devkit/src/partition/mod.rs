@@ -24,6 +24,8 @@ const MAX_ENTRIES: usize = (TABLE_SIZE - HEADER_SIZE) / ENTRY_SIZE;
 pub enum Kind {
     App,
     Data,
+    /// Data in the format of `devkit_nvs`.
+    Nvs,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -165,6 +167,7 @@ impl<'a> Table<'a> {
         let kind = match bytes[24] {
             0 => Kind::App,
             1 => Kind::Data,
+            2 => Kind::Nvs,
             _ => return None,
         };
         Some(Partition { name, kind, offset: word(16), size: word(20) })

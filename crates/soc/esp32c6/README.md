@@ -1,7 +1,8 @@
 # soc_esp32c6
 
 ESP32-C6: one RISC-V core (RV32IMAC) at up to 160 MHz, 512 KB of SRAM and flash
-that the cache maps. The low-power core and the radios are not used. The
+that the cache maps. The low-power core and the radios are not used; `modem`
+has what a driver of the radio needs of the SoC. The
 bootloader, the boot flash and the runners are those of
 [`soc_esp`](../esp/README.md). Peripherals that other Espressif SoCs share are in
 [`driver_espressif`](../../driver/ip/espressif/README.md); this crate gives them
@@ -22,6 +23,7 @@ addresses, clocks, pins and interrupts.
 | USB Serial/JTAG | partly | transmitting on its serial port, for consoles |
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
 | LEDC | partly | see [LEDC](#ledc); PWM outputs from the crystal, without fades |
+| Modem | partly | see [Modem](#modem); what Wi-Fi needs |
 | LP core, LP memory, Wi-Fi, Bluetooth, 802.15.4 | no | |
 | DMA, SPI, RMT, ADC, TWAI and others | no | |
 | Low-power modes | no | an idle core waits for interrupts (WFI) |
@@ -112,23 +114,44 @@ ELF file. The [bootloader](../esp/boot/README.md)
 5. loads the application with [`devkit_boot`](../../boot/README.md).
 
 `soc::init()` stops the watchdogs again, as a debugger may start a program
-without the bootloader. For `lrun`, it also sets up the flash with the boot ROM's
+without the bootloader. It then turns off the filters of the access permission
+management, which after a reset let only the CPU reach memory, not DMA, and
+sets up the PMU's power modes, the regulators' voltages from eFuse and the
+bandgap's offset code from eFuse, as ESP-IDF does. For `lrun`, it also sets up the flash with the boot ROM's
 `esp_rom_spiflash_attach`, for slow reads, and maps it, which the download mode
 does not.
 
 ## Clocks and time
 
-The boot ROM already runs the core from the 480 MHz PLL, both when it boots from
-flash and in its download mode. The bootloader divides that down to 160 MHz
-(`clocks::DEFAULT_CPU_CLOCK_HZ`), whatever `cpu_clock_hz` is, and `soc::init()`
-to `cpu_clock_hz` if the divider is not already that. If the core is not on the
-PLL, as is never the case after the boot ROM, the clock is left alone. UARTs and
-I2C are clocked from the 40 MHz crystal, so their speeds do not depend on the
-core's clock.
+After a power-on reset, the boot ROM runs the core from the 40 MHz crystal;
+after other resets, it may run it from the 480 MHz PLL. The bootloader divides
+the PLL down to 160 MHz (`clocks::DEFAULT_CPU_CLOCK_HZ`) if the core is on it,
+and leaves the crystal alone. `soc::init()` starts the PLL again from the
+crystal and calibrates it, as ESP-IDF does, since the boot ROM's calibration is
+off enough for the radio to receive nothing, then runs the core from it at
+`cpu_clock_hz` and tells the boot ROM's functions that frequency. The flash's
+clock follows the PLL with the divider the boot ROM set. UARTs and I2C are
+clocked from the 40 MHz crystal, so their speeds do not depend on the core's
+clock.
+
+It also stores the crystal's frequency where the boot ROM's functions read it.
 
 `Instant` is unit 0 of the SYSTIMER, which counts at 16 MHz, from the crystal,
 since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
 [`driver_espressif`](../../driver/ip/espressif/README.md#systimer)'s.
+
+## Modem
+
+`modem` has what a driver of the radio needs of the SoC:
+
+| | |
+|---|---|
+| `enable(module)`, `disable(module)` | the clocks of the modem that `Wifi`, `Phy`, `PhyCalibration`, `Coexistence` or `Etm` needs, counted per user, from any context; the first also keeps the modem's clock domains running while the chip is active |
+| `set_wifi_initialized` | once set, the MAC and baseband of Wi-Fi keep their clocks when disabled |
+| `clock_bits`, `reset_wifi_mac` | the clocks that are on, and a reset of the MAC |
+| `mac_address(index)` | from eFuse: the station's, the access point's and Bluetooth's |
+| `random()` | random only while the radio is on |
+| `slow_clock_period()` | the low-power clock's period, measured against the crystal in about 8 ms, also stored for the boot ROM's functions |
 
 ## Interrupts
 

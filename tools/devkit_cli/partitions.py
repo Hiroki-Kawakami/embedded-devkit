@@ -11,7 +11,9 @@ TABLE_SIZE = 0x1000
 NAME_SIZE = 16
 MAGIC = b"DKPT"
 MAX_ENTRIES = (TABLE_SIZE - 16) // 32
-KINDS = {"app": 0, "data": 1}
+KINDS = {"app": 0, "data": 1, "nvs": 2}
+# The kinds that `partition_align` has, by which each kind is aligned.
+ALIGNED_AS = {"app": "app", "data": "data", "nvs": "data"}
 DEFAULT = [{"name": "app", "type": "app"}]
 
 
@@ -49,12 +51,13 @@ def resolve(entries, start, flash_size, align):
             raise Error(f"{where}: there are two of that name")
         if kind not in KINDS:
             raise Error(f"{where}: type `{kind}`; expected one of {', '.join(KINDS)}")
-        if "image" in entry and kind != "data":
-            raise Error(f"{where}: only data partitions have an `image`")
+        if "image" in entry and kind == "app":
+            raise Error(f"{where}: only data and nvs partitions have an `image`")
 
-        offset = entry.get("offset", -(-at // align[kind]) * align[kind])
-        if offset % align[kind]:
-            raise Error(f"{where}: offset {offset:#x} is not a multiple of {align[kind]:#x}")
+        alignment = align[ALIGNED_AS[kind]]
+        offset = entry.get("offset", -(-at // alignment) * alignment)
+        if offset % alignment:
+            raise Error(f"{where}: offset {offset:#x} is not a multiple of {alignment:#x}")
         if offset < at:
             raise Error(f"{where}: offset {offset:#x} overlaps what is before it, up to {at:#x}")
         if "size" in entry:
@@ -87,7 +90,7 @@ def table(partitions):
 
 
 def image(partition):
-    """The contents of a data partition's `image`."""
+    """The contents of a partition's `image`."""
     try:
         data = partition.image.read_bytes()
     except OSError as e:

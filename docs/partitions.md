@@ -1,7 +1,8 @@
 # Partitions
 
 The flash holds the bootloader, a table of partitions and the partitions. One of
-them is the application's, the others are data, such as storage or resources.
+them is the application's, the others are data, such as storage or resources,
+or keys and values of [`devkit_nvs`](../crates/nvs/README.md).
 
 ```
 start of the flash   the bootloader          bootloader.flash of the SoC
@@ -23,6 +24,7 @@ fun devkit => devkit.app {
   name = "storage",
   partitions = [
     { name = "kvs", type = "data", size = 0x6000 },
+    { name = "nvs", type = "nvs", size = 0x6000 },
     { name = "app", type = "app", size = 0x100000 },
     { name = "assets", type = "data", image = "assets.bin" },
   ],
@@ -40,23 +42,23 @@ of the flash after the bootloader.
 | key | |
 |---|---|
 | `name` | 1 to 16 bytes, unique (required) |
-| `type` | `app` or `data` (required) |
+| `type` | `app`, `data`, or `nvs` for data in the format of `devkit_nvs` (required) |
 | `offset` | from the start of the flash; by default right after the one before |
 | `size` | only the last one may leave it out, to take the rest of the flash |
-| `image` | for data partitions: a file to write there, from the directory of the project |
+| `image` | for data and nvs partitions: a file to write there, from the directory of the project |
 
 There is exactly one `app`. Partitions are in the order of their offsets, and
-`partition_align` of the SoC aligns them by their type. The offsets that are
-left out are rounded up to it. Sizes are multiples of the alignment of `data`,
+`partition_align` of the SoC aligns them by their type, `nvs` as `data`. The
+offsets that are left out are rounded up to it. Sizes are multiples of the alignment of `data`,
 which is what the flash erases at once.
 
 ## Writing them
 
 `devkit flash`, and `devkit run` when it writes the flash, write the bootloader,
-the table, the application and the images of data partitions. With `lrun`,
-`devkit run` writes only the table and the images, then loads the application
-into SRAM. What data partitions without an `image` hold is neither written nor
-erased.
+the table, the application and the images of the other partitions. With
+`lrun`, `devkit run` writes only the table and the images, then loads the
+application into SRAM. What partitions without an `image` hold is neither
+written nor erased.
 
 ## In code
 
@@ -104,5 +106,5 @@ All numbers are little-endian:
 | 0 | the name in UTF-8, padded with zeros to 16 bytes |
 | 16 | the offset from the start of the flash |
 | 20 | the size |
-| 24 | the type: 0 for `app`, 1 for `data` |
+| 24 | the type: 0 for `app`, 1 for `data`, 2 for `nvs` |
 | 25 | reserved, 0 |

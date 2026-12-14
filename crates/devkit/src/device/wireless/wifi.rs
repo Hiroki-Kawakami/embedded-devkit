@@ -44,6 +44,7 @@ crate::bitflags! {
         const OPEN = 1 << 0;
         const WPA2_PERSONAL = 1 << 1;
         const WPA3_PERSONAL = 1 << 2;
+        const WPA_PERSONAL = 1 << 3;
     }
 }
 
@@ -75,6 +76,7 @@ impl Security {
     pub fn needs(self) -> Option<Securities> {
         match self {
             Self::Open => Some(Securities::OPEN),
+            Self::WpaPersonal => Some(Securities::WPA_PERSONAL),
             Self::Wpa2Personal => Some(Securities::WPA2_PERSONAL),
             Self::Wpa3Personal => Some(Securities::WPA3_PERSONAL),
             _ => None,
@@ -95,7 +97,7 @@ pub struct ScanRecord {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Auth<'a> {
     Open,
-    /// WPA2 or WPA3 personal, whichever the network offers.
+    /// WPA, WPA2 or WPA3 personal, the strongest the network offers.
     Password(&'a str),
 }
 

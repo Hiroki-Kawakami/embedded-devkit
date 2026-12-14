@@ -21,7 +21,9 @@ settings.commit().await?;
 
 ## Partitions
 
-`Nvs::open(name)` opens a partition of the flash the program boots from.
+`Nvs::open(name)` opens a partition of the flash the program boots from. Its
+[type](../../docs/partitions.md#in-devkitncl) is `nvs`, by which drivers that
+keep data of their own find it.
 Opening it again, also from another thread, returns the same one. One that is
 entirely erased is formatted, with blocks of the flash's erase size. One that
 holds something else fails with `Unformatted`, and `Nvs::format(name,

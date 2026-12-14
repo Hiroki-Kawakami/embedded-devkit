@@ -15,7 +15,9 @@ pub mod gpio;
 pub mod i2c;
 pub mod interrupt;
 pub mod ledc;
+pub mod modem;
 mod platform;
+mod pmu;
 pub mod regs;
 mod rom;
 mod time;
@@ -36,10 +38,22 @@ pub fn init_bootloader_memories() {}
 /// Called by `devkit::entry!` first, before any code that runs from RAM.
 pub fn init_early() {}
 
+/// The filters of the access permission management let only masters in its
+/// trusted mode through, which after a reset is the CPU alone: DMA, such as
+/// that of the radio, reads and writes nothing until they are off.
+fn open_memory_to_masters() {
+    regs::HP_APM.func_ctrl().write_value(regs::hp_apm::FuncCtrl(0));
+    regs::LP_APM0.func_ctrl().write_value(regs::lp_apm0::FuncCtrl(0));
+    regs::LP_APM.func_ctrl().write_value(regs::lp_apm::FuncCtrl(0));
+}
+
 /// Called by `devkit::entry!` before the application's `main`.
 pub fn init() {
     wdt::disable_all();
+    open_memory_to_masters();
     interrupt::init();
+    clocks::ungate_analog_i2c();
+    pmu::init();
     clocks::init();
     time::init();
     platform::init_heap();
