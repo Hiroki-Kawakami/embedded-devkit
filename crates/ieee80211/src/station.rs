@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use devkit::device::netif::{Frame, Frames, TransmitError};
-use devkit::device::wireless::wifi::{self, Auth, DisconnectReason, Events, PowerSave, ScanRecord, StationConfig};
+use devkit::device::wireless::wifi::{self, Auth, Country, DisconnectReason, Events, PowerSave, ScanRecord, StationConfig};
 use devkit::executor::{self, sleep, timeout};
 use devkit::thread;
 use devkit::hal::wlan::{Delivery, Filter, Mac, Rate, Received};
@@ -20,6 +20,7 @@ use devkit::time::{Duration, Instant};
 use devkit_supplicant::{Action, Akm, Cipher, Handshake, Network, Proto, Sae, SaeCommit, ccmp};
 
 use crate::frame::{self, Bss};
+use crate::regulatory::{self, Rules};
 use crate::tkip;
 
 const CHANNELS: core::ops::RangeInclusive<u8> = 1..=13;
@@ -152,6 +153,7 @@ pub(crate) struct Inner<M> {
     queue: Sender<Outgoing>,
     queue_rx: Mutex<Option<Receiver<Outgoing>>>,
     power_save: Mutex<PowerSave>,
+    country: Mutex<Country>,
     started: AtomicBool,
     blocked: AtomicBool,
 }
@@ -176,6 +178,7 @@ impl<M: Mac> Inner<M> {
             queue,
             queue_rx: Mutex::new(Some(queue_rx)),
             power_save: Mutex::new(PowerSave::default()),
+            country: Mutex::new(Country::AUTO),
             started: AtomicBool::new(false),
             blocked: AtomicBool::new(false),
         })
@@ -242,6 +245,18 @@ impl<M: Mac> Inner<M> {
         *self.power_save.lock() = mode;
     }
 
+    pub fn set_country(&self, country: Country) -> wifi::Result<()> {
+        if country != Country::AUTO && regulatory::of(country.0).is_none() {
+            return Err(wifi::Error::InvalidArgument);
+        }
+        *self.country.lock() = country;
+        Ok(())
+    }
+
+    fn rules(&self, bss: Option<&Bss>) -> Rules {
+        regulatory::select(*self.country.lock(), bss.and_then(|bss| bss.country))
+    }
+
     pub fn rssi(&self) -> wifi::Result<i8> {
         self.link.lock().as_ref().filter(|l| l.connected).map(|l| l.rssi).ok_or(wifi::Error::NotConnected)
     }
@@ -265,12 +280,22 @@ impl<M: Mac> Inner<M> {
     async fn scan_bss(&self, ssid: &[u8]) -> wifi::Result<Vec<Bss>> {
         *self.scan.lock() = Some(Vec::new());
         let own = self.own();
+        let joined = self.link.lock().as_ref().map(|l| l.bss.clone());
+        let rules = self.rules(joined.as_ref());
+        let fixed = *self.country.lock() != Country::AUTO;
+        self.mac.set_max_power(rules.max_dbm);
         let result: wifi::Result<()> = async {
             for channel in CHANNELS {
+                let active = channel <= rules.last;
+                if !active && fixed {
+                    continue;
+                }
                 self.mac.set_channel(channel).await?;
                 self.mac.set_filter(Filter::Scan);
-                let probe = frame::probe_request(own, ssid, self.next_seq());
-                let _ = self.send(&probe, Rate::Mbps1).await;
+                if active {
+                    let probe = frame::probe_request(own, ssid, self.next_seq());
+                    let _ = self.send(&probe, Rate::Mbps1).await;
+                }
                 sleep(DWELL).await;
             }
             Ok(())
@@ -318,11 +343,13 @@ impl<M: Mac> Inner<M> {
             .filter(|b| b.ssid == config.ssid)
             .filter(|b| config.bssid.is_none_or(|x| x == b.bssid))
             .filter(|b| config.channel.is_none_or(|c| c == b.channel))
+            .filter(|b| b.channel <= self.rules(Some(b)).last)
             .max_by_key(|b| b.rssi);
         let Some(bss) = bss else {
             self.report(DisconnectReason::NotFound);
             return Ok(());
         };
+        self.mac.set_max_power(self.rules(Some(&bss)).max_dbm);
         let secured = bss.rsn.is_some() || bss.wpa.is_some();
         let network = if secured {
             let Auth::Password(_) = config.auth else {

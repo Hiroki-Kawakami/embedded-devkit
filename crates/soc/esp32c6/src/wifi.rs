@@ -8,14 +8,14 @@
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI8, AtomicU8, AtomicU32, Ordering};
 
 use devkit::claim::InUse;
 use devkit::executor::timeout;
 use devkit::hal::wlan::{Delivery, Filter, Mac, Rate, Received};
 use devkit::hal::{Error, Result};
 use devkit::reg::{RW, Reg};
-use devkit::sync::{Mutex, Signal};
+use devkit::sync::{Mutex, Signal, Spinlock};
 use devkit::time::{Duration, spin};
 
 use crate::interrupt::{Interrupt, Source};
@@ -82,8 +82,9 @@ const DESC_EOF: u32 = 1 << 30;
 const DESC_OWNER: u32 = 1 << 31;
 
 const TX_PREFIX: usize = 8;
-const TX_POWER_DBM: u32 = 20;
-const TX_POWER_FAST_DBM: u32 = 19;
+const RATE_CODES: usize = 43;
+const RESPONSE_POWER_FIRST: usize = 0x408;
+const RESPONSE_POWER_LAST: usize = 0x42c;
 const TX_WAIT: Duration = Duration::from_millis(100);
 const RELOAD_WAIT: Duration = Duration::from_millis(10);
 const PHY_TRACK_PERIOD: Duration = Duration::from_secs(1);
@@ -288,6 +289,9 @@ struct Shared {
     channel: AtomicU8,
     sniffer_default: AtomicU32,
     run: AtomicU32,
+    powers: Spinlock<[i8; RATE_CODES]>,
+    max_power: AtomicI8,
+    on: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -319,6 +323,9 @@ impl Wifi {
             channel: AtomicU8::new(1),
             sniffer_default: AtomicU32::new(0),
             run: AtomicU32::new(0),
+            powers: Spinlock::new([0; RATE_CODES]),
+            max_power: AtomicI8::new(i8::MAX),
+            on: AtomicBool::new(false),
             state: Mutex::new(State { interrupt: None, started: false }),
         }));
         Ok(Self { shared })
@@ -583,12 +590,19 @@ impl Shared {
         modem::enable(Module::Wifi);
         modem::set_wifi_initialized(true);
         phy::enable();
+        self.powers.with(|powers| {
+            for (code, power) in powers.iter_mut().enumerate() {
+                *power = phy::max_power(code as u8);
+            }
+        });
         modem::reset_wifi_mac();
         clear(RX_CTRL, RX_ENABLE);
         release();
         self.retune(1);
         let rx = Rx::new();
         init(rx.base());
+        self.set_response_powers();
+        self.on.store(true, Ordering::Release);
         *self.rx.lock_async().await = Some(rx);
         if state.interrupt.is_none() {
             let arg = self as *const Shared as *mut ();
@@ -623,6 +637,7 @@ impl Shared {
         if !state.started {
             return;
         }
+        self.on.store(false, Ordering::Release);
         clear(RX_CTRL, RX_ENABLE);
         reg(INT_ENA).write_value(0);
         halt();
@@ -631,6 +646,19 @@ impl Shared {
         phy::disable();
         modem::disable(Module::Wifi);
         state.started = false;
+    }
+
+    /// Of a rate by its code, in dBm.
+    fn power(&self, code: u32) -> u8 {
+        let power = self.powers.with(|powers| powers.get(code as usize).copied().unwrap_or(0));
+        power.min(self.max_power.load(Ordering::Relaxed)).max(0) as u8
+    }
+
+    fn set_response_powers(&self) {
+        for offset in (RESPONSE_POWER_FIRST..=RESPONSE_POWER_LAST).step_by(4) {
+            let code = reg(offset).read() >> 16 & 0x3f;
+            field(offset, 8, 6, u32::from(self.power(code)));
+        }
     }
 
     fn retune(&self, channel: u8) {
@@ -683,7 +711,7 @@ impl Shared {
         buffer[TX_PREFIX..TX_PREFIX + frame.len()].copy_from_slice(frame);
         let descriptor = &mut *tx.descriptor as *mut Descriptor as usize;
         let (code, response) = rate_code(rate);
-        let power = if matches!(rate, Rate::Mbps36 | Rate::Mbps48 | Rate::Mbps54) { TX_POWER_FAST_DBM } else { TX_POWER_DBM };
+        let power = self.power(code) as u32 | (self.power(response) as u32) << 16 | (self.power(response) as u32) << 24;
         let mut window = 3u32;
         for attempt in 0..=retries {
             if attempt > 0 {
@@ -705,7 +733,7 @@ impl Shared {
             reg(TXQ_B).write_value((len + FCS as u32) & 0xfff | code << 12);
             clear(TXQ_C + 4, 8);
             reg(TXQ_B + 0x34).write_value(1 << 22 | response << 6 | 4);
-            reg(TXQ_B + 0x24).write_value(power | 0x14 << 16 | 0x14 << 24);
+            reg(TXQ_B + 0x24).write_value(power);
             reg(TXQ_B + 8).write_value(1 << 20);
             clear(TXQ_C, 1 << 31);
             set(TXQ_C + 0xc, TXQ_GO);
@@ -781,6 +809,13 @@ impl Mac for Wifi {
 
     fn set_filter(&self, filter: Filter) {
         self.shared.set_filter(filter);
+    }
+
+    fn set_max_power(&self, dbm: i8) {
+        self.shared.max_power.store(dbm, Ordering::Relaxed);
+        if self.shared.on.load(Ordering::Acquire) {
+            self.shared.set_response_powers();
+        }
     }
 
     async fn transmit(&self, frame: &[u8], rate: Rate, retries: u8) -> Result<Delivery> {

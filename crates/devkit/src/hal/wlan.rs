@@ -113,6 +113,10 @@ pub trait Mac: Send + Sync + 'static {
 
     fn set_filter(&self, filter: Filter);
 
+    /// The most it transmits at, in dBm, at any rate and for responses too.
+    /// Below that, each rate has the power of the hardware's own tables.
+    fn set_max_power(&self, dbm: i8);
+
     /// Sends the MPDU, from its header, without the FCS. The duration field
     /// is the hardware's. A frame to a unicast address is sent again, with
     /// the Retry bit, up to `retries` times until it is acknowledged.

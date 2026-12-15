@@ -29,6 +29,7 @@ unsafe extern "C" {
     fn phy_init_param_set(param: u8);
     fn phy_param_track_tot(wifi: bool, ble_154: bool);
     fn phy_change_channel(mhz: u32, a: u32, b: u32, bandwidth: u32);
+    fn phy_get_max_pwr(rate: u8, power: *mut [i8; 2]);
 }
 
 static INIT_DATA: [u8; 128] = {
@@ -84,6 +85,13 @@ pub(crate) fn disable() {
 pub(crate) fn set_channel(channel: u8) {
     let mhz = if channel == 14 { 2484 } else { 2407 + 5 * u32::from(channel) };
     unsafe { phy_change_channel(mhz, 1, 0, 0) };
+}
+
+/// In dBm, of a rate by the code that the MAC takes, once enabled.
+pub(crate) fn max_power(rate: u8) -> i8 {
+    let mut power = [0; 2];
+    unsafe { phy_get_max_pwr(rate, &mut power) };
+    power[0]
 }
 
 pub(crate) fn track() {

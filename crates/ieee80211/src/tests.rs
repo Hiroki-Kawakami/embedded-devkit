@@ -5,10 +5,11 @@
 
 use alloc::vec::Vec;
 
-use devkit::device::wireless::wifi::Security;
+use devkit::device::wireless::wifi::{Country, Security};
 use devkit::hal::wlan::Rate;
 
 use crate::frame::{self, Bss};
+use crate::regulatory::{self, Rules};
 use crate::tkip;
 
 fn hex(s: &str) -> Vec<u8> {
@@ -61,6 +62,7 @@ fn bss(rsn: Option<&str>, wpa: Option<&str>, capability: u16) -> Bss {
         rsn: rsn.map(hex),
         wpa: wpa.map(hex),
         rsnx: None,
+        country: None,
     }
 }
 
@@ -71,6 +73,24 @@ fn security() {
     assert_eq!(bss(Some("30 14 0100 000fac04 0100 000fac04 0100 000fac02 0000"), None, 0).security(), Security::Wpa2Personal);
     assert_eq!(bss(Some("30 14 0100 000fac04 0100 000fac04 0100 000fac01 0000"), None, 0).security(), Security::Enterprise);
     assert_eq!(bss(None, Some("dd 16 0050f201 0100 0050f202 0100 0050f202 0100 0050f202"), 0).security(), Security::WpaPersonal);
+}
+
+#[test]
+fn country() {
+    let e = [0, 1, b'x', 7, 6, b'J', b'P', b' ', 1, 13, 20];
+    assert_eq!(frame::parse_bss(&beacon(&e, frame::CAP_ESS), 0, 1).unwrap().country, Some(*b"JP"));
+    assert_eq!(regulatory::of(*b"JP"), Some(Rules { last: 13, max_dbm: 20 }));
+    assert_eq!(regulatory::of(*b"US"), Some(Rules { last: 11, max_dbm: 30 }));
+    assert_eq!(regulatory::of(*b"KR"), Some(Rules { last: 13, max_dbm: 23 }));
+    assert_eq!(regulatory::of(*b"ZZ"), None);
+    assert_eq!(regulatory::of(*b"01"), Some(regulatory::WORLD));
+    let jp = regulatory::of(*b"JP").unwrap();
+    let us = regulatory::of(*b"US").unwrap();
+    assert_eq!(regulatory::select(Country::AUTO, None), regulatory::WORLD);
+    assert_eq!(regulatory::select(Country::AUTO, Some(*b"JP")), jp);
+    assert_eq!(regulatory::select(Country::AUTO, Some(*b"ZZ")), regulatory::WORLD);
+    assert_eq!(regulatory::select(Country::US, Some(*b"JP")), us);
+    assert_eq!(regulatory::select(Country::JP, None), jp);
 }
 
 #[test]

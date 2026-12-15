@@ -28,10 +28,20 @@ another sends what the interface and the handshakes queue, 16 frames at most;
 `transmit` fails with `Busy` while the queue is full, and `transmit_ready`
 follows. Scanning, joining and SAE run in the task that asks for them.
 
+## Countries
+
+The rules of a country are its channels and its most EIRP, as ESP-IDF v6.1
+has them; `set_country` fails with `InvalidArgument` for a code without rules.
+With `Country::AUTO`, they are those of the Country element of the network
+joined or being joined, else channels 1 to 11 at 20 dBm. The most EIRP goes
+to the MAC's `set_max_power` at each scan and connection.
+
 ## Scanning
 
-Each channel from 1 to 13 in turn: a probe request with the wildcard SSID at
-1 Mb/s, then 120 ms of beacons and probe responses. A record has the SSID, the
+Each channel from 1 to 13 in turn: on those of the rules, a probe request with
+the wildcard SSID at 1 Mb/s, then 120 ms of beacons and probe responses. The
+others are only listened to with `Country::AUTO`, and skipped with a country
+set. Networks on them are joined only if their Country element allows it. A record has the SSID, the
 BSSID, the channel of the DS element, the strongest RSSI seen, and the security
 of the RSN and WPA elements:
 

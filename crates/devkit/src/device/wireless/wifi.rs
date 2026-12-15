@@ -139,6 +139,31 @@ pub enum PowerSave {
     Max,
 }
 
+/// Whose rules the radio follows: the channels it may transmit on and the
+/// most power. A country is its ISO 3166 code.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Country(pub [u8; 2]);
+
+impl Country {
+    /// Those of the access point it joins, from its beacons, and rules that
+    /// hold everywhere before that.
+    pub const AUTO: Self = Self([0; 2]);
+    pub const JP: Self = Self(*b"JP");
+    pub const US: Self = Self(*b"US");
+    pub const CN: Self = Self(*b"CN");
+    pub const KR: Self = Self(*b"KR");
+    pub const TW: Self = Self(*b"TW");
+    pub const GB: Self = Self(*b"GB");
+    pub const DE: Self = Self(*b"DE");
+    pub const FR: Self = Self(*b"FR");
+    pub const CA: Self = Self(*b"CA");
+    pub const AU: Self = Self(*b"AU");
+
+    pub const fn new(code: [u8; 2]) -> Self {
+        Self(code)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
     Stopped,
@@ -179,8 +204,8 @@ impl From<hal::Error> for Error {
     }
 }
 
-/// Handles call one of these at a time, and only `start` and
-/// `set_power_save` while the radio is stopped.
+/// Handles call one of these at a time, and only `start`, `set_power_save`
+/// and `set_country` while the radio is stopped.
 pub trait Driver: Send + Sync {
     /// Called once, as the device is registered, with what it reports to.
     fn attach(&self, events: Events);
@@ -204,6 +229,13 @@ pub trait Driver: Send + Sync {
 
     /// Kept while the radio is stopped.
     fn set_power_save(&self, mode: PowerSave) -> BoxFuture<'_, Result<()>>;
+
+    /// Kept while the radio is stopped, and used from the next scan or
+    /// connection. `InvalidArgument` for a country whose rules it does not
+    /// know.
+    fn set_country(&self, _country: Country) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported) })
+    }
 }
 
 /// What a driver reports to, from a thread. Ignored while the radio is
@@ -494,6 +526,13 @@ impl Wifi {
     pub async fn set_power_save(&self, mode: PowerSave) -> Result<()> {
         let _operation = self.radio().operations.lock_async().await;
         self.driver().set_power_save(mode).await
+    }
+
+    /// Kept while the radio is stopped, and used from the next scan or
+    /// connection.
+    pub async fn set_country(&self, country: Country) -> Result<()> {
+        let _operation = self.radio().operations.lock_async().await;
+        self.driver().set_country(country).await
     }
 
     async fn leave(&self) -> Result<()> {

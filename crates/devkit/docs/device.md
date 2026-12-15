@@ -267,8 +267,11 @@ with each change of `State`, as `Input::subscribe` does, on the drivers' thread.
 Handles carry out one operation of a device at a time.
 
 A driver of a device with Wi-Fi returns a `wifi::Driver` from `wifi`. Handles
-call its operations one at a time, and only `start` and `set_power_save` while
-it is stopped. `connect` only asks: the driver reports joining and leaving
+call its operations one at a time, and only `start`, `set_power_save` and
+`set_country` while it is stopped. `set_country` takes the rules of a
+`Country`, by its ISO 3166 code, from the next scan or connection, or with
+`Country::AUTO`, the default, those of the access point that the radio joins;
+a driver that cannot returns `Unsupported`. `connect` only asks: the driver reports joining and leaving
 through the `Events` that `attach` gets, from a thread, and the device ignores
 them while the radio is stopped.
 

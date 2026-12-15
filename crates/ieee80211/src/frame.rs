@@ -32,6 +32,7 @@ pub const PROTECTED: u8 = 0x40;
 pub const EID_SSID: u8 = 0;
 pub const EID_RATES: u8 = 1;
 pub const EID_DS: u8 = 3;
+pub const EID_COUNTRY: u8 = 7;
 pub const EID_RSN: u8 = 48;
 pub const EID_EXT_RATES: u8 = 50;
 pub const EID_MMIE: u8 = 76;
@@ -119,6 +120,8 @@ pub struct Bss {
     pub rsn: Option<Vec<u8>>,
     pub wpa: Option<Vec<u8>>,
     pub rsnx: Option<Vec<u8>>,
+    /// Of the Country element.
+    pub country: Option<[u8; 2]>,
 }
 
 fn whole(id: u8, data: &[u8]) -> Vec<u8> {
@@ -141,12 +144,14 @@ pub fn parse_bss(frame: &[u8], rssi: i8, channel: u8) -> Option<Bss> {
         rsn: None,
         wpa: None,
         rsnx: None,
+        country: None,
     };
     for (id, data) in elements(&body[12..]) {
         match id {
             EID_SSID => bss.ssid = data.to_vec(),
             EID_RATES | EID_EXT_RATES => bss.rates.extend_from_slice(data),
             EID_DS if data.len() == 1 => bss.channel = data[0],
+            EID_COUNTRY if data.len() >= 2 => bss.country = Some([data[0], data[1]]),
             EID_RSN => bss.rsn = Some(whole(id, data)),
             EID_RSNX => bss.rsnx = Some(whole(id, data)),
             EID_VENDOR if data.starts_with(&WPA_IE_HEAD) => bss.wpa = Some(whole(id, data)),

@@ -172,8 +172,9 @@ since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
 - **Filters** are those of the station's interface: `Scan` lets in management
   frames of any BSS, `Bss` the frames of one, and `Monitor` turns off the
   checks of addresses and acknowledgements of the sniffer's interface.
-- **Transmitting** uses queue 0, one frame at a time, at 20 dBm (19 dBm from
-  36 Mb/s). Each try is programmed again, with a backoff from a window that
+- **Transmitting** uses queue 0, one frame at a time, at the power of the
+  PHY's table for the rate, as are the acknowledgements and CTS that it
+  sends, both at most `set_max_power`. Each try is programmed again, with a backoff from a window that
   doubles up to 63 slots. A try that does not end within 100 ms fails with
   `Timeout`.
 - **Channels**: the MAC is halted while the PHY tunes, at 20 MHz.
