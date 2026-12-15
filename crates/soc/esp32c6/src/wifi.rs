@@ -1,0 +1,793 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * The Wi-Fi MAC as a soft MAC.
+ */
+
+use alloc::boxed::Box;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+
+use devkit::claim::InUse;
+use devkit::executor::timeout;
+use devkit::hal::wlan::{Delivery, Filter, Mac, Rate, Received};
+use devkit::hal::{Error, Result};
+use devkit::reg::{RW, Reg};
+use devkit::sync::{Mutex, Signal};
+use devkit::time::{Duration, spin};
+
+use crate::interrupt::{Interrupt, Source};
+use crate::modem::{self, Module};
+use crate::phy;
+
+const MAC: usize = 0x600a_4000;
+const PWR: usize = 0x600a_d000;
+
+const BSSID_LO: usize = 0x000;
+const BSSID_HI: usize = 0x004;
+const ADDR_LO: usize = 0x05c;
+const ADDR_HI: usize = 0x060;
+const RX_FILTER: usize = 0x0d8;
+const STA: usize = 0;
+const SNIFFER: usize = 3;
+
+const RX_CTRL: usize = 0x080;
+const RX_BASE: usize = 0x084;
+const RX_NEXT: usize = 0x088;
+const RX_LAST: usize = 0x08c;
+const RX_ADDR_HIGH: usize = 0xc70;
+const RX_ENABLE: u32 = 1 << 31;
+const RX_RELOAD: u32 = 1 << 0;
+
+const INT_ENA: usize = 0xc40;
+const INT_ST: usize = 0xc48;
+const INT_CLR: usize = 0xc4c;
+const INT_TX_DONE: u32 = 1 << 7;
+const INT_COLLISION: u32 = 1 << 8;
+const INT_RX: u32 = 1 << 14;
+const INT_TX_TIMEOUT: u32 = 1 << 19;
+const INT_FATAL: u32 = 1 << 21;
+const INT_ENABLED: u32 = 0x19a8_79e0;
+
+const HALT: usize = 0xca8;
+const HALT_ALL: u32 = 0x00ff_1000;
+const HALT_BUSY: u32 = 0x6000;
+const TX_FAILED: usize = 0xcb0;
+const TX_FAILED_CLR: usize = 0xcac;
+const TX_DONE_CLR: usize = 0xcb4;
+const TX_DONE: usize = 0xcb8;
+
+const TXQ_C: usize = 0xd60;
+const TXQ_B: usize = 0x1488;
+const TXQ: u32 = 1 << 0;
+const TXQ_GO: u32 = 0xc000_0000;
+const TX_STATUS: usize = TXQ_B + 0x60;
+
+const SNIFFER_ENABLE: u32 = 1 << 17;
+const SNIFFER_CHECKS: u32 = 0x38f;
+
+const RX_BUFFERS: usize = 12;
+const RX_BUFFER_SIZE: usize = 0x6a4;
+const RX_HEADER: usize = 0x5c;
+const RX_SIG_LEN: usize = 0x54;
+const RX_STATE: usize = 0x58;
+const RX_STATE_UNDECRYPTED: u8 = 0xc6;
+const FCS: usize = 4;
+
+const DESC_SIZE_MASK: u32 = 0x3fff;
+const DESC_LENGTH_SHIFT: u32 = 14;
+const DESC_EOF: u32 = 1 << 30;
+const DESC_OWNER: u32 = 1 << 31;
+
+const TX_PREFIX: usize = 8;
+const TX_POWER_DBM: u32 = 20;
+const TX_POWER_FAST_DBM: u32 = 19;
+const TX_WAIT: Duration = Duration::from_millis(100);
+const RELOAD_WAIT: Duration = Duration::from_millis(10);
+const PHY_TRACK_PERIOD: Duration = Duration::from_secs(1);
+
+const TX_POWER_TABLE: [(usize, u32); 13] = [
+    (0x408, 0x0000_1414),
+    (0x40c, 0x0001_1414),
+    (0x410, 0x0005_1414),
+    (0x414, 0x000b_1411),
+    (0x418, 0x000a_1412),
+    (0x41c, 0x0009_1412),
+    (0x420, 0x0090_1312),
+    (0x424, 0x0091_1312),
+    (0x428, 0x0092_1312),
+    (0x42c, 0x0092_1312),
+    (0x430, 0x1313_1313),
+    (0x434, 0x1212_1313),
+    (0x438, 0x0f0f_0f11),
+];
+
+/// Frames that match get reserved buffers when the others are full.
+const RESERVED_MATCHES: [(u32, u32, u32); 6] = [
+    (0x23006, 0x0608, 0xffff),
+    (0x23006, 0x0808, 0xffff),
+    (0x23006, 0x8e88, 0xffff),
+    (0x2301c, 0x4400_4300, 0xffff_ffff),
+    (0x2301c, 0x4300_4400, 0xffff_ffff),
+    (0x23011, 0x01, 0xff),
+];
+
+fn reg(offset: usize) -> Reg<u32, RW> {
+    unsafe { Reg::new(MAC + offset) }
+}
+
+fn pwr(offset: usize) -> Reg<u32, RW> {
+    unsafe { Reg::new(PWR + offset) }
+}
+
+fn set(offset: usize, mask: u32) {
+    let r = reg(offset);
+    r.write_value(r.read() | mask);
+}
+
+fn clear(offset: usize, mask: u32) {
+    let r = reg(offset);
+    r.write_value(r.read() & !mask);
+}
+
+fn field(offset: usize, shift: u32, width: u32, value: u32) {
+    let r = reg(offset);
+    let mask = ((1u64 << width) - 1) as u32;
+    r.write_value(r.read() & !(mask << shift) | (value & mask) << shift);
+}
+
+#[repr(C, align(4))]
+struct Descriptor {
+    w0: u32,
+    buf: u32,
+    next: u32,
+}
+
+fn desc_read(d: *const Descriptor) -> (u32, u32, u32) {
+    unsafe { (core::ptr::read_volatile(&(*d).w0), (*d).buf, core::ptr::read_volatile(&(*d).next)) }
+}
+
+struct Rx {
+    descriptors: Box<[Descriptor]>,
+    _buffers: Vec<Box<[u8]>>,
+    head: *mut Descriptor,
+    tail: *mut Descriptor,
+}
+
+unsafe impl Send for Rx {}
+
+impl Rx {
+    fn new() -> Self {
+        let mut buffers: Vec<Box<[u8]>> = (0..RX_BUFFERS).map(|_| vec![0u8; RX_BUFFER_SIZE + 4].into_boxed_slice()).collect();
+        let mut descriptors: Box<[Descriptor]> =
+            (0..RX_BUFFERS).map(|_| Descriptor { w0: 0, buf: 0, next: 0 }).collect();
+        let base = descriptors.as_mut_ptr();
+        for (i, buffer) in buffers.iter_mut().enumerate() {
+            let next = if i + 1 < RX_BUFFERS { unsafe { base.add(i + 1) as u32 } } else { 0 };
+            descriptors[i] = Descriptor { w0: fresh(RX_BUFFER_SIZE as u32), buf: buffer.as_mut_ptr() as u32, next };
+        }
+        let tail = unsafe { base.add(RX_BUFFERS - 1) };
+        Self { descriptors, _buffers: buffers, head: base, tail }
+    }
+
+    fn base(&self) -> u32 {
+        self.descriptors.as_ptr() as u32
+    }
+
+    fn take(&mut self, channel: u8) -> Option<Option<Received>> {
+        let first = self.head;
+        if first.is_null() {
+            return None;
+        }
+        let mut last = first;
+        let mut count = 1;
+        loop {
+            let (w0, _, next) = desc_read(last);
+            if w0 & DESC_EOF != 0 {
+                break;
+            }
+            let next = next as *mut Descriptor;
+            if next.is_null() || count == RX_BUFFERS {
+                return None;
+            }
+            last = next;
+            count += 1;
+        }
+        let mut data = Vec::new();
+        let mut d = first;
+        loop {
+            let (w0, buf, next) = desc_read(d);
+            let len = ((w0 >> DESC_LENGTH_SHIFT) & DESC_SIZE_MASK) as usize;
+            data.extend_from_slice(unsafe { core::slice::from_raw_parts(buf as *const u8, len.min(RX_BUFFER_SIZE)) });
+            if d == last {
+                break;
+            }
+            d = next as *mut Descriptor;
+        }
+        self.head = desc_read(last).2 as *mut Descriptor;
+        unsafe { core::ptr::write_volatile(&mut (*last).next, 0) };
+        self.give_back(first, last);
+        Some(parse(&data, channel))
+    }
+
+    fn give_back(&mut self, first: *mut Descriptor, last: *mut Descriptor) {
+        let mut d = first;
+        loop {
+            unsafe {
+                let w0 = core::ptr::read_volatile(&(*d).w0);
+                core::ptr::write_volatile(&mut (*d).w0, fresh(w0 & DESC_SIZE_MASK));
+            }
+            if d == last {
+                break;
+            }
+            d = desc_read(d).2 as *mut Descriptor;
+        }
+        if self.head.is_null() {
+            self.head = first;
+            reg(RX_BASE).write_value(first as u32);
+        } else {
+            unsafe { core::ptr::write_volatile(&mut (*self.tail).next, first as u32) };
+            set(RX_CTRL, RX_RELOAD);
+            let start = devkit::time::Instant::now();
+            while reg(RX_CTRL).read() & RX_RELOAD != 0 {
+                if start.elapsed() > RELOAD_WAIT {
+                    devkit::error!("wifi: RX reload stuck");
+                    break;
+                }
+            }
+            if reg(RX_NEXT).read() == 0 {
+                let stopped = last_completed();
+                if stopped != last as u32 {
+                    let next = desc_read(stopped as *const Descriptor).2;
+                    if next != 0 {
+                        reg(RX_BASE).write_value(next);
+                    }
+                }
+            }
+        }
+        self.tail = last;
+    }
+}
+
+const fn fresh(size: u32) -> u32 {
+    DESC_OWNER | size << DESC_LENGTH_SHIFT | size
+}
+
+fn last_completed() -> u32 {
+    reg(RX_LAST).read() & 0x000f_ffff | reg(RX_ADDR_HIGH).read() & 0xfff0_0000
+}
+
+fn parse(data: &[u8], channel: u8) -> Option<Received> {
+    if data.len() < RX_HEADER {
+        return None;
+    }
+    let sig_len = (u16::from_le_bytes([data[RX_SIG_LEN], data[RX_SIG_LEN + 1]]) & 0x3fff) as usize;
+    let state = data[RX_STATE];
+    if state != 0 && state != RX_STATE_UNDECRYPTED {
+        return None;
+    }
+    let end = (RX_HEADER + sig_len.checked_sub(FCS)?).min(data.len());
+    Some(Received { frame: data[RX_HEADER..end].to_vec(), rssi: data[0] as i8, channel })
+}
+
+struct Tx {
+    descriptor: Box<Descriptor>,
+}
+
+unsafe impl Send for Tx {}
+
+struct Shared {
+    rx: Mutex<Option<Rx>>,
+    tx: Mutex<Tx>,
+    rx_ready: Signal<()>,
+    tx_ready: Signal<()>,
+    tx_done: AtomicU32,
+    tx_failed: AtomicU32,
+    channel: AtomicU8,
+    sniffer_default: AtomicU32,
+    run: AtomicU32,
+    state: Mutex<State>,
+}
+
+struct State {
+    interrupt: Option<Interrupt>,
+    started: bool,
+}
+
+/// The Wi-Fi MAC of the chip, of which there is one.
+pub struct Wifi {
+    shared: &'static Shared,
+}
+
+static CLAIMED: AtomicU8 = AtomicU8::new(0);
+
+impl Wifi {
+    /// The first start of each boot calibrates the PHY in full.
+    pub fn new() -> core::result::Result<Self, InUse> {
+        if CLAIMED.swap(1, Ordering::AcqRel) != 0 {
+            return Err(InUse);
+        }
+        let shared = Box::leak(Box::new(Shared {
+            rx: Mutex::new(None),
+            tx: Mutex::new(Tx { descriptor: Box::new(Descriptor { w0: 0, buf: 0, next: 0 }) }),
+            rx_ready: Signal::new(),
+            tx_ready: Signal::new(),
+            tx_done: AtomicU32::new(0),
+            tx_failed: AtomicU32::new(0),
+            channel: AtomicU8::new(1),
+            sniffer_default: AtomicU32::new(0),
+            run: AtomicU32::new(0),
+            state: Mutex::new(State { interrupt: None, started: false }),
+        }));
+        Ok(Self { shared })
+    }
+}
+
+unsafe fn handler(arg: *mut ()) {
+    let shared = unsafe { &*(arg as *const Shared) };
+    loop {
+        let status = reg(INT_ST).read();
+        if status == 0 {
+            return;
+        }
+        reg(INT_CLR).write_value(status);
+        if status & INT_RX != 0 {
+            shared.rx_ready.signal(());
+        }
+        if status & INT_TX_DONE != 0 {
+            let done = reg(TX_DONE).read() & 0x7ff;
+            set(TX_DONE_CLR, done);
+            shared.tx_done.fetch_or(done, Ordering::AcqRel);
+            shared.tx_ready.signal(());
+        }
+        if status & (INT_TX_TIMEOUT | INT_COLLISION) != 0 {
+            let failed = reg(TX_FAILED).read();
+            set(TX_FAILED_CLR, failed);
+            shared.tx_failed.fetch_or((failed >> 16 & 0xff) | (failed & 0x7ff), Ordering::AcqRel);
+            shared.tx_ready.signal(());
+        }
+        if status & INT_FATAL != 0 {
+            devkit::error!("wifi: MAC error {status:#x}");
+        }
+    }
+}
+
+fn halt() {
+    set(HALT, HALT_ALL);
+    spin(Duration::from_micros(20));
+    let start = devkit::time::Instant::now();
+    while reg(HALT).read() & HALT_BUSY != 0 && start.elapsed() < Duration::from_millis(10) {}
+    spin(Duration::from_micros(5));
+}
+
+fn release() {
+    clear(HALT, HALT_ALL);
+}
+
+fn set_address(i: usize, address: [u8; 6]) {
+    reg(ADDR_LO + 8 * i).write_value(u32::from_le_bytes([address[0], address[1], address[2], address[3]]));
+    reg(ADDR_HI + 8 * i).write_value(u32::from(address[4]) | u32::from(address[5]) << 8 | 1 << 16);
+}
+
+fn set_bssid(i: usize, bssid: [u8; 6]) {
+    clear(BSSID_HI + 8 * i, 1 << 31);
+    reg(BSSID_LO + 8 * i).write_value(u32::from_le_bytes([bssid[0], bssid[1], bssid[2], bssid[3]]));
+    field(BSSID_HI + 8 * i, 0, 16, u32::from(bssid[4]) | u32::from(bssid[5]) << 8);
+    set(BSSID_HI + 8 * i, 1 << 31);
+}
+
+fn set_policy(i: usize, beacons: bool, bssid: bool) {
+    let filter = RX_FILTER + 4 * i;
+    if beacons { set(filter, 0x410) } else { clear(filter, 0x410) }
+    field(BSSID_HI + 8 * i, 30, 2, 0);
+    clear(filter, 0x40);
+    if bssid { set(BSSID_HI + 8 * i, 1 << 31) } else { clear(BSSID_HI + 8 * i, 1 << 31) }
+}
+
+fn set_unicast_bssid_check(i: usize, on: bool) {
+    if on { set(RX_FILTER + 4 * i, 0x102) } else { clear(RX_FILTER + 4 * i, 0x102) }
+}
+
+fn init_txrx() {
+    set(0xc8c, 0x8080_a000);
+    set(0xc8c, 0x1000);
+    set(0xc8c, 0x1000_0000);
+    clear(0xc98, 0x8);
+    for offset in [0x0f8, 0x0fc, 0x100, 0x104] {
+        field(offset, 16, 16, 0);
+    }
+    set(0x0f8, 1 << 24);
+    set(0x0fc, 1 << 24);
+    set(0x0f8, 1 << 26);
+    set(0x0fc, 1 << 26);
+    set(0xc8c, 0x200);
+    set(0x110, 0x11);
+    set(0x114, 1 << 31);
+    field(0x114, 20, 8, 0x1b);
+    set(0xc9c, 0x3);
+    field(0xc58, 10, 11, 0x48d);
+    field(0xc58, 0, 10, 0x0a0);
+    field(0xc58, 21, 10, 0x05e);
+    field(0xc54, 21, 10, 0x0a0);
+    field(0xc54, 10, 11, 0x276);
+    set_ack_rates();
+    field(0xc1c, 0, 12, 0x011);
+    set(0xc1c, 3 << 30);
+    field(0xc20, 0, 12, 0x0f0);
+    field(0xc24, 0, 12, 0x0f0);
+    field(0xca4, 4, 4, 0x4);
+    set(0xc60, 0xffff_0000);
+    set(0x308, 0x2);
+    clear(RX_CTRL, RX_ENABLE);
+}
+
+fn set_ack_rates() {
+    reg(0x440).write_value(0x0009_0a0b);
+    reg(0x44c).write_value(0x0009_0a0b);
+    reg(0x444).write_value(0x0005_0100);
+    reg(0x450).write_value(0x0005_0100);
+}
+
+fn init_he() {
+    clear(0xc80, 3 << 30);
+    clear(0xc78, 1 << 21 | 1 << 23);
+    set(0xc78, 1 << 19);
+    field(0xc78, 8, 8, 0x71);
+    field(0xc78, 1, 7, 0x10);
+    field(0xc78, 16, 3, 5);
+    set(0x474, 1 << 31);
+    field(0x470, 12, 12, 0x801);
+    let r = reg(0xde0);
+    let count = (r.read() >> 20 & 0x1f) + 1;
+    field(0xde0, 20, 5, count);
+    clear(0x09c, 4);
+    set(0x09c, 8);
+    for shift in [21, 14, 7, 0] {
+        field(0x458, shift, 7, 0x20);
+    }
+    let bb = unsafe { Reg::<u32, RW>::new(0x600a_7128) };
+    bb.write_value(bb.read() & 0x00ff_ffff | 0xd2 << 24);
+    field(0x10c, 18, 2, 2);
+    field(0x048, 2, 6, 0x3c);
+    clear(0xc2c, 1 << 12);
+    clear(0xdf8, 3 << 14);
+    for (offset, value) in TX_POWER_TABLE {
+        reg(offset).write_value(value);
+    }
+    set(0xc7c, 0x400);
+    field(0x400, 4, 6, 0x35);
+    clear(0x400, 1 << 0);
+    field(0xc80, 3, 9, 0x17c);
+    for offset in (0x15f0..=0x17cc).step_by(4) {
+        reg(offset).write_value(0);
+    }
+    for offset in [0xd60, 0xd50, 0xd40, 0xd30] {
+        clear(offset, 1 << 30);
+    }
+    set(0xc98, 4);
+    set(0xcbc, 1 << 31);
+    set(0xc88, 3);
+    field(0x2d4, 30, 2, 1);
+    set(0x038, 1 << 22);
+    field(0x038, 11, 11, 0x7fd);
+    set(0x03c, 1 << 11 | 1 << 23);
+    field(0x03c, 0, 11, 0);
+    field(0x03c, 12, 11, 0);
+    field(0xc84, 25, 7, 0x07);
+    field(0xc84, 18, 7, 0x1f);
+    set(0x400, 1 << 17);
+    clear(0x020, 1 << 8 | 1 << 17);
+    set_unicast_bssid_check(2, false);
+    set_bssid(2, [0; 6]);
+    set_address(2, [0; 6]);
+    set_policy(2, false, false);
+    for offset in [0x02c, 0x020] {
+        clear(offset, 0x100);
+        set(offset, 0x1fe00);
+        clear(offset, 0xff);
+    }
+    field(0x034, 16, 8, 0);
+    field(0x028, 16, 8, 0);
+    for k in 0..8 {
+        clear(0xd64 - 0x10 * k, 4);
+    }
+    clear(0x020, 1 << 17);
+    field(0x020, 9, 8, 0xff);
+}
+
+fn init_reserved_buffers() {
+    for (i, (kind, value, mask)) in RESERVED_MATCHES.iter().enumerate() {
+        reg(0x120 + 4 * i).write_value(*kind);
+        reg(0x13c + 4 * i).write_value(*value);
+        reg(0x158 + 4 * i).write_value(*mask);
+    }
+    set(0x11c, 0x3f00);
+    set(0x11c, 0x7e);
+    set(0x098, 1 << 27);
+}
+
+fn init_antennas() {
+    for k in 0..8 {
+        let offset = 0x14bc - 0x74 * k;
+        clear(offset, 0x1f);
+        set(offset, 0x20);
+    }
+    clear(0x2cc, 7);
+    set(0x2cc, 0x20);
+}
+
+fn init(rx_base: u32) {
+    set(0xddc, 0x2);
+    let start = devkit::time::Instant::now();
+    while reg(0xddc).read() & 1 == 0 && start.elapsed() < Duration::from_millis(10) {}
+    reg(INT_ENA).write_value(0);
+    reg(INT_CLR).write_value(u32::MAX);
+    init_txrx();
+    for i in 0..4 {
+        let filter = RX_FILTER + 4 * i;
+        set(filter, 0x280);
+        clear(filter, 0x400);
+        set(filter, 0x5);
+        clear(filter, 0x2040);
+        if i < 3 {
+            set_policy(i, false, false);
+        }
+    }
+    field(0x07c, 0, 8, 0);
+    reg(RX_BASE).write_value(rx_base);
+    init_he();
+    init_reserved_buffers();
+    phy::disable_low_rate();
+    set_ack_rates();
+    field(0xc1c, 0, 12, 0x011);
+    init_antennas();
+    reg(INT_ENA).write_value(INT_ENABLED);
+    set(0xc8c, 0x1000_0000);
+    field(0x098, 0, 8, 1);
+    field(0x098, 8, 8, 1);
+    set(RX_CTRL, 1 << 27);
+    let r = pwr(0x030);
+    r.write_value(r.read() | 1 << 27);
+    let r = pwr(0x070);
+    r.write_value(r.read() & !0x3ffff | modem::slow_clock_period() & 0x3ffff);
+    set(0xdd8, 0x20);
+    field(0x2fc, 0, 8, 0);
+    field(0xdd8, 0, 4, 1);
+}
+
+fn rate_code(rate: Rate) -> (u32, u32) {
+    match rate {
+        Rate::Mbps1 => (0x0, 0x0),
+        Rate::Mbps2 => (0x1, 0x0),
+        Rate::Mbps5_5 => (0x2, 0x0),
+        Rate::Mbps11 => (0x3, 0x0),
+        Rate::Mbps6 => (0xb, 0xb),
+        Rate::Mbps9 => (0xf, 0xb),
+        Rate::Mbps12 => (0xa, 0xa),
+        Rate::Mbps18 => (0xe, 0xa),
+        Rate::Mbps24 => (0x9, 0x9),
+        Rate::Mbps36 => (0xd, 0x9),
+        Rate::Mbps48 => (0x8, 0x9),
+        Rate::Mbps54 => (0xc, 0x9),
+    }
+}
+
+impl Shared {
+    async fn start(&'static self) -> Result<()> {
+        let mut state = self.state.lock_async().await;
+        if state.started {
+            return Ok(());
+        }
+        modem::enable(Module::Wifi);
+        modem::set_wifi_initialized(true);
+        phy::enable();
+        modem::reset_wifi_mac();
+        clear(RX_CTRL, RX_ENABLE);
+        release();
+        self.retune(1);
+        let rx = Rx::new();
+        init(rx.base());
+        *self.rx.lock_async().await = Some(rx);
+        if state.interrupt.is_none() {
+            let arg = self as *const Shared as *mut ();
+            state.interrupt = Some(unsafe { Interrupt::new(Source::WifiMac, None, handler, arg) }.map_err(Error::from)?);
+        }
+        if let Some(interrupt) = &state.interrupt {
+            interrupt.enable();
+        }
+        let address = modem::mac_address(0);
+        set_address(STA, address);
+        set_bssid(STA, address);
+        set_policy(STA, false, true);
+        set_unicast_bssid_check(STA, false);
+        self.sniffer_default.store(reg(RX_FILTER + 4 * SNIFFER).read(), Ordering::Relaxed);
+        state.started = true;
+        let run = self.run.fetch_add(1, Ordering::AcqRel) + 1;
+        devkit::executor::spawner().await.spawn(async move {
+            loop {
+                devkit::executor::sleep(PHY_TRACK_PERIOD).await;
+                let state = self.state.lock_async().await;
+                if !state.started || self.run.load(Ordering::Acquire) != run {
+                    return;
+                }
+                phy::track();
+            }
+        });
+        Ok(())
+    }
+
+    async fn stop(&self) {
+        let mut state = self.state.lock_async().await;
+        if !state.started {
+            return;
+        }
+        clear(RX_CTRL, RX_ENABLE);
+        reg(INT_ENA).write_value(0);
+        halt();
+        state.interrupt = None;
+        *self.rx.lock_async().await = None;
+        phy::disable();
+        modem::disable(Module::Wifi);
+        state.started = false;
+    }
+
+    fn retune(&self, channel: u8) {
+        halt();
+        phy::set_channel(channel);
+        clear(0x118, 3 << 7);
+        release();
+        self.channel.store(channel, Ordering::Relaxed);
+    }
+
+    fn set_filter(&self, filter: Filter) {
+        let sniffer = RX_FILTER + 4 * SNIFFER;
+        reg(sniffer).write_value(self.sniffer_default.load(Ordering::Relaxed));
+        let own = modem::mac_address(0);
+        match filter {
+            Filter::Off => {
+                clear(RX_CTRL, RX_ENABLE);
+                return;
+            }
+            Filter::Scan => {
+                set_bssid(STA, own);
+                set_policy(STA, true, true);
+                set_unicast_bssid_check(STA, false);
+            }
+            Filter::Bss(bssid) => {
+                set_bssid(STA, bssid);
+                set_policy(STA, false, true);
+                set_unicast_bssid_check(STA, true);
+            }
+            Filter::Monitor => {
+                set_bssid(STA, own);
+                set_policy(STA, false, true);
+                set_unicast_bssid_check(STA, false);
+                set(sniffer, SNIFFER_ENABLE);
+                clear(sniffer, SNIFFER_CHECKS);
+            }
+        }
+        set(RX_CTRL, RX_ENABLE);
+    }
+
+    async fn transmit(&self, frame: &[u8], rate: Rate, retries: u8) -> Result<Delivery> {
+        if frame.len() < 10 || frame.len() + FCS > 0xfff {
+            return Err(Error::InvalidArgument);
+        }
+        let mut tx = self.tx.lock_async().await;
+        let unicast = frame[4] & 1 == 0;
+        let len = frame.len() as u32;
+        let mut buffer = vec![0u8; TX_PREFIX + frame.len() + FCS];
+        buffer[..4].copy_from_slice(&((len + FCS as u32) & 0x3fff).to_le_bytes());
+        buffer[TX_PREFIX..TX_PREFIX + frame.len()].copy_from_slice(frame);
+        let descriptor = &mut *tx.descriptor as *mut Descriptor as usize;
+        let (code, response) = rate_code(rate);
+        let power = if matches!(rate, Rate::Mbps36 | Rate::Mbps48 | Rate::Mbps54) { TX_POWER_FAST_DBM } else { TX_POWER_DBM };
+        let mut window = 3u32;
+        for attempt in 0..=retries {
+            if attempt > 0 {
+                buffer[TX_PREFIX + 1] |= 0x08;
+            }
+            let total = (TX_PREFIX + frame.len() + FCS) as u32;
+            unsafe {
+                core::ptr::write_volatile(
+                    descriptor as *mut Descriptor,
+                    Descriptor { w0: DESC_OWNER | DESC_EOF | total << DESC_LENGTH_SHIFT | total, buf: buffer.as_ptr() as u32, next: 0 },
+                );
+            }
+            let backoff = modem::random() % (window + 1);
+            self.tx_done.fetch_and(!TXQ, Ordering::AcqRel);
+            self.tx_failed.fetch_and(!TXQ, Ordering::AcqRel);
+            let _ = self.tx_ready.try_take();
+            reg(TXQ_C + 8).write_value(2 << 24 | backoff << 12 | 0x3ff);
+            reg(TXQ_C + 0xc).write_value(descriptor as u32 & 0xfffff | 0x60_0000 | u32::from(unicast) << 24);
+            reg(TXQ_B).write_value((len + FCS as u32) & 0xfff | code << 12);
+            clear(TXQ_C + 4, 8);
+            reg(TXQ_B + 0x34).write_value(1 << 22 | response << 6 | 4);
+            reg(TXQ_B + 0x24).write_value(power | 0x14 << 16 | 0x14 << 24);
+            reg(TXQ_B + 8).write_value(1 << 20);
+            clear(TXQ_C, 1 << 31);
+            set(TXQ_C + 0xc, TXQ_GO);
+            let finished = timeout(TX_WAIT, async {
+                loop {
+                    if self.tx_done.load(Ordering::Acquire) & TXQ != 0 {
+                        return true;
+                    }
+                    if self.tx_failed.load(Ordering::Acquire) & TXQ != 0 {
+                        return false;
+                    }
+                    self.tx_ready.wait_async().await;
+                }
+            })
+            .await;
+            let Ok(done) = finished else {
+                clear(TXQ_C + 0xc, TXQ_GO);
+                return Err(Error::Timeout);
+            };
+            if !unicast {
+                return Ok(Delivery::Sent);
+            }
+            let status = reg(TX_STATUS).read();
+            if done && status >> 12 & 0xf == 0 {
+                return Ok(Delivery::Acked { rssi: (status >> 16) as u8 as i8 });
+            }
+            window = (window * 2 + 1).min(63);
+        }
+        Ok(Delivery::NotAcked)
+    }
+
+    async fn receive(&self) -> Received {
+        loop {
+            {
+                let mut rx = self.rx.lock_async().await;
+                if let Some(rx) = rx.as_mut() {
+                    while let Some(received) = rx.take(self.channel.load(Ordering::Relaxed)) {
+                        if let Some(received) = received {
+                            return received;
+                        }
+                    }
+                }
+            }
+            self.rx_ready.wait_async().await;
+        }
+    }
+}
+
+impl Mac for Wifi {
+    fn address(&self) -> [u8; 6] {
+        modem::mac_address(0)
+    }
+
+    async fn start(&self) -> Result<()> {
+        self.shared.start().await
+    }
+
+    async fn stop(&self) {
+        self.shared.stop().await
+    }
+
+    async fn set_channel(&self, channel: u8) -> Result<()> {
+        if !(1..=14).contains(&channel) {
+            return Err(Error::InvalidArgument);
+        }
+        let state = self.shared.state.lock_async().await;
+        if !state.started {
+            return Err(Error::Unsupported);
+        }
+        self.shared.retune(channel);
+        Ok(())
+    }
+
+    fn set_filter(&self, filter: Filter) {
+        self.shared.set_filter(filter);
+    }
+
+    async fn transmit(&self, frame: &[u8], rate: Rate, retries: u8) -> Result<Delivery> {
+        self.shared.transmit(frame, rate, retries).await
+    }
+
+    async fn receive(&self) -> Received {
+        self.shared.receive().await
+    }
+}

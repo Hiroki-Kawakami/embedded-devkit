@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * Functions of the boot ROM, at the addresses of esp32c6.rom.ld of ESP-IDF.
+ * Functions of the boot ROM, at the addresses of the esp32c6.rom*.ld files of
+ * ESP-IDF.
  */
 
 /// Also for `soc_esp::flash`.
@@ -22,6 +23,7 @@ soc_esp::rom! {
     fn Cache_MSPI_MMU_Set(sensitive: u32, ext_ram: u32, vaddr: u32, paddr: u32, psize: u32, num: u32, fixed: u32) -> i32 = 0x4000_06b8;
     fn esp_rom_spiflash_attach(ishspi: u32, legacy: bool) = 0x4000_01dc;
     fn ets_update_cpu_frequency(mhz: u32) = 0x4000_0048;
+    fn phy_disable_low_rate() = 0x4000_11fc;
     fn esprv_intc_int_set_priority(interrupt: i32, priority: i32) = 0x4000_0718;
     fn esprv_intc_int_set_threshold(threshold: i32) = 0x4000_071c;
     fn esprv_intc_int_enable(mask: u32) = 0x4000_0720;

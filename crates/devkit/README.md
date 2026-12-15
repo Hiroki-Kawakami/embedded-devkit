@@ -316,6 +316,13 @@ board makes the concrete types and hands them to the drivers.
   card up on a slot, from 400 kHz on one data line to the width and frequency
   of its `Config`, with high speed above 25 MHz, and reads and writes its
   registers and its functions' data.
+- **WLAN.** A `wlan::Mac` is a soft MAC: it powers the radio, tunes a
+  2.4 GHz channel, receives the frames that its `Filter` lets in, and sends
+  MPDUs at a legacy `Rate`, each without its FCS. The hardware fills the
+  duration field and acknowledges frames to the station's address; a frame to
+  a unicast address is sent again with the Retry bit until it is acknowledged,
+  and `Delivery` tells how it went. One task receives and one transmits. The
+  station on top is [`devkit_ieee80211`](../ieee80211/README.md).
 - **Dropping a future** stops what it does. Nothing touches its buffers after
   that, and the next call starts on hardware that is ready, or fails. An I2C
   transaction's buffers are not touched once its future is forgotten instead,

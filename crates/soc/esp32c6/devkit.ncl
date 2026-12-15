@@ -1,6 +1,10 @@
 fun devkit => devkit.soc {
   name = "soc_esp32c6",
   dependencies = ["driver_espressif", "soc_esp"],
+  rustc = {
+    link_search = ["phy_blob"],
+    link_args = ["-Tphy.x", "-Tesp32c6.rom.phy.ld", "-lphy"],
+  },
 
   archs = ["rv32imac"],
   arch = "rv32imac",
@@ -30,7 +34,9 @@ fun devkit => devkit.soc {
   options.soc = {
     flash_type = devkit.choice ["generic"] { default = "generic" },
     cpu_clock_hz = devkit.choice [80000000, 160000000] { default = 160000000 },
+    wireless = devkit.bool { default = false },
   },
+  rustc.cfg.esp32c6_wireless = devkit.config.soc.wireless,
   config.espressif = {
     gpio = devkit.fixed "v1",
     ledc = devkit.fixed "v1",

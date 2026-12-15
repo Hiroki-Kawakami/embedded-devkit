@@ -8,13 +8,21 @@ crystal, and nothing else, with the defaults of ESP-IDF. Boards with an ESP32-C6
 |---|---|
 | `init_bootloader` | for the bootloader: starts the console |
 | `init_early` | for `entry!`, before the SoC: logs to the bootloader's console |
-| `init` | for `entry!`, once the [device](../../devkit/docs/device.md) thread runs: moves the console to a serial device |
+| `init` | for `entry!`, once the [device](../../devkit/docs/device.md) thread runs: moves the console to a serial device, and registers the radio with the SoC's `soc.wireless` |
 
 ## Settings
 
 | setting | values | default | |
 |---|---|---|---|
 | `board.console` | `usb`, `uart0` | `uart0` | where logs and panics go; cfg `generic_esp32c6_console` |
+
+## Wireless
+
+With the SoC's `soc.wireless`, `init` registers its
+[Wi-Fi MAC](../../soc/esp32c6/README.md#wi-fi) with
+[`devkit_ieee80211`](../../ieee80211/README.md) as the `wireless` device, and
+its station as a network interface. Random bytes come from the modem's
+generator. Without it, nothing of the radio is linked in.
 
 ## Console
 

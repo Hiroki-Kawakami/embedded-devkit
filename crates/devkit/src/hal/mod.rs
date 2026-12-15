@@ -14,6 +14,7 @@ pub mod sdio;
 pub mod sdmmc;
 pub mod spi;
 pub mod usb;
+pub mod wlan;
 
 #[cfg(test)]
 mod tests;

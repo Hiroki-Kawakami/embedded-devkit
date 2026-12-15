@@ -3,6 +3,7 @@ fun devkit => devkit.app {
   default_target = "tab5",
   targets = {
     tab5 = { board = "m5stack_tab5" },
+    xiao = { board = "xiao_esp32c6", config.soc.wireless = true },
     pico_w = {
       board = "raspberrypi_pico",
       runner = "usb",

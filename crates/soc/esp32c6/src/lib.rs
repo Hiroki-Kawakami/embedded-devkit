@@ -16,6 +16,7 @@ pub mod i2c;
 pub mod interrupt;
 pub mod ledc;
 pub mod modem;
+mod phy;
 mod platform;
 mod pmu;
 pub mod regs;
@@ -24,6 +25,7 @@ mod time;
 pub mod uart;
 pub mod usb_serial_jtag;
 pub mod wdt;
+pub mod wifi;
 
 /// Called first by the bootloader: the default clocks, and time.
 pub fn init_bootloader() {

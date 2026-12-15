@@ -50,7 +50,7 @@ const fn sboxes() -> ([u8; 256], [u8; 256]) {
 
 // Indexed by secret bytes: not constant time where a data cache can be probed.
 // Hardware AES takes over where that matters.
-const SBOX: [u8; 256] = sboxes().0;
+pub const SBOX: [u8; 256] = sboxes().0;
 const INV_SBOX: [u8; 256] = sboxes().1;
 
 fn xtime(a: u8) -> u8 {

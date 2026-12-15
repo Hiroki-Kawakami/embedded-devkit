@@ -1,8 +1,8 @@
 # soc_esp32c6
 
 ESP32-C6: one RISC-V core (RV32IMAC) at up to 160 MHz, 512 KB of SRAM and flash
-that the cache maps. The low-power core and the radios are not used; `modem`
-has what a driver of the radio needs of the SoC. The
+that the cache maps. The low-power core, Bluetooth and 802.15.4 are not used;
+`wifi` is the Wi-Fi MAC as a soft MAC. The
 bootloader, the boot flash and the runners are those of
 [`soc_esp`](../esp/README.md). Peripherals that other Espressif SoCs share are in
 [`driver_espressif`](../../driver/ip/espressif/README.md); this crate gives them
@@ -24,13 +24,14 @@ addresses, clocks, pins and interrupts.
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
 | LEDC | partly | see [LEDC](#ledc); PWM outputs from the crystal, without fades |
 | Modem | partly | see [Modem](#modem); what Wi-Fi needs |
-| LP core, LP memory, Wi-Fi, Bluetooth, 802.15.4 | no | |
+| Wi-Fi | partly | see [Wi-Fi](#wi-fi); a soft MAC on 2.4 GHz at legacy rates, as a station |
+| LP core, LP memory, Bluetooth, 802.15.4 | no | |
 | DMA, SPI, RMT, ADC, TWAI and others | no | |
 | Low-power modes | no | an idle core waits for interrupts (WFI) |
 
 `regs` defines the registers of the peripherals that this crate controls itself
-or does not support yet; those of `driver_espressif` are there. GPIO, I2C and LEDC
-implement the traits of [the HAL](../../devkit/README.md#hal); the rest of the
+or does not support yet; those of `driver_espressif` are there. GPIO, I2C, LEDC
+and Wi-Fi implement the traits of [the HAL](../../devkit/README.md#hal); the rest of the
 APIs here are specific to this SoC and may change.
 
 ## Settings
@@ -50,6 +51,7 @@ Boards and applications choose them in their `devkit.ncl`
 |---|---|---|---|
 | `soc.flash_type` | `generic` | `generic` | the flash is read in DIO mode at 40 MHz |
 | `soc.cpu_clock_hz` | 80000000, 160000000 | 160000000 | the clock of the core |
+| `soc.wireless` | `true`, `false` | `false` | the [Wi-Fi](#wi-fi), which the board registers; cfg `esp32c6_wireless` |
 
 | `code` | default | |
 |---|---|---|
@@ -152,6 +154,36 @@ since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
 | `mac_address(index)` | from eFuse: the station's, the access point's and Bluetooth's |
 | `random()` | random only while the radio is on |
 | `slow_clock_period()` | the low-power clock's period, measured against the crystal in about 8 ms, also stored for the boot ROM's functions |
+
+## Wi-Fi
+
+`wifi::Wifi::new()` is the Wi-Fi MAC, once; `InUse` after that. It implements
+`hal::wlan::Mac`, for the station's interface, with the address of eFuse:
+
+- **Start** turns on the modem's clocks, the PHY and the MAC, tunes channel 1,
+  and takes the `WifiMac` interrupt. The first start of each boot calibrates
+  the PHY in full, and takes about 55 ms; later starts wake it with the results kept
+  in RAM. Nothing is stored. The PHY tracks the temperature every second while
+  the radio runs, from a task of the executor that started it. `stop` turns all
+  of it off.
+- **Receiving** goes through 12 buffers of 1700 bytes, which the frames are
+  copied out of and given back at once. While none is free, frames are lost.
+  Frames that the hardware reports with an error are dropped.
+- **Filters** are those of the station's interface: `Scan` lets in management
+  frames of any BSS, `Bss` the frames of one, and `Monitor` turns off the
+  checks of addresses and acknowledgements of the sniffer's interface.
+- **Transmitting** uses queue 0, one frame at a time, at 20 dBm (19 dBm from
+  36 Mb/s). Each try is programmed again, with a backoff from a window that
+  doubles up to 63 slots. A try that does not end within 100 ms fails with
+  `Timeout`.
+- **Channels**: the MAC is halted while the PHY tunes, at 20 MHz.
+- **Crypto**: the hardware's is left off; protected frames come and go as
+  they are.
+
+The PHY is libphy of ESP-IDF v6.1, Espressif's, in `phy_blob/` with the PHY
+functions of the boot ROM that it calls, under the [Apache License 2.0](phy_blob/LICENSE).
+Its code meant for RAM runs from the flash. An application that does not use the
+Wi-Fi links none of it.
 
 ## Interrupts
 
