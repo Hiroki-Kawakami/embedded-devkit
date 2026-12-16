@@ -178,6 +178,9 @@ since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
   doubles up to 63 slots. A try that does not end within 100 ms fails with
   `Timeout`.
 - **Channels**: the MAC is halted while the PHY tunes, at 20 MHz.
+- **Errors**: on an error that the MAC reports, or after 3 tries in a row that
+  time out, the MAC is reset and set up again on its channel with its filter,
+  the PHY as it is. Frames received and not taken yet are lost.
 - **Crypto**: the hardware's is left off; protected frames come and go as
   they are.
 

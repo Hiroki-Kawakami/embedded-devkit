@@ -26,7 +26,8 @@ the devices that applications use.
 | `#[code]` | [code placement](../../docs/code-placement.md), from [`devkit_macros`](../macros/README.md) |
 
 The setting `devkit.sched_stats` adds `thread::stats()`. Without it, nothing is
-counted. On a target with an OS, such as the host of unit tests, `devkit` has a
+counted. `device.stack_size` is the stack of the thread of the
+[devices](docs/device.md). On a target with an OS, such as the host of unit tests, `devkit` has a
 platform of its own instead of the kernel: its threads are those of the OS,
 without interrupts or priorities that preempt. `thread::Builder` spawns them
 with the name and priority it is given, and leaves the stack and the core to

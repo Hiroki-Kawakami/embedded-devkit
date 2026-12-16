@@ -23,10 +23,12 @@ then the radio with its id.
 
 ## Threads
 
-`start` spawns a thread, `wifi`, once: one task receives and handles frames,
-another sends what the interface and the handshakes queue, 16 frames at most;
-`transmit` fails with `Busy` while the queue is full, and `transmit_ready`
-follows. Scanning, joining and SAE run in the task that asks for them.
+The first operation spawns a thread, `wifi`, with the stack of the setting
+`ieee80211.stack_size`, 8192 bytes by default: one task receives and handles frames, another sends what the
+interface and the handshakes queue, 16 frames at most; `transmit` fails with
+`Busy` while the queue is full, and `transmit_ready` follows. Starting,
+stopping, scanning, joining with SAE and leaving run there too, and the
+device's handle waits for them.
 
 ## Countries
 

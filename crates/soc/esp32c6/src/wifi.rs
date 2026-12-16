@@ -88,6 +88,7 @@ const RESPONSE_POWER_LAST: usize = 0x42c;
 const TX_WAIT: Duration = Duration::from_millis(100);
 const RELOAD_WAIT: Duration = Duration::from_millis(10);
 const PHY_TRACK_PERIOD: Duration = Duration::from_secs(1);
+const TIMEOUTS_BEFORE_RESET: u32 = 3;
 
 const TX_POWER_TABLE: [(usize, u32); 13] = [
     (0x408, 0x0000_1414),
@@ -292,6 +293,9 @@ struct Shared {
     powers: Spinlock<[i8; RATE_CODES]>,
     max_power: AtomicI8,
     on: AtomicBool,
+    filter: Spinlock<Filter>,
+    fatal: AtomicBool,
+    timeouts: AtomicU32,
     state: Mutex<State>,
 }
 
@@ -326,6 +330,9 @@ impl Wifi {
             powers: Spinlock::new([0; RATE_CODES]),
             max_power: AtomicI8::new(i8::MAX),
             on: AtomicBool::new(false),
+            filter: Spinlock::new(Filter::Off),
+            fatal: AtomicBool::new(false),
+            timeouts: AtomicU32::new(0),
             state: Mutex::new(State { interrupt: None, started: false }),
         }));
         Ok(Self { shared })
@@ -356,7 +363,10 @@ unsafe fn handler(arg: *mut ()) {
             shared.tx_ready.signal(());
         }
         if status & INT_FATAL != 0 {
-            devkit::error!("wifi: MAC error {status:#x}");
+            reg(INT_ENA).write_value(reg(INT_ENA).read() & !INT_FATAL);
+            shared.fatal.store(true, Ordering::Release);
+            shared.rx_ready.signal(());
+            shared.tx_ready.signal(());
         }
     }
 }
@@ -595,15 +605,10 @@ impl Shared {
                 *power = phy::max_power(code as u8);
             }
         });
-        modem::reset_wifi_mac();
-        clear(RX_CTRL, RX_ENABLE);
-        release();
-        self.retune(1);
-        let rx = Rx::new();
-        init(rx.base());
-        self.set_response_powers();
+        let rx = self.bring_up(1);
         self.on.store(true, Ordering::Release);
         *self.rx.lock_async().await = Some(rx);
+        self.filter.with(|filter| *filter = Filter::Off);
         if state.interrupt.is_none() {
             let arg = self as *const Shared as *mut ();
             state.interrupt = Some(unsafe { Interrupt::new(Source::WifiMac, None, handler, arg) }.map_err(Error::from)?);
@@ -611,11 +616,6 @@ impl Shared {
         if let Some(interrupt) = &state.interrupt {
             interrupt.enable();
         }
-        let address = modem::mac_address(0);
-        set_address(STA, address);
-        set_bssid(STA, address);
-        set_policy(STA, false, true);
-        set_unicast_bssid_check(STA, false);
         self.sniffer_default.store(reg(RX_FILTER + 4 * SNIFFER).read(), Ordering::Relaxed);
         state.started = true;
         let run = self.run.fetch_add(1, Ordering::AcqRel) + 1;
@@ -630,6 +630,43 @@ impl Shared {
             }
         });
         Ok(())
+    }
+
+    /// Resets the MAC and sets it up again on `channel`, with the PHY as it is.
+    fn bring_up(&self, channel: u8) -> Rx {
+        modem::reset_wifi_mac();
+        clear(RX_CTRL, RX_ENABLE);
+        release();
+        self.retune(channel);
+        let rx = Rx::new();
+        init(rx.base());
+        self.set_response_powers();
+        let address = modem::mac_address(0);
+        set_address(STA, address);
+        set_bssid(STA, address);
+        set_policy(STA, false, true);
+        set_unicast_bssid_check(STA, false);
+        rx
+    }
+
+    /// After an error of the MAC, or transmissions that do not end: what
+    /// was received and not taken yet is lost.
+    async fn rebuild(&self) {
+        let state = self.state.lock_async().await;
+        if !state.started {
+            return;
+        }
+        devkit::warn!("wifi: resetting the MAC");
+        self.on.store(false, Ordering::Release);
+        reg(INT_ENA).write_value(0);
+        halt();
+        let mut rx = self.rx.lock_async().await;
+        *rx = Some(self.bring_up(self.channel.load(Ordering::Relaxed)));
+        drop(rx);
+        self.on.store(true, Ordering::Release);
+        self.timeouts.store(0, Ordering::Relaxed);
+        let filter = self.filter.with(|filter| *filter);
+        self.set_filter(filter);
     }
 
     async fn stop(&self) {
@@ -670,6 +707,7 @@ impl Shared {
     }
 
     fn set_filter(&self, filter: Filter) {
+        self.filter.with(|now| *now = filter);
         let sniffer = RX_FILTER + 4 * SNIFFER;
         reg(sniffer).write_value(self.sniffer_default.load(Ordering::Relaxed));
         let own = modem::mac_address(0);
@@ -704,6 +742,10 @@ impl Shared {
             return Err(Error::InvalidArgument);
         }
         let mut tx = self.tx.lock_async().await;
+        if self.fatal.swap(false, Ordering::AcqRel) {
+            devkit::error!("wifi: MAC error");
+            self.rebuild().await;
+        }
         let unicast = frame[4] & 1 == 0;
         let len = frame.len() as u32;
         let mut buffer = vec![0u8; TX_PREFIX + frame.len() + FCS];
@@ -751,8 +793,12 @@ impl Shared {
             .await;
             let Ok(done) = finished else {
                 clear(TXQ_C + 0xc, TXQ_GO);
+                if self.timeouts.fetch_add(1, Ordering::AcqRel) + 1 >= TIMEOUTS_BEFORE_RESET {
+                    self.rebuild().await;
+                }
                 return Err(Error::Timeout);
             };
+            self.timeouts.store(0, Ordering::Relaxed);
             if !unicast {
                 return Ok(Delivery::Sent);
             }
@@ -767,6 +813,10 @@ impl Shared {
 
     async fn receive(&self) -> Received {
         loop {
+            if self.fatal.swap(false, Ordering::AcqRel) {
+                devkit::error!("wifi: MAC error");
+                self.rebuild().await;
+            }
             {
                 let mut rx = self.rx.lock_async().await;
                 if let Some(rx) = rx.as_mut() {

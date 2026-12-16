@@ -32,8 +32,8 @@ Handles are clones of one entry, which holds the driver itself. Registered
 devices stay for good. Errors are `InvalidArgument`, `Unsupported`, `NoMemory`,
 `InUse`, and `Hardware` with the HAL's error.
 
-`start(Config)` starts a thread for the drivers, with priority 5 and 4 KB of
-stack by default; on the host, too. `devkit::entry!` calls it with the defaults
+`start(Config)` starts a thread for the drivers, with priority 5 and the stack
+of the setting `device.stack_size`, 4096 bytes by default; on the host, too. `devkit::entry!` calls it with the defaults
 before the board registers devices, and panics if it fails. A
 driver's `run`, if it has one, runs there for as long as the device is
 registered: the device owns what the driver does in the background. `spawn`

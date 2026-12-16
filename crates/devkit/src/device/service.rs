@@ -20,7 +20,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { priority: 5, stack_size: 4096 }
+        Self { priority: 5, stack_size: devkit_config::device::STACK_SIZE as usize }
     }
 }
 

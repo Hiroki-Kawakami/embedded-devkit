@@ -16,13 +16,14 @@ mod station;
 mod tests;
 mod tkip;
 
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use devkit::device::DeviceId;
 use devkit::device::netif::{self, Frames, Medium, TransmitError};
 use devkit::device::wireless::wifi::{
-    Bands, BoxFuture, Country, Events, Modes, PowerSave, Result as WifiResult, ScanRecord, Securities,
+    Auth, Bands, BoxFuture, Country, Events, Modes, PowerSave, Result as WifiResult, ScanRecord, Securities,
     StationConfig,
 };
 use devkit::device::wireless::{self, Info};
@@ -80,23 +81,32 @@ impl<M: Mac> devkit::device::wireless::wifi::Driver for Radio<M> {
     }
 
     fn start(&self) -> BoxFuture<'_, WifiResult<()>> {
-        boxed(self.inner.start())
+        boxed(self.inner.work(|inner| async move { inner.start().await }))
     }
 
     fn stop(&self) -> BoxFuture<'_, WifiResult<()>> {
-        boxed(self.inner.stop())
+        boxed(self.inner.work(|inner| async move { inner.stop().await }))
     }
 
     fn connect<'a>(&'a self, config: &'a StationConfig<'a>) -> BoxFuture<'a, WifiResult<()>> {
-        boxed(self.inner.connect(config))
+        let ssid = config.ssid.to_vec();
+        let password = match config.auth {
+            Auth::Open => None,
+            Auth::Password(password) => Some(String::from(password)),
+        };
+        let (bssid, channel) = (config.bssid, config.channel);
+        boxed(self.inner.work(move |inner| async move {
+            let auth = password.as_deref().map_or(Auth::Open, Auth::Password);
+            inner.connect(&StationConfig { ssid: &ssid, auth, bssid, channel }).await
+        }))
     }
 
     fn disconnect(&self) -> BoxFuture<'_, WifiResult<()>> {
-        boxed(self.inner.disconnect())
+        boxed(self.inner.work(|inner| async move { inner.disconnect().await }))
     }
 
     fn scan(&self) -> BoxFuture<'_, WifiResult<Vec<ScanRecord>>> {
-        boxed(self.inner.scan())
+        boxed(self.inner.work(|inner| async move { inner.scan().await }))
     }
 
     fn rssi(&self) -> BoxFuture<'_, WifiResult<i8>> {

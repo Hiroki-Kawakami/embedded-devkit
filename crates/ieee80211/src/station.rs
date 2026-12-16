@@ -8,11 +8,12 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::future::Future;
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use devkit::device::netif::{Frame, Frames, TransmitError};
 use devkit::device::wireless::wifi::{self, Auth, Country, DisconnectReason, Events, PowerSave, ScanRecord, StationConfig};
-use devkit::executor::{self, sleep, timeout};
+use devkit::executor::{Spawner, sleep, timeout};
 use devkit::thread;
 use devkit::hal::wlan::{Delivery, Filter, Mac, Rate, Received};
 use devkit::sync::{Mutex, OnceLock, Receiver, Sender, Signal, channel};
@@ -33,7 +34,7 @@ const KEY_INSTALL_WAIT: Duration = Duration::from_millis(100);
 const BEACON_LOSS: Duration = Duration::from_secs(10);
 const WATCH: Duration = Duration::from_secs(1);
 const QUEUE: usize = 16;
-const THREAD_STACK: usize = 8192;
+const THREAD_STACK: usize = devkit_config::ieee80211::STACK_SIZE as usize;
 const RETRIES: u8 = 7;
 const RATE_UP_AFTER: u32 = 20;
 const FIRST_DATA_RATE: Rate = Rate::Mbps24;
@@ -152,6 +153,7 @@ pub(crate) struct Inner<M> {
     eapol_progress: Signal<()>,
     queue: Sender<Outgoing>,
     queue_rx: Mutex<Option<Receiver<Outgoing>>>,
+    worker: Mutex<Option<Spawner>>,
     power_save: Mutex<PowerSave>,
     country: Mutex<Country>,
     started: AtomicBool,
@@ -177,6 +179,7 @@ impl<M: Mac> Inner<M> {
             eapol_progress: Signal::new(),
             queue,
             queue_rx: Mutex::new(Some(queue_rx)),
+            worker: Mutex::new(None),
             power_save: Mutex::new(PowerSave::default()),
             country: Mutex::new(Country::AUTO),
             started: AtomicBool::new(false),
@@ -208,21 +211,40 @@ impl<M: Mac> Inner<M> {
         }
     }
 
+    /// Runs `work` on the radio's own thread, which takes the stack that the
+    /// PHY's calibration and SAE need, rather than the caller's.
+    pub async fn work<T, F>(self: &Arc<Self>, work: impl FnOnce(Arc<Self>) -> F + Send + 'static) -> wifi::Result<T>
+    where
+        F: Future<Output = wifi::Result<T>> + Send + 'static,
+        T: Send + 'static,
+    {
+        let worker = self.worker.lock().clone();
+        let worker = match worker {
+            Some(worker) => worker,
+            None => {
+                let Some(queue_rx) = self.queue_rx.lock().take() else {
+                    return Err(wifi::Error::Hardware(devkit::hal::Error::Unsupported));
+                };
+                let spawned = thread::Builder::new().name("wifi").stack_size(THREAD_STACK).spawn_local_executor(|_| {});
+                let Ok(worker) = spawned else {
+                    devkit::error!("wifi: no memory for the thread");
+                    return Err(wifi::Error::Hardware(devkit::hal::Error::Unsupported));
+                };
+                worker.spawn(self.clone().receive_task());
+                worker.spawn(self.clone().transmit_task(queue_rx));
+                *self.worker.lock() = Some(worker.clone());
+                worker
+            }
+        };
+        let inner = self.clone();
+        // Made there, not here: the future of a scan or a join is large, and
+        // it would be moved through the caller's stack.
+        worker.spawn(async move { Box::pin(work(inner)).await }).await
+    }
+
     pub async fn start(self: &Arc<Self>) -> wifi::Result<()> {
         if self.started.load(Ordering::Acquire) {
             return Ok(());
-        }
-        if let Some(queue_rx) = self.queue_rx.lock().take() {
-            let inner = self.clone();
-            let spawned = thread::Builder::new().name("wifi").stack_size(THREAD_STACK).spawn(move || {
-                executor::block_on(async {
-                    executor::join!(inner.clone().receive_task(), inner.clone().transmit_task(queue_rx));
-                })
-            });
-            if spawned.is_err() {
-                devkit::error!("wifi: no memory for the thread");
-                return Err(wifi::Error::Hardware(devkit::hal::Error::Unsupported));
-            }
         }
         self.mac.start().await?;
         self.mac.set_filter(Filter::Off);
