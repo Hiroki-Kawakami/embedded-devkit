@@ -206,8 +206,13 @@ since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
 - **Errors**: on an error that the MAC reports, or after 3 tries in a row that
   time out, the MAC is reset and set up again on its channel with its filter,
   the PHY as it is. Frames received and not taken yet are lost.
-- **Crypto**: the hardware's is left off; protected frames come and go as
-  they are.
+- **Crypto**: WEP, TKIP, CCMP-128 and GCMP-128/256 in the hardware, with up
+  to 4 group keys and 21 pairwise ones of `add_key`. A frame with the
+  Protected bit to a peer with a pairwise key goes encrypted with it, the
+  header and PN as the station wrote them; frames from a peer with a key come
+  decrypted, their MIC checked and left out. Without any key, decryption is
+  off, and protected frames come as they were sent. Keys are written while
+  the MAC is awake, and again after a reset.
 
 The PHY is libphy of ESP-IDF v6.1, Espressif's, in `phy_blob/` with the PHY
 functions of the boot ROM that it calls, under the [Apache License 2.0](phy_blob/LICENSE).

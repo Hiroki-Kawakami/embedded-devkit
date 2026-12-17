@@ -6,7 +6,7 @@
 use alloc::vec::Vec;
 use core::future::Future;
 
-use super::Result;
+use super::{Error, Result};
 use crate::time::Instant;
 
 /// The non-HT rates of 2.4 GHz: DSSS/CCK, then OFDM.
@@ -112,8 +112,33 @@ pub struct HtCapabilities {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cipher {
+    Wep40,
+    Wep104,
+    Tkip,
+    Ccmp128,
+    Gcmp128,
+    Gcmp256,
+}
+
+impl Cipher {
+    /// What follows the MAC header in a protected frame, and what follows its
+    /// body, in bytes.
+    pub const fn overhead(self) -> (usize, usize) {
+        match self {
+            Self::Wep40 | Self::Wep104 => (4, 4),
+            Self::Tkip => (8, 12),
+            Self::Ccmp128 => (8, 8),
+            Self::Gcmp128 | Self::Gcmp256 => (8, 16),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Capabilities {
     pub ht: Option<HtCapabilities>,
+    /// Those that the hardware protects frames with, given a key.
+    pub ciphers: &'static [Cipher],
 }
 
 /// The answer to an A-MPDU.
@@ -158,6 +183,9 @@ pub struct Received {
     pub rate: Option<Rate>,
     /// It came in an A-MPDU.
     pub aggregated: bool,
+    /// The hardware decrypted it with a key of `add_key` and checked its MIC:
+    /// the Protected bit and the cipher's header stay, the MIC does not.
+    pub decrypted: bool,
 }
 
 /// How a transmission contends for the medium.
@@ -232,6 +260,18 @@ pub trait Mac: Send + Sync + 'static {
     fn add_rx_block_ack(&self, peer: [u8; 6], tid: u8, start: u16) -> Result<()>;
 
     fn remove_rx_block_ack(&self, peer: [u8; 6], tid: u8);
+
+    /// A pairwise key of `peer`, or with `group` a group key of the BSS
+    /// `peer`, of a cipher of `capabilities`. From then on, frames from `peer`
+    /// that it protects come decrypted, and frames to `peer` with the
+    /// Protected bit go protected with the pairwise key: they carry the
+    /// cipher's header, with its PN, and space for its MIC, which the
+    /// hardware fills. `InUse` when there is no room.
+    fn add_key(&self, _peer: [u8; 6], _key_id: u8, _group: bool, _cipher: Cipher, _key: &[u8]) -> Result<()> {
+        Err(Error::Unsupported)
+    }
+
+    fn remove_key(&self, _peer: [u8; 6], _key_id: u8, _group: bool) {}
 
     /// The next frame. Those that came while none was awaited are kept, up to
     /// a few.

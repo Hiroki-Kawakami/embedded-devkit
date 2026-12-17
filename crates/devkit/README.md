@@ -330,7 +330,10 @@ board makes the concrete types and hands them to the drivers.
   `Delivery` tells how it went. An A-MPDU goes once, and the Block Ack that
   answers it comes back as it is; the hardware also answers A-MPDUs with a
   Block Ack for the agreements added with `add_rx_block_ack`, and the
-  station keeps the order of what they bring. One task receives and one
+  station keeps the order of what they bring. With keys of `add_key`, the
+  hardware encrypts frames to the peer that carry the cipher's header and
+  space for its MIC, and decrypts those that come from it, without the MIC
+  and with the header that holds the PN, for the station to check. One task receives and one
   transmits. The station on top is
   [`devkit_ieee80211`](../ieee80211/README.md).
 - **Dropping a future** stops what it does. Nothing touches its buffers after

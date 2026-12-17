@@ -6,7 +6,7 @@
 use alloc::vec::Vec;
 
 use devkit::device::wireless::wifi::{Country, Security};
-use devkit::hal::wlan::{Contention, HtCapabilities, LegacyRate, Secondary};
+use devkit::hal::wlan::{Cipher, Contention, HtCapabilities, LegacyRate, Secondary};
 use devkit::time::{Duration, Instant};
 
 use crate::block_ack::{self, Reorder, TxBlockAck};
@@ -237,6 +237,27 @@ fn msdus() {
     assert_eq!(msdus.len(), 2);
     assert_eq!((msdus[0].0, msdus[0].1, msdus[0].2.len()), (a, b, 9));
     assert_eq!(frame::payload(msdus[1].2, 0), Some((0x0806, &[0xee, 0xee][..])));
+}
+
+#[test]
+fn hw_protection() {
+    let mut plain = frame::data_header(STA, AP, AP, 3, true);
+    let header_len = plain.len();
+    frame::llc(&mut plain, 0x0800);
+    plain.extend_from_slice(&[1, 2, 3]);
+    let pn = [0, 0, 0, 1, 2, 3];
+    let ccmp = crate::station::hw_protect(Cipher::Ccmp128, plain.clone(), header_len, pn);
+    assert_eq!(frame::flags(&ccmp) & frame::PROTECTED, frame::PROTECTED);
+    assert_eq!(&ccmp[header_len..header_len + 8], &[3, 2, 0, 0x20, 1, 0, 0, 0]);
+    assert_eq!(ccmp.len(), plain.len() + 16);
+    assert_eq!(devkit_supplicant::ccmp::pn(&ccmp, header_len), Some(pn));
+    let received = &ccmp[..ccmp.len() - 8];
+    assert_eq!(crate::station::hw_unprotect(Cipher::Ccmp128, received, header_len), Some((plain.clone(), pn)));
+    let tkip = crate::station::hw_protect(Cipher::Tkip, plain.clone(), header_len, pn);
+    assert_eq!(&tkip[header_len..header_len + 8], &[2, 0x22, 3, 0x20, 1, 0, 0, 0]);
+    assert_eq!(tkip.len(), plain.len() + 20);
+    let received = &tkip[..tkip.len() - 12];
+    assert_eq!(crate::station::hw_unprotect(Cipher::Tkip, received, header_len), Some((plain, pn)));
 }
 
 #[test]

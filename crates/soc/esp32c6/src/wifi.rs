@@ -13,8 +13,8 @@ use core::sync::atomic::{AtomicBool, AtomicI8, AtomicU8, AtomicU32, Ordering};
 use devkit::claim::InUse;
 use devkit::executor::timeout;
 use devkit::hal::wlan::{
-    Aggregated, BlockAck, Capabilities, Contention, Delivery, Filter, HtCapabilities, LegacyRate, Mac, Rate, Received,
-    Secondary, Width,
+    Aggregated, BlockAck, Capabilities, Cipher, Contention, Delivery, Filter, HtCapabilities, LegacyRate, Mac, Rate,
+    Received, Secondary, Width,
 };
 use devkit::hal::{Error, Result};
 use devkit::reg::{RW, Reg};
@@ -129,6 +129,26 @@ const RX_BA_SLOTS: usize = 4;
 /// Whatever the agreement's buffer size, as ESP-IDF writes it.
 const RX_BA_WINDOW: u32 = 64;
 const RX_BA_ON: u32 = 0xc000_0005;
+
+/// Entry n at `KEYS + 0x28 * n`: the group keys in the first
+/// `GROUP_ENTRIES`, the pairwise ones after, as ESP-IDF places them.
+const KEYS: usize = 0x1800;
+const KEY_ENTRIES: usize = 25;
+const GROUP_ENTRIES: usize = 4;
+const KEY_VALID: usize = 0x814;
+const KEY_PAIRWISE: u32 = 3 << 21;
+const KEY_GROUP: u32 = 6 << 21;
+/// Decryption of data and of robust management frames, of the station's
+/// interface.
+const CRYPTO_STA: usize = 0x800;
+const CRYPTO_ON: u32 = 0x0003_0103;
+const CRYPTO_WEP: u32 = 1 << 28;
+/// For `TXQ_B`, for a frame that the hardware does not protect: entry 0,
+/// which it does not use without the Protected bit.
+const KEY_NONE: u32 = 0;
+const KEY_SHIFT: u32 = 17;
+const PROTECTED: u8 = 0x40;
+const CIPHERS: [Cipher; 6] = [Cipher::Wep40, Cipher::Wep104, Cipher::Tkip, Cipher::Ccmp128, Cipher::Gcmp128, Cipher::Gcmp256];
 const RATE_CODES: usize = 43;
 const RESPONSE_POWER_FIRST: usize = 0x408;
 const RESPONSE_POWER_LAST: usize = 0x42c;
@@ -226,7 +246,7 @@ impl Rx {
         self.descriptors.as_ptr() as u32
     }
 
-    fn take(&mut self, channel: u8) -> Option<Option<Received>> {
+    fn take(&mut self, channel: u8, trailer: &dyn Fn(&[u8]) -> usize) -> Option<Option<Received>> {
         let first = self.head;
         if first.is_null() {
             return None;
@@ -259,7 +279,7 @@ impl Rx {
         self.head = desc_read(last).2 as *mut Descriptor;
         unsafe { core::ptr::write_volatile(&mut (*last).next, 0) };
         self.give_back(first, last);
-        Some(parse(&data, channel))
+        Some(parse(&data, channel, trailer))
     }
 
     fn give_back(&mut self, first: *mut Descriptor, last: *mut Descriptor) {
@@ -309,7 +329,8 @@ fn last_completed() -> u32 {
     reg(RX_LAST).read() & 0x000f_ffff | reg(RX_ADDR_HIGH).read() & 0xfff0_0000
 }
 
-fn parse(data: &[u8], channel: u8) -> Option<Received> {
+/// `trailer` tells the length of the MIC of a protected frame.
+fn parse(data: &[u8], channel: u8, trailer: &dyn Fn(&[u8]) -> usize) -> Option<Received> {
     if data.len() < RX_HEADER {
         return None;
     }
@@ -318,7 +339,11 @@ fn parse(data: &[u8], channel: u8) -> Option<Received> {
     if state != 0 && state != RX_STATE_UNDECRYPTED {
         return None;
     }
-    let end = (RX_HEADER + sig_len.checked_sub(FCS)?).min(data.len());
+    let decrypted = state == 0 && data.get(RX_HEADER + 1).is_some_and(|flags| flags & PROTECTED != 0);
+    // The MIC of what the hardware decrypted is left out of the buffer, but
+    // not of the length on the air.
+    let mic = if decrypted { trailer(&data[RX_HEADER..]) } else { 0 };
+    let end = (RX_HEADER + sig_len.checked_sub(FCS + mic)?).min(data.len());
     let word = |at: usize| u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
     let age = pwr(TSF).read().wrapping_sub(word(RX_TIME));
     let at = Instant::now().checked_sub(Duration::from_micros(age.into())).unwrap_or_else(Instant::now);
@@ -332,7 +357,8 @@ fn parse(data: &[u8], channel: u8) -> Option<Received> {
         }
         _ => (None, true),
     };
-    Some(Received { frame: data[RX_HEADER..end].to_vec(), rssi: data[0] as i8, channel, at, rate, aggregated })
+    let frame = data[RX_HEADER..end].to_vec();
+    Some(Received { frame, rssi: data[0] as i8, channel, at, rate, aggregated, decrypted })
 }
 
 struct Tx {
@@ -350,7 +376,7 @@ struct Shared {
     tx_failed: AtomicU32,
     channel: AtomicU8,
     secondary: Spinlock<Secondary>,
-    rx_block_acks: Spinlock<RxBlockAcks>,
+    tables: Spinlock<Tables>,
     sniffer_default: AtomicU32,
     run: AtomicU32,
     powers: Spinlock<[[i8; 2]; RATE_CODES]>,
@@ -369,11 +395,59 @@ struct State {
     started: bool,
 }
 
-/// Of a peer and TID, from a sequence number.
-struct RxBlockAcks {
-    slots: [Option<([u8; 6], u8, u16)>; RX_BA_SLOTS],
-    /// Slots to write to the MAC once it is on and awake.
-    pending: u8,
+/// What the MAC holds of agreements and keys, and what is to be written to it
+/// once it is on and awake.
+struct Tables {
+    /// Of a peer and TID, from a sequence number.
+    block_acks: [Option<([u8; 6], u8, u16)>; RX_BA_SLOTS],
+    keys: [Option<Key>; KEY_ENTRIES],
+    pending_block_acks: u8,
+    pending_keys: u32,
+}
+
+impl Tables {
+    const EMPTY: Self = Self { block_acks: [None; RX_BA_SLOTS], keys: [None; KEY_ENTRIES], pending_block_acks: 0, pending_keys: 0 };
+
+    /// The entry of the pairwise key of the receiver of a protected frame.
+    fn key_of(&self, frame: &[u8]) -> Option<usize> {
+        if frame.get(1).is_none_or(|flags| flags & PROTECTED == 0) {
+            return None;
+        }
+        let receiver = frame.get(4..10)?;
+        self.keys.iter().position(|k| k.is_some_and(|k| !k.group && k.peer == receiver))
+    }
+
+    /// Of a frame that the hardware decrypted: the length of its MIC, from the
+    /// key of its transmitter and, to a group, of its key ID.
+    fn trailer(&self, frame: &[u8]) -> usize {
+        let (Some(receiver), Some(transmitter)) = (frame.get(4..10), frame.get(10..16)) else { return 0 };
+        let group = receiver[0] & 1 != 0;
+        let mut header = MAC_HEADER;
+        if frame[0] & 0x0c == 0x08 {
+            if frame[0] & 0x80 != 0 {
+                header += 2;
+            }
+            if frame[1] & 3 == 3 {
+                header += 6;
+            }
+        }
+        let key_id = frame.get(header + 3).map_or(0, |b| b >> 6);
+        self.keys
+            .iter()
+            .flatten()
+            .find(|k| k.group == group && k.peer == transmitter && (!group || k.key_id == key_id))
+            .map_or(0, |k| k.cipher.overhead().1)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Key {
+    peer: [u8; 6],
+    key_id: u8,
+    group: bool,
+    cipher: Cipher,
+    bytes: [u8; 32],
+    len: usize,
 }
 
 /// The Wi-Fi MAC of the chip, of which there is one.
@@ -400,7 +474,7 @@ impl Wifi {
             tx_failed: AtomicU32::new(0),
             channel: AtomicU8::new(1),
             secondary: Spinlock::new(Secondary::None),
-            rx_block_acks: Spinlock::new(RxBlockAcks { slots: [None; RX_BA_SLOTS], pending: 0 }),
+            tables: Spinlock::new(Tables::EMPTY),
             sniffer_default: AtomicU32::new(0),
             run: AtomicU32::new(0),
             powers: Spinlock::new([[0; 2]; RATE_CODES]),
@@ -704,6 +778,8 @@ struct Ppdu {
     rate: Rate,
     ack: u32,
     aggregate: Option<Layout>,
+    /// Its entry in the key table, or `KEY_NONE`.
+    key: u32,
 }
 
 struct Layout {
@@ -712,6 +788,16 @@ struct Layout {
     narrow: Option<(u32, u32)>,
     /// The shortest subframe.
     spacing: u32,
+}
+
+/// Without keys, protected frames pass undecrypted: with decryption on, they
+/// would be dropped.
+fn crypto_config(keys: &[Option<Key>]) -> u32 {
+    if keys.iter().all(Option::is_none) {
+        return 0;
+    }
+    let wep = keys.iter().flatten().any(|k| matches!(k.cipher, Cipher::Wep40 | Cipher::Wep104));
+    CRYPTO_ON | if wep { CRYPTO_WEP } else { 0 }
 }
 
 /// Of the transmission that just ended.
@@ -787,13 +873,12 @@ impl Shared {
         set_bssid(STA, address);
         set_policy(STA, false, true);
         set_unicast_bssid_check(STA, false);
-        self.rx_block_acks.with(|agreements| {
-            for (slot, agreement) in agreements.slots.iter().enumerate() {
-                if agreement.is_some() {
-                    self.write_rx_block_ack(slot, *agreement);
-                }
-            }
-            agreements.pending = 0;
+        reg(KEY_VALID).write_value(0);
+        reg(CRYPTO_STA).write_value(0);
+        self.tables.with(|tables| {
+            tables.pending_block_acks = tables.block_acks.iter().enumerate().filter(|(_, a)| a.is_some()).fold(0, |m, (i, _)| m | 1 << i);
+            tables.pending_keys = tables.keys.iter().enumerate().filter(|(_, k)| k.is_some()).fold(0, |m, (i, _)| m | 1 << i);
+            self.write_pending(tables);
         });
         rx
     }
@@ -830,7 +915,7 @@ impl Shared {
         halt();
         state.interrupt = None;
         *self.rx.lock_async().await = None;
-        self.rx_block_acks.with(|agreements| *agreements = RxBlockAcks { slots: [None; RX_BA_SLOTS], pending: 0 });
+        self.tables.with(|tables| *tables = Tables::EMPTY);
         if !self.asleep.swap(false, Ordering::AcqRel) {
             phy::disable();
             modem::disable(Module::Wifi);
@@ -852,12 +937,12 @@ impl Shared {
             modem::enable(Module::Wifi);
             phy::enable();
             release();
-            self.rx_block_acks.with(|agreements| {
+            self.tables.with(|tables| {
                 self.asleep.store(false, Ordering::Release);
-                self.write_pending_rx_block_acks(agreements);
+                self.write_pending(tables);
             });
         } else {
-            self.rx_block_acks.with(|_| self.asleep.store(true, Ordering::Release));
+            self.tables.with(|_| self.asleep.store(true, Ordering::Release));
             halt();
             phy::disable();
             modem::disable(Module::Wifi);
@@ -915,43 +1000,129 @@ impl Shared {
         reg(base).write_value(RX_BA_ON | u32::from(tid & 0xf) << 12);
     }
 
-    /// With the lock of the agreements, which keeps the MAC from sleeping
+    fn write_key(&self, entry: usize, key: Option<Key>, crypto: u32) {
+        let base = KEYS + 0x28 * entry;
+        clear(KEY_VALID, 1 << entry);
+        for word in 0..10 {
+            reg(base + 4 * word).write_value(0);
+        }
+        if let Some(key) = key {
+            let (code, flags) = match key.cipher {
+                Cipher::Wep40 => (1 << 18, 7 << 21),
+                Cipher::Wep104 => (1 << 18 | 1 << 16, 7 << 21),
+                Cipher::Tkip => (2 << 18, 0),
+                Cipher::Ccmp128 => (3 << 18, 0),
+                Cipher::Gcmp128 => (5 << 18, 0),
+                Cipher::Gcmp256 => (5 << 18 | 1 << 26, 0),
+            };
+            let usage = if flags != 0 { flags } else if key.group { KEY_GROUP } else { KEY_PAIRWISE };
+            let peer = key.peer;
+            reg(base).write_value(u32::from_le_bytes([peer[0], peer[1], peer[2], peer[3]]));
+            let id = u32::from(key.key_id & 3);
+            reg(base + 4).write_value(u32::from(peer[4]) | u32::from(peer[5]) << 8 | code | usage | u32::from(id != 3) << 27 | id << 30);
+            set(KEY_VALID, 1 << entry);
+            for (i, word) in key.bytes[..key.len.next_multiple_of(4)].chunks(4).enumerate() {
+                reg(base + 8 + 4 * i).write_value(u32::from_le_bytes([word[0], word[1], word[2], word[3]]));
+            }
+        }
+        reg(CRYPTO_STA).write_value(crypto);
+    }
+
+    /// With the lock of the tables, which keeps the MAC from sleeping
     /// meanwhile.
-    fn put_rx_block_ack(&self, agreements: &mut RxBlockAcks, slot: usize, agreement: Option<([u8; 6], u8, u16)>) {
-        agreements.slots[slot] = agreement;
-        if self.on.load(Ordering::Acquire) && !self.asleep.load(Ordering::Acquire) {
+    fn writable(&self) -> bool {
+        self.on.load(Ordering::Acquire) && !self.asleep.load(Ordering::Acquire)
+    }
+
+    fn write_pending(&self, tables: &mut Tables) {
+        for slot in 0..RX_BA_SLOTS {
+            if tables.pending_block_acks & 1 << slot != 0 {
+                self.write_rx_block_ack(slot, tables.block_acks[slot]);
+            }
+        }
+        let crypto = crypto_config(&tables.keys);
+        for entry in 0..KEY_ENTRIES {
+            if tables.pending_keys & 1 << entry != 0 {
+                self.write_key(entry, tables.keys[entry], crypto);
+            }
+        }
+        tables.pending_block_acks = 0;
+        tables.pending_keys = 0;
+    }
+
+    fn put_rx_block_ack(&self, tables: &mut Tables, slot: usize, agreement: Option<([u8; 6], u8, u16)>) {
+        tables.block_acks[slot] = agreement;
+        if self.writable() {
             self.write_rx_block_ack(slot, agreement);
         } else {
-            agreements.pending |= 1 << slot;
+            tables.pending_block_acks |= 1 << slot;
         }
     }
 
-    fn write_pending_rx_block_acks(&self, agreements: &mut RxBlockAcks) {
-        for slot in 0..RX_BA_SLOTS {
-            if agreements.pending & 1 << slot != 0 {
-                self.write_rx_block_ack(slot, agreements.slots[slot]);
-            }
+    fn put_key(&self, tables: &mut Tables, entry: usize, key: Option<Key>) {
+        tables.keys[entry] = key;
+        if self.writable() {
+            self.write_key(entry, key, crypto_config(&tables.keys));
+        } else {
+            tables.pending_keys |= 1 << entry;
         }
-        agreements.pending = 0;
     }
 
     fn add_rx_block_ack(&self, peer: [u8; 6], tid: u8, start: u16) -> Result<()> {
-        self.rx_block_acks.with(|agreements| {
-            let slot = agreements
-                .slots
+        self.tables.with(|tables| {
+            let slot = tables
+                .block_acks
                 .iter()
                 .position(|s| s.is_some_and(|(p, t, _)| p == peer && t == tid))
-                .or_else(|| agreements.slots.iter().position(Option::is_none))
+                .or_else(|| tables.block_acks.iter().position(Option::is_none))
                 .ok_or(Error::InUse)?;
-            self.put_rx_block_ack(agreements, slot, Some((peer, tid, start)));
+            self.put_rx_block_ack(tables, slot, Some((peer, tid, start)));
             Ok(())
         })
     }
 
     fn remove_rx_block_ack(&self, peer: [u8; 6], tid: u8) {
-        self.rx_block_acks.with(|agreements| {
-            if let Some(slot) = agreements.slots.iter().position(|s| s.is_some_and(|(p, t, _)| p == peer && t == tid)) {
-                self.put_rx_block_ack(agreements, slot, None);
+        self.tables.with(|tables| {
+            if let Some(slot) = tables.block_acks.iter().position(|s| s.is_some_and(|(p, t, _)| p == peer && t == tid)) {
+                self.put_rx_block_ack(tables, slot, None);
+            }
+        });
+    }
+
+    fn key_entry(&self, frame: &[u8]) -> u32 {
+        self.tables.with(|tables| tables.key_of(frame)).map_or(KEY_NONE, |entry| entry as u32)
+    }
+
+    fn add_key(&self, peer: [u8; 6], key_id: u8, group: bool, cipher: Cipher, bytes: &[u8]) -> Result<()> {
+        let len = match cipher {
+            Cipher::Wep40 => 5,
+            Cipher::Wep104 => 13,
+            Cipher::Ccmp128 | Cipher::Gcmp128 => 16,
+            Cipher::Tkip | Cipher::Gcmp256 => 32,
+        };
+        if bytes.len() != len || key_id > 3 {
+            return Err(Error::InvalidArgument);
+        }
+        let mut key = Key { peer, key_id, group, cipher, bytes: [0; 32], len };
+        key.bytes[..len].copy_from_slice(bytes);
+        self.tables.with(|tables| {
+            let range = if group { 0..GROUP_ENTRIES } else { GROUP_ENTRIES..KEY_ENTRIES };
+            let same = |k: &Option<Key>| k.is_some_and(|k| k.peer == peer && k.key_id == key_id && k.group == group);
+            let entry = range
+                .clone()
+                .find(|&e| same(&tables.keys[e]))
+                .or_else(|| range.clone().find(|&e| tables.keys[e].is_none()))
+                .ok_or(Error::InUse)?;
+            self.put_key(tables, entry, Some(key));
+            Ok(())
+        })
+    }
+
+    fn remove_key(&self, peer: [u8; 6], key_id: u8, group: bool) {
+        self.tables.with(|tables| {
+            let entry = tables.keys.iter().position(|k| k.is_some_and(|k| k.peer == peer && k.key_id == key_id && k.group == group));
+            if let Some(entry) = entry {
+                self.put_key(tables, entry, None);
             }
         });
     }
@@ -1028,7 +1199,7 @@ impl Shared {
         reg(TXQ_C + 0xc).write_value(first & 0xfffff | 0x60_0000 | ppdu.ack << 24);
         match ppdu.rate {
             Rate::Legacy(_) => {
-                reg(TXQ_B).write_value(ppdu.length & 0xfff | code << 12);
+                reg(TXQ_B).write_value(ppdu.length & 0xfff | code << 12 | ppdu.key << KEY_SHIFT);
                 clear(TXQ_C + 4, 8);
                 reg(TXQ_B + 0x34).write_value(1 << 22 | response << 6 | 4);
                 let power = self.power(code, Width::Mhz20)
@@ -1045,7 +1216,7 @@ impl Shared {
                 };
                 let (before, sig_length) = narrow.unwrap_or((subframes, ppdu.length));
                 clear(TXQ_C, 1 << 31);
-                reg(TXQ_B).write_value(code << 12 & 0x1_f000 | FORMAT_HT);
+                reg(TXQ_B).write_value(code << 12 & 0x1_f000 | ppdu.key << KEY_SHIFT | FORMAT_HT);
                 clear(TXQ_C + 4, 8);
                 let mut sig = u32::from(mcs) | (sig_length & 0xffff) << HT_SIG_LENGTH_SHIFT | HT_SIG_FIXED;
                 if width == Width::Mhz40 {
@@ -1105,6 +1276,7 @@ impl Shared {
         }
         let mut tx = self.ready().await?;
         let unicast = frame[4] & 1 == 0;
+        let key = self.key_entry(frame);
         let length = (frame.len() + FCS) as u32;
         let mut buffer = vec![0u8; TX_PREFIX + frame.len() + FCS];
         buffer[..4].copy_from_slice(&(length & 0x3fff).to_le_bytes());
@@ -1130,7 +1302,7 @@ impl Shared {
                     BLOCK_ACK_REQUEST => ACK_BLOCK,
                     _ => ACK_NORMAL,
                 };
-                let ppdu = Ppdu { length, rate, ack, aggregate: None };
+                let ppdu = Ppdu { length, rate, ack, aggregate: None, key };
                 let (done, status) = self.send_once(descriptor as u32, &ppdu, aifsn, window).await?;
                 if !unicast {
                     return Ok(Delivery::Sent);
@@ -1195,7 +1367,8 @@ impl Shared {
             unsafe { core::ptr::write_volatile(at(i), Descriptor { w0, buf: buffer.as_ptr() as u32, next }) };
         }
         let layout = Layout { subframes: count as u32, narrow, spacing: shortest };
-        let ppdu = Ppdu { length: total - trailing, rate, ack: ACK_BLOCK, aggregate: Some(layout) };
+        let key = self.key_entry(frames[0]);
+        let ppdu = Ppdu { length: total - trailing, rate, ack: ACK_BLOCK, aggregate: Some(layout), key };
         let (aifsn, window, _) = self.contention();
         let (done, status) = self.send_once(base as u32, &ppdu, aifsn, window).await?;
         let sent = match narrow {
@@ -1216,7 +1389,8 @@ impl Shared {
             {
                 let mut rx = self.rx.lock_async().await;
                 if let Some(rx) = rx.as_mut() {
-                    while let Some(received) = rx.take(self.channel.load(Ordering::Relaxed)) {
+                    let trailer = |frame: &[u8]| self.tables.with(|tables| tables.trailer(frame));
+                    while let Some(received) = rx.take(self.channel.load(Ordering::Relaxed), &trailer) {
                         if let Some(received) = received {
                             return received;
                         }
@@ -1252,6 +1426,7 @@ impl Mac for Wifi {
                 min_mpdu_spacing: 0,
                 rx_block_acks: RX_BA_SLOTS as u8,
             }),
+            ciphers: &CIPHERS,
         }
     }
 
@@ -1305,6 +1480,14 @@ impl Mac for Wifi {
 
     fn remove_rx_block_ack(&self, peer: [u8; 6], tid: u8) {
         self.shared.remove_rx_block_ack(peer, tid)
+    }
+
+    fn add_key(&self, peer: [u8; 6], key_id: u8, group: bool, cipher: Cipher, key: &[u8]) -> Result<()> {
+        self.shared.add_key(peer, key_id, group, cipher, key)
+    }
+
+    fn remove_key(&self, peer: [u8; 6], key_id: u8, group: bool) {
+        self.shared.remove_key(peer, key_id, group)
     }
 
     async fn receive(&self) -> Received {

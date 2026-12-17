@@ -4,8 +4,8 @@ An IEEE 802.11 station on a soft MAC, a [`hal::wlan::Mac`](../devkit/README.md#h
 a [wireless device](../devkit/docs/device.md) with Wi-Fi, and its network
 interface, whatever the chip. It scans, joins open and WPA personal networks,
 and carries Ethernet frames. The keys are those of
-[`devkit_supplicant`](../supplicant/README.md); the frames' protection is done
-here, in software.
+[`devkit_supplicant`](../supplicant/README.md); the frames are protected by
+the MAC for the ciphers of its `capabilities`, else here, in software.
 
 ```rust
 use devkit::device::netif::Netif;
@@ -94,6 +94,14 @@ not grow, for each TID apart, for data without QoS, and for management frames.
 Once a network has keys, unprotected frames other than EAPOL are dropped. With
 WMM, the MAC contends with the AIFSN and windows of best effort from the AP's
 WMM Parameter element.
+
+The pairwise key and each group key go to the MAC with `add_key` when it has
+their cipher, and come out of it when the link ends, after our
+Deauthentication. Then our frames carry the cipher's header with the PN and
+space for the MIC, for the MAC to encrypt, and what the MAC decrypted is only
+stripped of the header and checked for replays; what it did not decrypt, such
+as frames of a group key it does not have yet, is decrypted here. The keys
+stay here as well, as do BIP and the ciphers that the MAC lacks.
 
 With PMF, our Deauthentication frames and SA Query responses are protected with
 CCMP; Deauthentication and Disassociation frames from the AP count only if they

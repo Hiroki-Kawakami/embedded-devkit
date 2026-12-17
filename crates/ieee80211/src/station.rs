@@ -16,7 +16,7 @@ use devkit::device::wireless::wifi::{
     self, Auth, Bandwidth, Country, DisconnectReason, Events, PowerSave, ScanRecord, StationConfig,
 };
 use devkit::executor::{Spawner, sleep, timeout};
-use devkit::hal::wlan::{BlockAck, Delivery, Filter, LegacyRate, Mac, Rate, Received, Secondary, Width};
+use devkit::hal::wlan::{self, BlockAck, Delivery, Filter, LegacyRate, Mac, Rate, Received, Secondary, Width};
 use devkit::sync::{Mutex, OnceLock, Receiver, Sender, Signal, channel};
 use devkit::thread;
 use devkit::time::{Duration, Instant};
@@ -76,6 +76,15 @@ const REASON_4WAY_TIMEOUT: u16 = 15;
 struct Outgoing {
     frame: Vec<u8>,
     kind: Kind,
+    /// For data and EAPOL: the sequence number and protection come as the
+    /// frame leaves the queue, so that what is never sent takes neither.
+    unsent: Option<Unsent>,
+}
+
+#[derive(Clone, Copy)]
+struct Unsent {
+    header_len: usize,
+    protect: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -121,6 +130,9 @@ struct Link {
     network: Option<Network>,
     handshake: Option<Handshake>,
     pairwise: Option<(Cipher, Vec<u8>)>,
+    /// The MAC has the pairwise key, and of each key ID, the group key.
+    hw_pairwise: bool,
+    hw_groups: [bool; 4],
     /// Of each TID, then `REPLAY_DATA` and `REPLAY_MANAGEMENT`.
     rx_pn: [Option<[u8; 6]>; REPLAY_COUNTERS],
     tx_pn: u64,
@@ -204,32 +216,43 @@ impl Link {
     fn protect(&mut self, frame: Vec<u8>, header_len: usize) -> Vec<u8> {
         let Some((cipher, key)) = self.pairwise.clone() else { return frame };
         let pn = self.next_pn();
+        if self.hw_pairwise {
+            return hw_protect(hw_cipher(cipher), frame, header_len, pn);
+        }
         match cipher {
             Cipher::Ccmp => ccmp::encrypt(key[..16].try_into().unwrap_or(&[0; 16]), &frame, header_len, pn, 0),
             Cipher::Tkip => tkip::encrypt(&key, &frame, header_len, pn),
         }
     }
 
-    fn unprotect(&mut self, frame: &[u8], header_len: usize) -> Option<Vec<u8>> {
+    fn unprotect(&mut self, frame: &[u8], header_len: usize, decrypted: bool) -> Option<Vec<u8>> {
         let key_id = frame.get(header_len + 3)? >> 6;
         let group = frame::is_group(&frame::addr(frame, 0)?);
         if group {
             let key = self.groups.get_mut(usize::from(key_id))?.as_mut()?;
-            let (plain, pn) = decrypt(key.cipher, &key.key, frame, header_len, false)?;
+            let (plain, pn) = if decrypted {
+                hw_unprotect(hw_cipher(key.cipher), frame, header_len)?
+            } else {
+                decrypt(key.cipher, &key.key, frame, header_len, false)?
+            };
             if pn < key.next_pn {
                 return None;
             }
             key.next_pn = increment(pn);
             return Some(plain);
         }
-        let plain = self.decrypt(frame, header_len)?;
+        let plain = self.decrypt(frame, header_len, decrypted)?;
         self.accept(&plain).then_some(plain.frame)
     }
 
     /// A unicast frame, whose PN `accept` checks once it is in order.
-    fn decrypt(&self, frame: &[u8], header_len: usize) -> Option<Plain> {
+    fn decrypt(&self, frame: &[u8], header_len: usize, decrypted: bool) -> Option<Plain> {
         let (cipher, key) = self.pairwise.as_ref()?;
-        let (plain, pn) = decrypt(*cipher, key, frame, header_len, true)?;
+        let (plain, pn) = if decrypted {
+            hw_unprotect(hw_cipher(*cipher), frame, header_len)?
+        } else {
+            decrypt(*cipher, key, frame, header_len, true)?
+        };
         let counter = match frame::kind(frame) {
             kind if frame::is_qos_data(kind) => usize::from(frame[header_len - 2] & frame::QOS_TID),
             frame::DATA => REPLAY_DATA,
@@ -337,6 +360,46 @@ fn decrypt(cipher: Cipher, key: &[u8], frame: &[u8], header_len: usize, pairwise
         }
         Cipher::Tkip => tkip::decrypt(key, frame, header_len, pairwise),
     }
+}
+
+fn hw_cipher(cipher: Cipher) -> wlan::Cipher {
+    match cipher {
+        Cipher::Ccmp => wlan::Cipher::Ccmp128,
+        Cipher::Tkip => wlan::Cipher::Tkip,
+    }
+}
+
+/// For the MAC to protect: with the cipher's header, of the PN or TSC `pn`,
+/// most significant first, and space for its MIC.
+pub(crate) fn hw_protect(cipher: wlan::Cipher, mut frame: Vec<u8>, header_len: usize, pn: [u8; 6]) -> Vec<u8> {
+    let iv = match cipher {
+        wlan::Cipher::Tkip => [pn[4], (pn[4] | 0x20) & 0x7f, pn[5], 0x20, pn[3], pn[2], pn[1], pn[0]],
+        _ => [pn[5], pn[4], 0, 0x20, pn[3], pn[2], pn[1], pn[0]],
+    };
+    frame[1] |= frame::PROTECTED;
+    frame.splice(header_len..header_len, iv);
+    frame.resize(frame.len() + cipher.overhead().1, 0);
+    frame
+}
+
+/// Of a frame that the MAC decrypted: the plaintext, without the cipher's
+/// header and with the Protected bit cleared, and its PN or TSC, most
+/// significant first.
+pub(crate) fn hw_unprotect(cipher: wlan::Cipher, frame: &[u8], header_len: usize) -> Option<(Vec<u8>, [u8; 6])> {
+    let head = cipher.overhead().0;
+    let iv = frame.get(header_len..header_len + 8)?;
+    if iv[3] & 0x20 == 0 {
+        return None;
+    }
+    let pn = match cipher {
+        wlan::Cipher::Tkip => [iv[7], iv[6], iv[5], iv[4], iv[0], iv[2]],
+        _ => [iv[7], iv[6], iv[5], iv[4], iv[1], iv[0]],
+    };
+    let mut plain = Vec::with_capacity(frame.len() - head);
+    plain.extend_from_slice(&frame[..header_len]);
+    plain[1] &= !frame::PROTECTED;
+    plain.extend_from_slice(frame.get(header_len + head..)?);
+    Some((plain, pn))
 }
 
 fn increment(pn: [u8; 6]) -> [u8; 6] {
@@ -673,7 +736,7 @@ impl<M: Mac> Inner<M> {
                 let Some(l) = link.as_mut().filter(|l| l.connected) else { continue };
                 self.management(l, &frame::coexistence(intolerant, &channels))
             };
-            let _ = self.queue.try_send(Outgoing { frame: report, kind: Kind::Management });
+            let _ = self.queue.try_send(Outgoing { frame: report, kind: Kind::Management, unsent: None });
         }
     }
 
@@ -974,6 +1037,8 @@ impl<M: Mac> Inner<M> {
             network,
             handshake,
             pairwise: None,
+            hw_pairwise: false,
+            hw_groups: [false; 4],
             rx_pn: [None; REPLAY_COUNTERS],
             tx_pn: 0,
             groups: [None, None, None, None],
@@ -1095,14 +1160,15 @@ impl<M: Mac> Inner<M> {
         let deauth = {
             let mut link = self.link.lock();
             let Some(mut l) = link.take() else { return };
-            self.forget(&l);
             let mut f = frame::header(frame::DEAUTH, 0, l.bss.bssid, self.own(), l.bss.bssid, self.next_seq());
             f.extend_from_slice(&REASON_LEAVING.to_le_bytes());
             let f = if l.pmf() && l.pairwise.is_some() { l.protect(f, frame::HEADER) } else { f };
-            (f, l.basic)
+            (f, l.basic, l)
         };
         self.set_up(false);
         let _ = self.send(&deauth.0, &once(deauth.1)).await;
+        // After the Deauthentication, which the MAC protects with the key.
+        self.forget(&deauth.2);
         self.mac.set_filter(Filter::Off);
         if let Some(reason) = reason {
             self.report(reason);
@@ -1128,14 +1194,13 @@ impl<M: Mac> Inner<M> {
         let mut link = self.link.lock();
         let Some(l) = link.as_mut().filter(|l| l.connected) else { return Err(TransmitError::Down) };
         let destination: [u8; 6] = eth[..6].try_into().map_err(|_| TransmitError::Down)?;
-        let seq = if l.qos { l.next_tid_seq() } else { self.next_seq() };
-        let mut f = frame::data_header(own, l.bss.bssid, destination, seq, l.qos);
+        let mut f = frame::data_header(own, l.bss.bssid, destination, 0, l.qos);
         let header_len = f.len();
         frame::llc(&mut f, ethertype);
         f.extend_from_slice(&eth[14..]);
-        let f = l.protect(f, header_len);
+        let unsent = Some(Unsent { header_len, protect: l.pairwise.is_some() });
         drop(link);
-        self.queue.try_send(Outgoing { frame: f, kind: Kind::Data }).map_err(|_| {
+        self.queue.try_send(Outgoing { frame: f, kind: Kind::Data, unsent }).map_err(|_| {
             self.blocked.store(true, Ordering::Release);
             TransmitError::Busy
         })
@@ -1196,7 +1261,7 @@ impl<M: Mac> Inner<M> {
             let _scanning = self.scanning.lock_async().await;
             match out {
                 Some(out) if out.kind == Kind::Data && self.aggregating().await => {
-                    let mut fresh = Vec::from([out.frame]);
+                    let mut fresh: Vec<Vec<u8>> = self.finish(out).map(|out| out.frame).into_iter().collect();
                     while unacked.len() + fresh.len() < pending
                         && let Some(next) = queue.try_recv()
                     {
@@ -1204,11 +1269,17 @@ impl<M: Mac> Inner<M> {
                             waiting = Some(next);
                             break;
                         }
-                        fresh.push(next.frame);
+                        fresh.extend(self.finish(next).map(|next| next.frame));
                     }
                     self.aggregate(fresh, &mut unacked).await;
                 }
-                Some(out) => self.transmit_one(out).await,
+                Some(out) => match self.finish(out) {
+                    Some(out) => self.transmit_one(out).await,
+                    None => {
+                        self.eapol_sent.store(self.eapol_queued.load(Ordering::Acquire), Ordering::Release);
+                        self.eapol_progress.signal(());
+                    }
+                },
                 None => self.aggregate(Vec::new(), &mut unacked).await,
             }
             if self.blocked.swap(false, Ordering::AcqRel)
@@ -1217,6 +1288,19 @@ impl<M: Mac> Inner<M> {
                 frames.transmit_ready();
             }
         }
+    }
+
+    /// `None` once the link is gone.
+    fn finish(&self, mut out: Outgoing) -> Option<Outgoing> {
+        let Some(unsent) = out.unsent.take() else { return Some(out) };
+        let mut link = self.link.lock();
+        let l = link.as_mut()?;
+        let seq = if frame::is_qos_data(frame::kind(&out.frame)) { l.next_tid_seq() } else { self.next_seq() };
+        out.frame[22..24].copy_from_slice(&(seq << 4).to_le_bytes());
+        if unsent.protect {
+            out.frame = l.protect(core::mem::take(&mut out.frame), unsent.header_len);
+        }
+        Some(out)
     }
 
     async fn transmit_one(&self, out: Outgoing) {
@@ -1262,7 +1346,7 @@ impl<M: Mac> Inner<M> {
         });
         let Some((window, ht, rate, bssid, robust)) = setting else {
             for (frame, _) in queue {
-                self.transmit_one(Outgoing { frame, kind: Kind::Data }).await;
+                self.transmit_one(Outgoing { frame, kind: Kind::Data, unsent: None }).await;
             }
             return;
         };
@@ -1363,6 +1447,19 @@ impl<M: Mac> Inner<M> {
                 self.mac.remove_rx_block_ack(l.bss.bssid, tid as u8);
             }
         }
+        if l.hw_pairwise {
+            self.mac.remove_key(l.bss.bssid, 0, false);
+        }
+        for (key_id, &installed) in l.hw_groups.iter().enumerate() {
+            if installed {
+                self.mac.remove_key(l.bss.bssid, key_id as u8, true);
+            }
+        }
+    }
+
+    fn hw_key(&self, peer: [u8; 6], key_id: u8, group: bool, cipher: Cipher, key: &[u8]) -> bool {
+        let cipher = hw_cipher(cipher);
+        self.mac.capabilities().ciphers.contains(&cipher) && self.mac.add_key(peer, key_id, group, cipher, key).is_ok()
     }
 
     /// Returns whether the channel is to be tuned again.
@@ -1371,8 +1468,8 @@ impl<M: Mac> Inner<M> {
         match frame::kind(f) {
             frame::BEACON | frame::PROBE_RESPONSE => return self.on_beacon(&received),
             frame::AUTH | frame::ASSOC_RESPONSE => self.to_inbox(f),
-            frame::DEAUTH | frame::DISASSOC => self.on_leave(f),
-            frame::ACTION => self.on_action(f),
+            frame::DEAUTH | frame::DISASSOC => self.on_leave(f, received.decrypted),
+            frame::ACTION => self.on_action(f, received.decrypted),
             frame::DATA | frame::QOS_DATA => self.on_data(&received),
             frame::BLOCK_ACK_REQUEST => self.on_block_ack_request(f),
             _ => {}
@@ -1487,7 +1584,7 @@ impl<M: Mac> Inner<M> {
 
     /// A robust management frame from the AP as sent, or after its protection
     /// is checked, or `None` if it is to be ignored.
-    fn robust(&self, l: &mut Link, f: &[u8]) -> Option<Vec<u8>> {
+    fn robust(&self, l: &mut Link, f: &[u8], decrypted: bool) -> Option<Vec<u8>> {
         if frame::addr(f, 1) != Some(l.bss.bssid) {
             return None;
         }
@@ -1511,17 +1608,17 @@ impl<M: Mac> Inner<M> {
         if frame::flags(f) & frame::PROTECTED == 0 {
             return None;
         }
-        l.unprotect(f, frame::HEADER)
+        l.unprotect(f, frame::HEADER, decrypted)
     }
 
-    fn on_leave(&self, f: &[u8]) {
+    fn on_leave(&self, f: &[u8], decrypted: bool) {
         let mut link = self.link.lock();
         let Some(l) = link.as_mut() else {
             drop(link);
             self.to_inbox(f);
             return;
         };
-        let Some(plain) = self.robust(l, f) else { return };
+        let Some(plain) = self.robust(l, f, decrypted) else { return };
         let reason = frame::reason(&plain).unwrap_or(0);
         if !l.connected {
             let failed = l.handshake.is_some() || matches!(reason, REASON_4WAY_TIMEOUT | REASON_PREV_AUTH_INVALID);
@@ -1538,10 +1635,10 @@ impl<M: Mac> Inner<M> {
         self.report(DisconnectReason::Other(reason));
     }
 
-    fn on_action(&self, f: &[u8]) {
+    fn on_action(&self, f: &[u8], decrypted: bool) {
         let mut link = self.link.lock();
         let Some(l) = link.as_mut() else { return };
-        let Some(plain) = self.robust(l, f) else { return };
+        let Some(plain) = self.robust(l, f, decrypted) else { return };
         let body = &plain[frame::HEADER..];
         let field = |i: usize| body.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
         match (body.first().copied(), body.get(1).copied()) {
@@ -1549,7 +1646,7 @@ impl<M: Mac> Inner<M> {
                 let mut reply = frame::header(frame::ACTION, 0, l.bss.bssid, self.own(), l.bss.bssid, self.next_seq());
                 reply.extend_from_slice(&[frame::ACTION_SA_QUERY, 1, body[2], body[3]]);
                 let reply = if l.pmf() { l.protect(reply, frame::HEADER) } else { reply };
-                let _ = self.queue.try_send(Outgoing { frame: reply, kind: Kind::Management });
+                let _ = self.queue.try_send(Outgoing { frame: reply, kind: Kind::Management, unsent: None });
             }
             (Some(frame::ACTION_BLOCK_ACK), Some(frame::ADDBA_REQUEST)) => {
                 let (Some(parameters), Some(start)) = (field(3), field(7)) else { return };
@@ -1597,7 +1694,7 @@ impl<M: Mac> Inner<M> {
         let body = frame::block_ack_action(frame::ADDBA_RESPONSE, token, &[status, frame::block_ack_parameters(tid, buffer), 0]);
         let response = self.management(l, &body);
         let kind = if agreed { Kind::AddbaResponse(tid) } else { Kind::Management };
-        if self.queue.try_send(Outgoing { frame: response, kind }).is_err() && agreed {
+        if self.queue.try_send(Outgoing { frame: response, kind, unsent: None }).is_err() && agreed {
             l.rx_block_acks[slot] = None;
             self.mac.remove_rx_block_ack(l.bss.bssid, tid);
         }
@@ -1636,11 +1733,11 @@ impl<M: Mac> Inner<M> {
         let qos = frame::kind(f) & 0x80 != 0;
         let group = frame::is_group(&a1);
         let plain = match frame::flags(f) & frame::PROTECTED != 0 {
-            true if group => match l.unprotect(f, header_len) {
+            true if group => match l.unprotect(f, header_len, received.decrypted) {
                 Some(plain) => Plain { frame: plain, header_len, pn: None, protected: true },
                 None => return,
             },
-            true => match l.decrypt(f, header_len) {
+            true => match l.decrypt(f, header_len, received.decrypted) {
                 Some(plain) => plain,
                 None => return,
             },
@@ -1700,25 +1797,26 @@ impl<M: Mac> Inner<M> {
         for action in actions {
             match action {
                 Action::Send(pdu) => {
-                    let seq = if l.qos { l.next_tid_seq() } else { self.next_seq() };
-                    let mut f = frame::data_header(self.own(), l.bss.bssid, l.bss.bssid, seq, l.qos);
+                    let mut f = frame::data_header(self.own(), l.bss.bssid, l.bss.bssid, 0, l.qos);
                     let header_len = f.len();
                     frame::llc(&mut f, frame::ETHERTYPE_EAPOL);
                     f.extend_from_slice(&pdu);
-                    let f = l.protect(f, header_len);
+                    let unsent = Some(Unsent { header_len, protect: l.pairwise.is_some() });
                     self.eapol_queued.fetch_add(1, Ordering::AcqRel);
-                    if self.queue.try_send(Outgoing { frame: f, kind: Kind::Eapol }).is_err() {
+                    if self.queue.try_send(Outgoing { frame: f, kind: Kind::Eapol, unsent }).is_err() {
                         self.eapol_queued.fetch_sub(1, Ordering::AcqRel);
                         devkit::warn!("EAPOL: queue full");
                     }
                 }
                 Action::InstallPairwise { cipher, key } => {
+                    l.hw_pairwise = self.hw_key(l.bss.bssid, 0, false, cipher, &key);
                     l.pairwise = Some((cipher, key));
                     l.rx_pn = [None; REPLAY_COUNTERS];
                     l.tx_pn = 0;
                 }
                 Action::InstallGroup { cipher, index, key, rsc, .. } => {
                     if let Some(slot) = l.groups.get_mut(usize::from(index)) {
+                        l.hw_groups[usize::from(index)] = self.hw_key(l.bss.bssid, index, true, cipher, &key);
                         *slot = Some(GroupKey { cipher, key, next_pn: [rsc[5], rsc[4], rsc[3], rsc[2], rsc[1], rsc[0]] });
                     }
                 }
