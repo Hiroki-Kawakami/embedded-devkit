@@ -319,10 +319,11 @@ board makes the concrete types and hands them to the drivers.
   registers and its functions' data.
 - **WLAN.** A `wlan::Mac` is a soft MAC: it powers the radio, tunes a
   2.4 GHz channel of 20 MHz, or of 40 MHz with a `Secondary` one, receives
-  the frames that its `Filter` lets in, and sends MPDUs at a non-HT or HT
-  `Rate`, each without its FCS, at most at the power of `set_max_power`,
+  the frames that its `Filter` lets in, and sends MPDUs at a non-HT, HT or
+  HE `Rate`, each without its FCS, at most at the power of `set_max_power`,
   contending as `set_contention` says. `capabilities` tells what it can do
-  of 802.11n. Each received frame comes with the time it came in and its
+  of 802.11n and 802.11ax, and `set_he` gives it its part in an HE BSS.
+  Each received frame comes with the time it came in and its
   rate. Asleep, the radio keeps its channel, filter and keys, and draws
   little. The hardware fills the duration field and acknowledges frames to
   the station's address; a frame to a unicast address is sent again with

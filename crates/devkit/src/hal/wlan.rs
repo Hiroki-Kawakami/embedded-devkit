@@ -74,12 +74,22 @@ pub enum Width {
     Mhz40,
 }
 
+/// The guard interval and HE-LTF size of an HE PPDU.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HeGi {
+    Gi08Ltf2x,
+    Gi16Ltf2x,
+    Gi32Ltf4x,
+}
+
 /// How a PPDU is modulated.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rate {
     Legacy(LegacyRate),
     /// One spatial stream: MCS 0 to 7.
     Ht { mcs: u8, width: Width, short_gi: bool },
+    /// HE SU, or HE ER SU with `er_su`, of one spatial stream at 20 MHz.
+    He { mcs: u8, gi: HeGi, dcm: bool, er_su: bool },
 }
 
 impl From<LegacyRate> for Rate {
@@ -134,9 +144,36 @@ impl Cipher {
     }
 }
 
+/// What the MAC can do of IEEE 802.11ax.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct HeCapabilities {
+    /// The HE MAC and HE PHY Capabilities Information of the HE
+    /// Capabilities element.
+    pub mac: [u8; 6],
+    pub phy: [u8; 11],
+    /// The highest HE-MCS of one spatial stream.
+    pub max_mcs: u8,
+}
+
+/// The MAC's part in an HE BSS that the station joined.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct HeLink {
+    pub aid: u16,
+    /// `None` while the BSS Color is disabled.
+    pub color: Option<u8>,
+    pub partial_color: bool,
+    /// The Default PE Duration of the AP's HE Operation, in units of 4 µs.
+    pub default_pe: u8,
+    /// The packet extension that the AP needs, in µs.
+    pub padding_us: u8,
+    /// The AP takes HE ER SU PPDUs.
+    pub er_su: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Capabilities {
     pub ht: Option<HtCapabilities>,
+    pub he: Option<HeCapabilities>,
     /// Those that the hardware protects frames with, given a key.
     pub ciphers: &'static [Cipher],
 }
@@ -245,11 +282,12 @@ pub trait Mac: Send + Sync + 'static {
     /// is the hardware's. A frame to a unicast address goes at each rate of
     /// `attempts` that many times, with the Retry bit after the first, until
     /// it is acknowledged, or for a Block Ack Request, answered with a Block
-    /// Ack; a group frame goes once, at the first.
+    /// Ack; a group frame goes once, at the first. An HE rate takes only QoS
+    /// Data and QoS Null frames to a unicast address.
     fn transmit(&self, frame: &[u8], attempts: &[(Rate, u8)]) -> impl Future<Output = Result<Delivery>> + Send;
 
     /// Sends QoS Data MPDUs of one TID to one receiver as an A-MPDU, once, at
-    /// an HT `rate`, with `spacing` as the receiver's Minimum MPDU Start
+    /// an HT or HE `rate`, with `spacing` as the receiver's Minimum MPDU Start
     /// Spacing code. Sends as many from the first as the hardware takes in
     /// one PPDU.
     fn transmit_aggregate(&self, frames: &[&[u8]], rate: Rate, spacing: u8) -> impl Future<Output = Result<Aggregated>> + Send;
@@ -272,6 +310,10 @@ pub trait Mac: Send + Sync + 'static {
     }
 
     fn remove_key(&self, _peer: [u8; 6], _key_id: u8, _group: bool) {}
+
+    /// For the HE BSS joined, or `None` after it. HE PPDUs carry its BSS
+    /// Color and padding.
+    fn set_he(&self, _link: Option<HeLink>) {}
 
     /// The next frame. Those that came while none was awaited are kept, up to
     /// a few.

@@ -13,8 +13,8 @@ use core::sync::atomic::{AtomicBool, AtomicI8, AtomicU8, AtomicU32, Ordering};
 use devkit::claim::InUse;
 use devkit::executor::timeout;
 use devkit::hal::wlan::{
-    Aggregated, BlockAck, Capabilities, Cipher, Contention, Delivery, Filter, HtCapabilities, LegacyRate, Mac, Rate,
-    Received, Secondary, Width,
+    Aggregated, BlockAck, Capabilities, Cipher, Contention, Delivery, Filter, HeCapabilities, HeGi, HeLink,
+    HtCapabilities, LegacyRate, Mac, Rate, Received, Secondary, Width,
 };
 use devkit::hal::{Error, Result};
 use devkit::reg::{RW, Reg};
@@ -78,8 +78,12 @@ const RX_SIG_LEN: usize = 0x54;
 const RX_STATE: usize = 0x58;
 /// The rate code in [4:0], and in [7:6] 0 for non-HT, 1 for HT.
 const RX_RATE: usize = 0x01;
-/// HT-SIG for HT, as `TXQ_B + 0x0c` takes it.
+/// HT-SIG for HT, as `TXQ_B + 0x0c` takes it; HE-SIG-A1 for HE.
 const RX_SIG: usize = 0x04;
+/// [3:0]: 4 HE SU, 5 HE MU, 6 HE ER SU, 7 HE TB.
+const RX_FORMAT: usize = 0x27;
+const FORMAT_HE_SU: u8 = 4;
+const FORMAT_HE_ER_SU: u8 = 6;
 const HT_SIG_MCS: u32 = 0x7f;
 const HT_SIG_40: u32 = 1 << 7;
 const HT_SIG_LENGTH_SHIFT: u32 = 8;
@@ -100,6 +104,8 @@ const DESC_EOF: u32 = 1 << 30;
 const DESC_OWNER: u32 = 1 << 31;
 
 const TX_PREFIX: usize = 8;
+/// Of the prefix's fourth byte: an S-MPDU, whose delimiter asks for an Ack.
+const PREFIX_SINGLE: u8 = 1;
 const ACK_NONE: u32 = 0;
 const ACK_NORMAL: u32 = 1;
 const ACK_BLOCK: u32 = 2;
@@ -117,6 +123,34 @@ const AGGREGATE_LIMIT: [u32; 8] = [6490, 9600, 19200, 25600, 43200, 50000, 57600
 /// 7, at 20 and 40 MHz; below 5, `SUBFRAME_MIN`.
 const SPACING_LENGTH: [[u32; 2]; 3] = [[40, 76], [76, 152], [148, 300]];
 const SUBFRAME_MIN: u32 = 20;
+/// Of Minimum MPDU Start Spacing codes, rounded up to whole µs.
+const SPACING_US: [u32; 8] = [0, 1, 1, 1, 2, 4, 8, 16];
+/// Of HE-MCS 0 to 9 on a 242-tone RU, in units of 100 kb/s, by guard
+/// interval of `HeGi`.
+const HE_RATES: [[u32; 10]; 3] = [
+    [86, 172, 258, 344, 516, 688, 774, 860, 1032, 1147],
+    [81, 163, 244, 325, 488, 650, 731, 813, 975, 1083],
+    [73, 146, 219, 293, 439, 585, 658, 731, 878, 975],
+];
+const HE_BITS_PER_SYMBOL: [u32; 10] = [117, 234, 351, 468, 702, 936, 1053, 1170, 1404, 1560];
+/// In units of 0.1 µs, by guard interval: of the HE SU preamble, of a symbol,
+/// and the longest PPDU.
+const HE_PREAMBLE: [u32; 3] = [280, 312, 320];
+const HE_SYMBOL: [u32; 3] = [136, 144, 160];
+const PPDU_MAX_TIME: u32 = 54_840;
+const FORMAT_HE: u32 = 2 << 25;
+const HE_MAX_MCS: u8 = 9;
+/// HE SU with beam change, to the AP, the reserved bits as 1 and TXOP
+/// unspecified, in HE-SIG-A1 and its TXOP bits.
+const HE_SIG_A1: u32 = 1 | 1 << 1 | 1 << 2 | 1 << 14 | 0x3f << 26;
+/// The rest of TXOP, BCC, the LDPC extra symbol and reserved bits, then ER SU
+/// at bit 10 and the length from bit 11.
+const HE_SIG_A2: u32 = 1 | 1 << 2 | 1 << 8;
+const HE_SIG_A2_ER_SU: u32 = 1 << 10;
+const HE_SIG_A2_LENGTH_SHIFT: u32 = 11;
+/// HE MAC and PHY Capabilities Information, as ESP-IDF offers them.
+const HE_MAC_CAPABILITIES: [u8; 6] = [0x03, 0x18, 0x94, 0x4a, 0x10, 0x80];
+const HE_PHY_CAPABILITIES: [u8; 11] = [0x00, 0x10, 0x8a, 0x1b, 0x0d, 0xc0, 0x1f, 0x00, 0x00, 0x82, 0x01];
 const DELIMITER: u32 = 4;
 /// Up to the Sequence Control field.
 const MAC_HEADER: usize = 24;
@@ -148,6 +182,20 @@ const CRYPTO_WEP: u32 = 1 << 28;
 const KEY_NONE: u32 = 0;
 const KEY_SHIFT: u32 = 17;
 const PROTECTED: u8 = 0x40;
+
+/// [31] on, [28] partial color, [27] color on, [26:21] the BSS Color.
+const HE_BSS: usize = 0x020;
+/// [26:16] the AID, of the station's interface.
+const HE_AID: usize = 0x004;
+const HE_AID_TRIGGER: usize = 0x038;
+/// [29] and [28]: doze through PPDUs of other BSS Colors.
+const HE_INTRA_PPDU_PS: usize = 0x0a0;
+/// [2:0] the Default PE Duration.
+const HE_OPTIONS: usize = 0xc80;
+/// [10]: ER SU allowed.
+const HE_OPTIONS_ACK: usize = 0xc7c;
+/// Five 5-bit fields of µs, one per modulation.
+const HE_PADDING: usize = 0xc90;
 const CIPHERS: [Cipher; 6] = [Cipher::Wep40, Cipher::Wep104, Cipher::Tkip, Cipher::Ccmp128, Cipher::Gcmp128, Cipher::Gcmp256];
 const RATE_CODES: usize = 43;
 const RESPONSE_POWER_FIRST: usize = 0x408;
@@ -355,7 +403,18 @@ fn parse(data: &[u8], channel: u8, trailer: &dyn Fn(&[u8]) -> usize) -> Option<R
             let width = if sig & HT_SIG_40 != 0 { Width::Mhz40 } else { Width::Mhz20 };
             ((mcs <= 7).then_some(Rate::Ht { mcs, width, short_gi: sig & HT_SIG_SHORT_GI != 0 }), sig & HT_SIG_AGGREGATE != 0)
         }
-        _ => (None, true),
+        _ => {
+            let format = data[RX_FORMAT] & 0xf;
+            let mcs = (sig >> 3 & 0xf) as u8;
+            let gi = match sig >> 21 & 3 {
+                0 | 1 => HeGi::Gi08Ltf2x,
+                2 => HeGi::Gi16Ltf2x,
+                _ => HeGi::Gi32Ltf4x,
+            };
+            let su = (format == FORMAT_HE_SU || format == FORMAT_HE_ER_SU) && mcs <= 11;
+            let rate = Rate::He { mcs, gi, dcm: sig & 1 << 7 != 0, er_su: format == FORMAT_HE_ER_SU };
+            (su.then_some(rate), true)
+        }
     };
     let frame = data[RX_HEADER..end].to_vec();
     Some(Received { frame, rssi: data[0] as i8, channel, at, rate, aggregated, decrypted })
@@ -401,12 +460,21 @@ struct Tables {
     /// Of a peer and TID, from a sequence number.
     block_acks: [Option<([u8; 6], u8, u16)>; RX_BA_SLOTS],
     keys: [Option<Key>; KEY_ENTRIES],
+    he: Option<HeLink>,
     pending_block_acks: u8,
     pending_keys: u32,
+    pending_he: bool,
 }
 
 impl Tables {
-    const EMPTY: Self = Self { block_acks: [None; RX_BA_SLOTS], keys: [None; KEY_ENTRIES], pending_block_acks: 0, pending_keys: 0 };
+    const EMPTY: Self = Self {
+        block_acks: [None; RX_BA_SLOTS],
+        keys: [None; KEY_ENTRIES],
+        he: None,
+        pending_block_acks: 0,
+        pending_keys: 0,
+        pending_he: false,
+    };
 
     /// The entry of the pairwise key of the receiver of a protected frame.
     fn key_of(&self, frame: &[u8]) -> Option<usize> {
@@ -743,15 +811,39 @@ fn rate_code(rate: Rate) -> (u32, u32) {
             LegacyRate::Mbps48 => (0x8, 0x9),
             LegacyRate::Mbps54 => (0xc, 0x9),
         },
-        Rate::Ht { mcs, short_gi, .. } => {
-            let response = match mcs {
-                0 => 0xb,
-                1 | 2 => 0xa,
-                _ => 0x9,
-            };
-            (u32::from(mcs) + if short_gi { 0x1a } else { 0x10 }, response)
-        }
+        Rate::Ht { mcs, short_gi, .. } => (u32::from(mcs) + if short_gi { 0x1a } else { 0x10 }, response_code(mcs)),
+        Rate::He { mcs, .. } => (u32::from(mcs) + 0x10, response_code(mcs)),
     }
+}
+
+fn response_code(mcs: u8) -> u32 {
+    match mcs {
+        0 => 0xb,
+        1 | 2 => 0xa,
+        _ => 0x9,
+    }
+}
+
+fn he_gi(gi: HeGi) -> usize {
+    match gi {
+        HeGi::Gi08Ltf2x => 0,
+        HeGi::Gi16Ltf2x => 1,
+        HeGi::Gi32Ltf4x => 2,
+    }
+}
+
+/// The shortest HE subframe for a Minimum MPDU Start Spacing code.
+fn he_spacing_length(spacing: u8, mcs: u8, gi: HeGi, dcm: bool) -> u32 {
+    let rate = HE_RATES[he_gi(gi)][usize::from(mcs)] / if dcm { 2 } else { 1 };
+    (SPACING_US[usize::from(spacing & 7)] * rate).div_ceil(80)
+}
+
+/// Of an HE A-MPDU, in bytes: what fits in the longest PPDU.
+fn he_limit(mcs: u8, gi: HeGi, dcm: bool) -> u32 {
+    let g = he_gi(gi);
+    let symbols = (PPDU_MAX_TIME - HE_PREAMBLE[g]) / HE_SYMBOL[g];
+    let bits = symbols * HE_BITS_PER_SYMBOL[usize::from(mcs)] / if dcm { 2 } else { 1 };
+    ((bits - 22) / 8).min(0xffff)
 }
 
 fn legacy_rate(code: u8) -> Option<LegacyRate> {
@@ -788,6 +880,28 @@ struct Layout {
     narrow: Option<(u32, u32)>,
     /// The shortest subframe.
     spacing: u32,
+}
+
+fn write_he(link: Option<HeLink>) {
+    let Some(link) = link else {
+        field(HE_BSS, 21, 8, 0);
+        clear(HE_BSS, 1 << 31);
+        clear(HE_INTRA_PPDU_PS, 3 << 28);
+        field(HE_AID, 16, 11, 0);
+        field(HE_AID_TRIGGER, 0, 11, 0);
+        return;
+    };
+    set(HE_BSS, 1 << 31);
+    clear(HE_BSS, 3 << 29);
+    let color = link.color.map_or(0, |c| 1 << 6 | u32::from(c & 0x3f));
+    field(HE_BSS, 21, 8, color | u32::from(link.partial_color) << 7);
+    set(HE_INTRA_PPDU_PS, 3 << 28);
+    field(HE_AID, 16, 11, u32::from(link.aid));
+    field(HE_AID_TRIGGER, 0, 11, u32::from(link.aid));
+    field(HE_OPTIONS, 0, 3, u32::from(link.default_pe));
+    let us = u32::from(link.padding_us & 0x1f);
+    reg(HE_PADDING).write_value(us | us << 5 | us << 10 | us << 15 | us << 20);
+    if link.er_su { set(HE_OPTIONS_ACK, 1 << 10) } else { clear(HE_OPTIONS_ACK, 1 << 10) }
 }
 
 /// Without keys, protected frames pass undecrypted: with decryption on, they
@@ -878,6 +992,7 @@ impl Shared {
         self.tables.with(|tables| {
             tables.pending_block_acks = tables.block_acks.iter().enumerate().filter(|(_, a)| a.is_some()).fold(0, |m, (i, _)| m | 1 << i);
             tables.pending_keys = tables.keys.iter().enumerate().filter(|(_, k)| k.is_some()).fold(0, |m, (i, _)| m | 1 << i);
+            tables.pending_he = tables.he.is_some();
             self.write_pending(tables);
         });
         rx
@@ -1046,8 +1161,23 @@ impl Shared {
                 self.write_key(entry, tables.keys[entry], crypto);
             }
         }
+        if tables.pending_he {
+            write_he(tables.he);
+        }
         tables.pending_block_acks = 0;
         tables.pending_keys = 0;
+        tables.pending_he = false;
+    }
+
+    fn set_he(&self, link: Option<HeLink>) {
+        self.tables.with(|tables| {
+            tables.he = link;
+            if self.writable() {
+                write_he(link);
+            } else {
+                tables.pending_he = true;
+            }
+        });
     }
 
     fn put_rx_block_ack(&self, tables: &mut Tables, slot: usize, agreement: Option<([u8; 6], u8, u16)>) {
@@ -1165,6 +1295,9 @@ impl Shared {
             {
                 Err(Error::InvalidArgument)
             }
+            Rate::He { mcs, dcm, er_su, .. } if mcs > HE_MAX_MCS || dcm && mcs > 1 || er_su && mcs > 2 => {
+                Err(Error::InvalidArgument)
+            }
             _ => Ok(()),
         }
     }
@@ -1242,6 +1375,30 @@ impl Shared {
                 reg(TXQ_B + 0x24).write_value(power);
                 reg(TXQ_B + 8).write_value(1 << 20);
             }
+            Rate::He { mcs, gi, dcm, er_su } => {
+                let (subframes, spacing) = ppdu.aggregate.as_ref().map_or((1, 0), |layout| (layout.subframes, layout.spacing));
+                let color = self.tables.with(|tables| tables.he.and_then(|he| he.color));
+                clear(TXQ_C, 1 << 31);
+                reg(TXQ_B).write_value(code << 12 & 0x1_f000 | ppdu.key << KEY_SHIFT | FORMAT_HE);
+                clear(TXQ_C + 4, 8);
+                let gi_ltf = he_gi(gi) as u32 + 1;
+                let mut a1 = HE_SIG_A1 | u32::from(mcs) << 3 | u32::from(color.unwrap_or(0) & 0x3f) << 8 | gi_ltf << 21;
+                if dcm {
+                    a1 |= 1 << 7;
+                }
+                reg(TXQ_B + 0x18).write_value(a1);
+                let a2 = HE_SIG_A2 | if er_su { HE_SIG_A2_ER_SU } else { 0 } | (ppdu.length & 0x1_ffff) << HE_SIG_A2_LENGTH_SHIFT;
+                reg(TXQ_B + 0x1c).write_value(a2);
+                reg(TXQ_B + 0x28).write_value(subframes | subframes << 7 | subframes << 14);
+                reg(TXQ_C).write_value(spacing | spacing << 10 | spacing << 20);
+                reg(TXQ_B + 0x34).write_value(1 << 22 | response << 6 | 4);
+                let power = self.power(code, Width::Mhz20)
+                    | self.power(code, Width::Mhz40) << 8
+                    | self.power(response, Width::Mhz20) << 16
+                    | self.power(response, Width::Mhz40) << 24;
+                reg(TXQ_B + 0x24).write_value(power);
+                reg(TXQ_B + 8).write_value(1 << 20);
+            }
         }
         set(TXQ_C + 0xc, TXQ_GO);
         let finished = timeout(TX_WAIT, async {
@@ -1282,14 +1439,19 @@ impl Shared {
         buffer[..4].copy_from_slice(&(length & 0x3fff).to_le_bytes());
         buffer[TX_PREFIX..TX_PREFIX + frame.len()].copy_from_slice(frame);
         let descriptor = tx.descriptors.as_mut_ptr() as usize;
+        let seq = frame.get(22..24).map_or(0, |s| (u16::from_le_bytes([s[0], s[1]]) >> 4) as u8);
         let (aifsn, mut window, cw_max) = self.contention();
         let mut first = true;
         for &(rate, tries) in attempts {
+            // HE data goes as an A-MPDU of one MPDU.
+            let he = matches!(rate, Rate::He { .. });
             for _ in 0..tries {
                 if !first {
                     buffer[TX_PREFIX + 1] |= 0x08;
                 }
                 first = false;
+                buffer[2] = if he { seq } else { 0 };
+                buffer[3] = if he { PREFIX_SINGLE } else { 0 };
                 let total = buffer.len() as u32;
                 unsafe {
                     core::ptr::write_volatile(
@@ -1302,7 +1464,12 @@ impl Shared {
                     BLOCK_ACK_REQUEST => ACK_BLOCK,
                     _ => ACK_NORMAL,
                 };
-                let ppdu = Ppdu { length, rate, ack, aggregate: None, key };
+                let ppdu = if he {
+                    let layout = Layout { subframes: 1, narrow: None, spacing: 0 };
+                    Ppdu { length: length + DELIMITER, rate, ack, aggregate: Some(layout), key }
+                } else {
+                    Ppdu { length, rate, ack, aggregate: None, key }
+                };
                 let (done, status) = self.send_once(descriptor as u32, &ppdu, aifsn, window).await?;
                 if !unicast {
                     return Ok(Delivery::Sent);
@@ -1321,15 +1488,23 @@ impl Shared {
     }
 
     async fn transmit_aggregate(&self, frames: &[&[u8]], rate: Rate, spacing: u8) -> Result<Aggregated> {
-        let Rate::Ht { mcs, width, .. } = rate else { return Err(Error::InvalidArgument) };
+        let (width, wide, limit, shortest) = match rate {
+            Rate::Ht { mcs, width, .. } => {
+                let wide = AGGREGATE_LIMIT[usize::from(mcs) & 7];
+                (width, wide, if width == Width::Mhz40 { wide } else { wide / 2 }, spacing_length(spacing, width))
+            }
+            Rate::He { mcs, gi, dcm, .. } if mcs <= HE_MAX_MCS => {
+                let limit = he_limit(mcs, gi, dcm);
+                (Width::Mhz20, limit, limit, he_spacing_length(spacing, mcs, gi, dcm))
+            }
+            _ => return Err(Error::InvalidArgument),
+        };
+        let he = matches!(rate, Rate::He { .. });
         if frames.is_empty() || frames.iter().any(|f| f.len() < MAC_HEADER || f.len() + FCS > 0xfff) {
             return Err(Error::InvalidArgument);
         }
         self.check(rate)?;
         let mut tx = self.ready().await?;
-        let wide = AGGREGATE_LIMIT[usize::from(mcs)];
-        let limit = if width == Width::Mhz40 { wide } else { wide / 2 };
-        let shortest = spacing_length(spacing, width);
         let mut buffers: Vec<Vec<u8>> = Vec::new();
         let mut total = 0;
         let mut trailing = 0;
@@ -1352,7 +1527,7 @@ impl Shared {
             let mut buffer = vec![0u8; TX_PREFIX + frame.len() + FCS];
             buffer[..4].copy_from_slice(&(psdu & 0x3fff | u32::from(seq & 0xff) << 16).to_le_bytes());
             buffer[4] = pad as u8;
-            buffer[5] = pad as u8;
+            buffer[5] = if he { 0 } else { pad as u8 };
             buffer[TX_PREFIX..TX_PREFIX + frame.len()].copy_from_slice(frame);
             buffers.push(buffer);
         }
@@ -1426,6 +1601,7 @@ impl Mac for Wifi {
                 min_mpdu_spacing: 0,
                 rx_block_acks: RX_BA_SLOTS as u8,
             }),
+            he: Some(HeCapabilities { mac: HE_MAC_CAPABILITIES, phy: HE_PHY_CAPABILITIES, max_mcs: HE_MAX_MCS }),
             ciphers: &CIPHERS,
         }
     }
@@ -1488,6 +1664,10 @@ impl Mac for Wifi {
 
     fn remove_key(&self, peer: [u8; 6], key_id: u8, group: bool) {
         self.shared.remove_key(peer, key_id, group)
+    }
+
+    fn set_he(&self, link: Option<HeLink>) {
+        self.shared.set_he(link)
     }
 
     async fn receive(&self) -> Received {

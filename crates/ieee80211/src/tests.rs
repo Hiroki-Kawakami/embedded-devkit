@@ -6,7 +6,7 @@
 use alloc::vec::Vec;
 
 use devkit::device::wireless::wifi::{Country, Security};
-use devkit::hal::wlan::{Cipher, Contention, HtCapabilities, LegacyRate, Secondary};
+use devkit::hal::wlan::{Cipher, Contention, HeCapabilities, HtCapabilities, LegacyRate, Secondary};
 use devkit::time::{Duration, Instant};
 
 use crate::block_ack::{self, Reorder, TxBlockAck};
@@ -86,6 +86,7 @@ fn bss(rsn: Option<&str>, wpa: Option<&str>, capability: u16) -> Bss {
         ht: None,
         obss_scan_interval: None,
         forbids_40: false,
+        he: None,
     }
 }
 
@@ -202,6 +203,36 @@ fn ht_elements() {
     assert!(regulatory::allows_40(us, 7, Secondary::Above));
     assert!(!regulatory::allows_40(jp, 4, Secondary::Below));
     assert!(!regulatory::allows_40(jp, 6, Secondary::None));
+}
+
+#[test]
+fn he_elements() {
+    let own = HeCapabilities { mac: [1, 2, 3, 4, 5, 6], phy: [7; 11], max_mcs: 9 };
+    let caps = frame::he_capabilities(&own);
+    assert_eq!(&caps[..3], &[frame::EID_EXTENSION, 22, frame::EXT_HE_CAPABILITIES]);
+    assert_eq!(&caps[3..9], &own.mac);
+    assert_eq!(&caps[20..24], &[0xfd, 0xff, 0xfd, 0xff]);
+
+    let mut e = Vec::new();
+    let mut ap = vec![frame::EXT_HE_CAPABILITIES];
+    ap.extend_from_slice(&[0; 6]);
+    let mut phy = [0u8; 11];
+    phy[9] = 1 << 6;
+    ap.extend_from_slice(&phy);
+    ap.extend_from_slice(&[0xfe, 0xff, 0xfe, 0xff]);
+    frame::element(&mut e, frame::EID_EXTENSION, &ap);
+    frame::element(&mut e, frame::EID_EXTENSION, &hex("24 f4 01 01 15 fc ff"));
+    let f = beacon(&e, frame::CAP_ESS);
+    let he = frame::parse_bss(&f, 0, 6).unwrap().he.unwrap();
+    assert_eq!((he.max_mcs, he.padding_us), (11, 8));
+    assert_eq!(he.operation, frame::HeOperation { color: Some(0x15), partial_color: false, default_pe: 4, er_su_disabled: true });
+    assert_eq!(frame::he_operation(&f), Some(he.operation));
+
+    let mut e = Vec::new();
+    frame::element(&mut e, frame::EID_EXTENSION, &ap);
+    assert_eq!(frame::parse_bss(&beacon(&e, frame::CAP_ESS), 0, 6).unwrap().he, None);
+    let operation = frame::parse_he_operation(&hex("00 00 00 bf")).unwrap();
+    assert_eq!((operation.color, operation.partial_color), (None, false));
 }
 
 #[test]

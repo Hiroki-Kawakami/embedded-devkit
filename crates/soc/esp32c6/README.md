@@ -191,7 +191,17 @@ since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
   hardware answers A-MPDUs and Block Ack Requests, with a window of 64.
   Agreements are written while the MAC is awake, and again after a reset.
 - **Capabilities**: 40 MHz, short guard interval at both widths, RX STBC of
-  one stream, A-MPDUs of 8191 bytes, no MPDU start spacing.
+  one stream, A-MPDUs of 8191 bytes, no MPDU start spacing; for HE, the MAC
+  and PHY capabilities that ESP-IDF v6.1 offers, with HE-MCS up to 9.
+- **HE**: HE SU and ER SU, MCS 0 to 9, one stream at 20 MHz, BCC, with DCM at
+  MCS 0 and 1, and any guard interval and HE-LTF. Every HE PPDU is an A-MPDU:
+  a single MPDU goes as an S-MPDU, which asks for an Ack; an A-MPDU holds what
+  fits in the longest PPDU at its rate, with zero-length delimiters for the
+  receiver's spacing at that rate. `set_he` writes the AID, the BSS Color
+  (which the PPDUs carry, and which lets the receiver doze through other
+  BSSs' PPDUs), the Default PE Duration, the packet extension and whether ER
+  SU is answered, while the MAC is awake and again after a reset. HE PPDUs
+  are received as they are, with their rate.
 - **Sleeping** halts the MAC and turns off the PHY and the modem's Wi-Fi
   clocks, in the order of ESP-IDF's modem sleep. Waking turns them on in
   reverse, the PHY with the results kept in RAM, in under 0.4 ms. The channel

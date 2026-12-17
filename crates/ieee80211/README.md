@@ -152,6 +152,18 @@ scans all channels; data waits meanwhile. If networks without HT, or one that
 forbids 40 MHz, were found, a 20/40 BSS Coexistence Management frame reports
 their channels (operating class 81) and asks for 20 MHz.
 
+## HE
+
+With HT at 20 MHz, an AP with HE Capabilities and HE Operation, and a MAC with
+HE, the association request carries the MAC's HE Capabilities with HE-MCS up to
+its highest; at 40 MHz, HT goes before HE. Once associated, `set_he` gives the
+MAC the AID, the BSS Color, the Default PE Duration, the packet extension that
+the AP's HE Capabilities ask for (16 µs with PPE thresholds) and whether ER SU
+is allowed, and again whenever the HE Operation of the beacons changes. Data
+then goes at HE-MCS 0 up to the highest of both sides, with a 0.8 µs guard
+interval and 2x HE-LTF, starting at MCS 3, as A-MPDUs once Block Ack runs and
+as single MPDUs before; the rest goes as without HE.
+
 ## Power save
 
 The radio sleeps while the station is started and not joined, except while it
@@ -193,13 +205,13 @@ latest beacon.
 
 ## Not supported
 
-VHT and HE, sending A-MSDUs, HT with more than one spatial stream, STBC to
-send, LDPC, Greenfield, Notify Channel Width and SM Power Save frames, access
+VHT, UL OFDMA, BSS Color collisions, sending A-MSDUs, HT or HE with more than
+one spatial stream, STBC to send, LDPC, Greenfield, Notify Channel Width and SM Power Save frames, access
 categories other than best effort, PS-Poll, U-APSD, TWT, access points,
 fragments, WEP, 5 GHz and 6 GHz, and roaming.
 
 `devkit test devkit_ieee80211` runs on the host: beacons and their security,
-the authentication and association frames, WMM and QoS frames, the HT
+the authentication and association frames, WMM and QoS frames, the HT and HE
 elements, Block Ack and 20/40 frames, A-MSDUs, the reordering of Block Ack,
 the TIM and beacon timing, Data to Ethernet, the Michael vectors of IEEE
 802.11, TKIP both ways, and BIP.

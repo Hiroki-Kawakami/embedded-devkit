@@ -8,7 +8,7 @@
 use alloc::vec::Vec;
 
 use devkit::device::wireless::wifi::Security;
-use devkit::hal::wlan::{Contention, HtCapabilities, LegacyRate, Secondary};
+use devkit::hal::wlan::{Contention, HeCapabilities, HtCapabilities, LegacyRate, Secondary};
 
 pub const HEADER: usize = 24;
 pub const BROADCAST: [u8; 6] = [0xff; 6];
@@ -51,6 +51,9 @@ pub const EID_INTOLERANT_REPORT: u8 = 73;
 pub const EID_OBSS_SCAN: u8 = 74;
 pub const EID_MMIE: u8 = 76;
 pub const EID_EXT_CAPABILITIES: u8 = 127;
+pub const EID_EXTENSION: u8 = 255;
+pub const EXT_HE_CAPABILITIES: u8 = 35;
+pub const EXT_HE_OPERATION: u8 = 36;
 pub const EID_VENDOR: u8 = 221;
 pub const EID_RSNX: u8 = 244;
 
@@ -177,6 +180,74 @@ pub struct Bss {
     pub obss_scan_interval: Option<u16>,
     /// It asks that no BSS around use 40 MHz.
     pub forbids_40: bool,
+    pub he: Option<He>,
+}
+
+/// Of the HE Capabilities and HE Operation elements of a BSS.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct He {
+    /// The highest HE-MCS of one spatial stream that it receives.
+    pub max_mcs: u8,
+    /// The packet extension that it needs, in µs.
+    pub padding_us: u8,
+    pub operation: HeOperation,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct HeOperation {
+    /// `None` while disabled.
+    pub color: Option<u8>,
+    pub partial_color: bool,
+    /// In units of 4 µs.
+    pub default_pe: u8,
+    pub er_su_disabled: bool,
+}
+
+/// Of the HE Capabilities element, after its extension ID.
+fn parse_he_capabilities(data: &[u8]) -> Option<He> {
+    let phy = data.get(6..17)?;
+    let map = u16::from_le_bytes(data.get(17..19)?.try_into().ok()?);
+    let max_mcs = match map & 3 {
+        0 => 7,
+        1 => 9,
+        2 => 11,
+        _ => return None,
+    };
+    let padding_us = if phy[6] & 0x80 != 0 { 16 } else { 8 * (phy[9] >> 6).min(2) };
+    Some(He { max_mcs, padding_us, operation: HeOperation::default() })
+}
+
+/// Of the HE Operation element, after its extension ID.
+pub fn parse_he_operation(data: &[u8]) -> Option<HeOperation> {
+    let b = data.get(..4)?;
+    let parameters = u32::from_le_bytes([b[0], b[1], b[2], 0]);
+    Some(HeOperation {
+        color: (b[3] & 0x80 == 0).then_some(b[3] & 0x3f),
+        partial_color: b[3] & 0x40 != 0,
+        default_pe: (parameters & 7) as u8,
+        er_su_disabled: parameters & 1 << 16 != 0,
+    })
+}
+
+pub fn he_operation(frame: &[u8]) -> Option<HeOperation> {
+    elements(frame.get(HEADER + 12..)?)
+        .find(|&(id, data)| id == EID_EXTENSION && data.first() == Some(&EXT_HE_OPERATION))
+        .and_then(|(_, data)| parse_he_operation(&data[1..]))
+}
+
+pub fn he_capabilities(own: &HeCapabilities) -> Vec<u8> {
+    let ss1: u16 = match own.max_mcs {
+        11.. => 2,
+        9 | 10 => 1,
+        _ => 0,
+    };
+    let map = (0xfffc | ss1).to_le_bytes();
+    let mut body = Vec::with_capacity(22);
+    body.push(EXT_HE_CAPABILITIES);
+    body.extend_from_slice(&own.mac);
+    body.extend_from_slice(&own.phy);
+    body.extend_from_slice(&[map[0], map[1], map[0], map[1]]);
+    whole(EID_EXTENSION, &body)
 }
 
 /// Of the HT Capabilities element of a BSS, and its HT Operation element.
@@ -252,13 +323,20 @@ pub fn parse_bss(frame: &[u8], rssi: i8, channel: u8) -> Option<Bss> {
         ht: None,
         obss_scan_interval: None,
         forbids_40: forbids_40(frame),
+        he: None,
     };
     let mut secondary = None;
+    let mut he_operation = None;
     for (id, data) in elements(&body[12..]) {
         match id {
             EID_HT_CAPABILITIES => bss.ht = parse_ht_capabilities(data),
             EID_HT_OPERATION => secondary = parse_ht_operation(data),
             EID_OBSS_SCAN if data.len() >= 6 => bss.obss_scan_interval = Some(u16::from_le_bytes([data[4], data[5]])),
+            EID_EXTENSION => match data.split_first() {
+                Some((&EXT_HE_CAPABILITIES, rest)) => bss.he = parse_he_capabilities(rest),
+                Some((&EXT_HE_OPERATION, rest)) => he_operation = parse_he_operation(rest),
+                _ => {}
+            },
             EID_SSID => bss.ssid = data.to_vec(),
             EID_RATES | EID_EXT_RATES => bss.rates.extend_from_slice(data),
             EID_DS if data.len() == 1 => bss.channel = data[0],
@@ -279,6 +357,10 @@ pub fn parse_bss(frame: &[u8], rssi: i8, channel: u8) -> Option<Bss> {
     }
     if let Some(ht) = bss.ht.as_mut() {
         ht.secondary = secondary.unwrap_or(Secondary::None);
+    }
+    match (bss.he.as_mut(), he_operation) {
+        (Some(he), Some(operation)) => he.operation = operation,
+        _ => bss.he = None,
     }
     Some(bss)
 }

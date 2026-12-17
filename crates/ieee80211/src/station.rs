@@ -16,7 +16,9 @@ use devkit::device::wireless::wifi::{
     self, Auth, Bandwidth, Country, DisconnectReason, Events, PowerSave, ScanRecord, StationConfig,
 };
 use devkit::executor::{Spawner, sleep, timeout};
-use devkit::hal::wlan::{self, BlockAck, Delivery, Filter, LegacyRate, Mac, Rate, Received, Secondary, Width};
+use devkit::hal::wlan::{
+    self, BlockAck, Delivery, Filter, HeGi, HeLink, LegacyRate, Mac, Rate, Received, Secondary, Width,
+};
 use devkit::sync::{Mutex, OnceLock, Receiver, Sender, Signal, channel};
 use devkit::thread;
 use devkit::time::{Duration, Instant};
@@ -141,6 +143,8 @@ struct Link {
     rates: Vec<LegacyRate>,
     basic: LegacyRate,
     ht: Option<HtLink>,
+    /// Of the AP, with the highest HE-MCS of both sides.
+    he: Option<frame::He>,
     /// Data rates, slowest first.
     ladder: Vec<Rate>,
     rate: usize,
@@ -298,9 +302,12 @@ impl Link {
 
     fn set_ladder(&mut self) {
         let current = self.data_rate();
-        self.ladder = ladder(&self.rates, self.ht);
+        self.ladder = ladder(&self.rates, self.ht, self.he);
         let first = match self.ht {
-            Some(_) => self.ladder.iter().rposition(|r| matches!(r, Rate::Ht { mcs, .. } if *mcs <= FIRST_MCS)),
+            Some(_) => self.ladder.iter().rposition(|r| match r {
+                Rate::Ht { mcs, .. } | Rate::He { mcs, .. } => *mcs <= FIRST_MCS,
+                Rate::Legacy(_) => false,
+            }),
             None => self.rates.iter().rposition(|r| r.units() <= FIRST_DATA_RATE.units()),
         };
         self.rate = self.ladder.iter().position(|&r| same_step(r, current)).or(first).unwrap_or(0);
@@ -326,6 +333,17 @@ struct Plain {
     protected: bool,
 }
 
+fn he_link(aid: u16, he: &frame::He) -> HeLink {
+    HeLink {
+        aid,
+        color: he.operation.color,
+        partial_color: he.operation.partial_color,
+        default_pe: he.operation.default_pe,
+        padding_us: he.padding_us,
+        er_su: !he.operation.er_su_disabled,
+    }
+}
+
 fn once(rate: LegacyRate) -> [(Rate, u8); 1] {
     [(Rate::Legacy(rate), TRANSMISSIONS)]
 }
@@ -336,12 +354,16 @@ fn seq_of(frame: &[u8]) -> u16 {
 
 fn same_step(a: Rate, b: Rate) -> bool {
     match (a, b) {
-        (Rate::Ht { mcs: x, .. }, Rate::Ht { mcs: y, .. }) => x == y,
+        (Rate::Ht { mcs: x, .. }, Rate::Ht { mcs: y, .. }) | (Rate::He { mcs: x, .. }, Rate::He { mcs: y, .. }) => x == y,
         _ => a == b,
     }
 }
 
-fn ladder(rates: &[LegacyRate], ht: Option<HtLink>) -> Vec<Rate> {
+/// `he` has the highest HE-MCS of both sides.
+fn ladder(rates: &[LegacyRate], ht: Option<HtLink>, he: Option<frame::He>) -> Vec<Rate> {
+    if let Some(he) = he {
+        return (0..=he.max_mcs).map(|mcs| Rate::He { mcs, gi: HeGi::Gi08Ltf2x, dcm: false, er_su: false }).collect();
+    }
     let ladder: Vec<Rate> = match ht {
         Some(ht) => (0..8u8)
             .filter(|mcs| ht.mcs & 1 << mcs != 0)
@@ -971,6 +993,13 @@ impl<M: Mac> Inner<M> {
             (link, elements)
         });
         let secondary = ht.as_ref().map_or(Secondary::None, |(link, _)| link.secondary);
+        // HE rates are of 20 MHz: with 40 MHz chosen, HT goes before HE.
+        let he = match (self.mac.capabilities().he, bss.he) {
+            (Some(own), Some(ap)) if ht.is_some() && secondary == Secondary::None => {
+                Some((frame::He { max_mcs: own.max_mcs.min(ap.max_mcs), ..ap }, frame::he_capabilities(&own)))
+            }
+            _ => None,
+        };
         {
             let _radio = self.radio.lock_async().await;
             self.wake(true).await;
@@ -989,8 +1018,11 @@ impl<M: Mac> Inner<M> {
         if let Some(rsnxe) = network.and_then(|n| n.rsnxe()) {
             security.extend_from_slice(&rsnxe);
         }
-        let ht_elements = ht.as_ref().map(|(_, elements)| elements.as_slice()).unwrap_or_default();
-        let request = frame::assoc_request(own, &bss, self.next_seq(), &security, ht_elements);
+        let mut capabilities = ht.as_ref().map(|(_, elements)| elements.clone()).unwrap_or_default();
+        if let Some((_, elements)) = he.as_ref() {
+            capabilities.extend_from_slice(elements);
+        }
+        let request = frame::assoc_request(own, &bss, self.next_seq(), &security, &capabilities);
         let mut associated = false;
         let mut aid = 0;
         for _ in 0..TRIES {
@@ -1013,6 +1045,10 @@ impl<M: Mac> Inner<M> {
         *self.inbox.lock() = None;
         if !associated {
             return Err(Joining::Failed(DisconnectReason::Lost));
+        }
+        let he = he.map(|(he, _)| he);
+        if let Some(he) = he {
+            self.mac.set_he(Some(he_link(aid, &he)));
         }
         let handshake = match (network, pmk) {
             (Some(network), Some(pmk)) => {
@@ -1046,6 +1082,7 @@ impl<M: Mac> Inner<M> {
             rates,
             basic,
             ht: ht.map(|(link, _)| link),
+            he,
             ladder: Vec::new(),
             rate: 0,
             acked: 0,
@@ -1341,7 +1378,9 @@ impl<M: Mac> Inner<M> {
             return;
         }
         let setting = self.link.lock().as_ref().and_then(|l| match (l.tx_block_ack, l.ht, l.data_rate()) {
-            (TxBlockAck::Running { window }, Some(ht), rate @ Rate::Ht { .. }) => Some((window, ht, rate, l.bss.bssid, l.robust_rate())),
+            (TxBlockAck::Running { window }, Some(ht), rate @ (Rate::Ht { .. } | Rate::He { .. })) => {
+                Some((window, ht, rate, l.bss.bssid, l.robust_rate()))
+            }
             _ => None,
         });
         let Some((window, ht, rate, bssid, robust)) = setting else {
@@ -1442,6 +1481,9 @@ impl<M: Mac> Inner<M> {
     }
 
     fn forget(&self, l: &Link) {
+        if l.he.is_some() {
+            self.mac.set_he(None);
+        }
         for (tid, agreement) in l.rx_block_acks.iter().enumerate() {
             if agreement.is_some() {
                 self.mac.remove_rx_block_ack(l.bss.bssid, tid as u8);
@@ -1577,6 +1619,14 @@ impl<M: Mac> Inner<M> {
                     l.set_ladder();
                     return true;
                 }
+            }
+            if l.connected
+                && let Some(he) = l.he.as_mut()
+                && let Some(operation) = frame::he_operation(f)
+                && operation != he.operation
+            {
+                he.operation = operation;
+                self.mac.set_he(Some(he_link(l.aid, he)));
             }
         }
         false
