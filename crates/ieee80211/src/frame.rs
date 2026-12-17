@@ -8,7 +8,7 @@
 use alloc::vec::Vec;
 
 use devkit::device::wireless::wifi::Security;
-use devkit::hal::wlan::{Contention, Rate};
+use devkit::hal::wlan::{Contention, HtCapabilities, LegacyRate, Secondary};
 
 pub const HEADER: usize = 24;
 pub const BROADCAST: [u8; 6] = [0xff; 6];
@@ -26,8 +26,10 @@ pub const DATA: u8 = 0x08;
 pub const NULL: u8 = 0x48;
 pub const QOS_DATA: u8 = 0x88;
 pub const QOS_NULL: u8 = 0xc8;
+pub const BLOCK_ACK_REQUEST: u8 = 0x84;
 /// Of the first byte of the QoS Control field.
 pub const QOS_AMSDU: u8 = 0x80;
+pub const QOS_TID: u8 = 0x0f;
 
 pub const TO_DS: u8 = 0x01;
 pub const FROM_DS: u8 = 0x02;
@@ -40,9 +42,15 @@ pub const EID_RATES: u8 = 1;
 pub const EID_DS: u8 = 3;
 pub const EID_TIM: u8 = 5;
 pub const EID_COUNTRY: u8 = 7;
+pub const EID_HT_CAPABILITIES: u8 = 45;
 pub const EID_RSN: u8 = 48;
 pub const EID_EXT_RATES: u8 = 50;
+pub const EID_HT_OPERATION: u8 = 61;
+pub const EID_COEXISTENCE: u8 = 72;
+pub const EID_INTOLERANT_REPORT: u8 = 73;
+pub const EID_OBSS_SCAN: u8 = 74;
 pub const EID_MMIE: u8 = 76;
+pub const EID_EXT_CAPABILITIES: u8 = 127;
 pub const EID_VENDOR: u8 = 221;
 pub const EID_RSNX: u8 = 244;
 
@@ -61,7 +69,29 @@ const LLC_BRIDGE_TUNNEL: [u8; 6] = [0xaa, 0xaa, 0x03, 0x00, 0x00, 0xf8];
 
 pub const AUTH_OPEN: u16 = 0;
 pub const AUTH_SAE: u16 = 3;
+pub const ACTION_BLOCK_ACK: u8 = 3;
+pub const ACTION_PUBLIC: u8 = 4;
 pub const ACTION_SA_QUERY: u8 = 8;
+pub const ADDBA_REQUEST: u8 = 0;
+pub const ADDBA_RESPONSE: u8 = 1;
+pub const DELBA: u8 = 2;
+pub const PUBLIC_COEXISTENCE: u8 = 0;
+pub const STATUS_SUCCESS: u16 = 0;
+pub const STATUS_DECLINED: u16 = 37;
+
+const HT_CAP_WIDTH_40: u16 = 1 << 1;
+const HT_CAP_SM_POWER_SAVE_OFF: u16 = 3 << 2;
+const HT_CAP_SHORT_GI_20: u16 = 1 << 5;
+const HT_CAP_SHORT_GI_40: u16 = 1 << 6;
+const HT_CAP_RX_STBC_1: u16 = 1 << 8;
+const HT_CAP_DSSS_40: u16 = 1 << 12;
+pub const HT_CAP_INTOLERANT_40: u16 = 1 << 14;
+const EXT_CAP_COEXISTENCE: u8 = 1 << 0;
+/// Of the 20/40 BSS Coexistence element.
+const COEXISTENCE_INTOLERANT: u8 = 1 << 1;
+const COEXISTENCE_WIDTH_REQUEST: u8 = 1 << 2;
+/// The operating class of 2.4 GHz with 20 MHz channels.
+const OPERATING_CLASS_2G4: u8 = 81;
 
 /// The legacy rates that the station offers, in units of 500 kb/s.
 pub const RATES: [u8; 8] = [0x02, 0x04, 0x0b, 0x16, 0x0c, 0x12, 0x18, 0x24];
@@ -69,6 +99,11 @@ pub const EXT_RATES: [u8; 4] = [0x30, 0x48, 0x60, 0x6c];
 
 pub fn kind(frame: &[u8]) -> u8 {
     frame.first().map_or(0xff, |fc| fc & 0xfc)
+}
+
+/// QoS Data or QoS Null, of a `kind`.
+pub fn is_qos_data(kind: u8) -> bool {
+    kind & 0x8c == 0x88
 }
 
 pub fn flags(frame: &[u8]) -> u8 {
@@ -136,6 +171,59 @@ pub struct Bss {
     pub wmm: bool,
     /// Of best effort, from the WMM Parameter element.
     pub best_effort: Option<Contention>,
+    pub ht: Option<Ht>,
+    /// The BSS Width Trigger Scan Interval of its OBSS Scan Parameters, in
+    /// seconds.
+    pub obss_scan_interval: Option<u16>,
+    /// It asks that no BSS around use 40 MHz.
+    pub forbids_40: bool,
+}
+
+/// Of the HT Capabilities element of a BSS, and its HT Operation element.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Ht {
+    pub capabilities: u16,
+    /// The Maximum A-MPDU Length Exponent in [1:0], the Minimum MPDU Start
+    /// Spacing in [4:2].
+    pub ampdu: u8,
+    /// Of MCS 0 to 7, those it receives.
+    pub mcs: u8,
+    /// Where its secondary channel is, if its stations may use 40 MHz.
+    pub secondary: Secondary,
+}
+
+impl Ht {
+    pub fn short_gi(&self, wide: bool) -> bool {
+        self.capabilities & if wide { HT_CAP_SHORT_GI_40 } else { HT_CAP_SHORT_GI_20 } != 0
+    }
+
+    /// The most it takes in an A-MPDU, in bytes.
+    pub fn max_ampdu(&self) -> u32 {
+        (1 << (13 + (self.ampdu & 3))) - 1
+    }
+
+    pub fn spacing(&self) -> u8 {
+        self.ampdu >> 2 & 7
+    }
+}
+
+fn parse_ht_capabilities(data: &[u8]) -> Option<Ht> {
+    let b = data.get(..4)?;
+    Some(Ht { capabilities: u16::from_le_bytes([b[0], b[1]]), ampdu: b[2], mcs: b[3], secondary: Secondary::None })
+}
+
+/// Of the HT Operation element: where the secondary channel is, if 40 MHz
+/// may be used.
+fn parse_ht_operation(data: &[u8]) -> Option<Secondary> {
+    let info = *data.get(1)?;
+    if info & 1 << 2 == 0 {
+        return Some(Secondary::None);
+    }
+    Some(match info & 3 {
+        1 => Secondary::Above,
+        3 => Secondary::Below,
+        _ => Secondary::None,
+    })
 }
 
 fn whole(id: u8, data: &[u8]) -> Vec<u8> {
@@ -161,9 +249,16 @@ pub fn parse_bss(frame: &[u8], rssi: i8, channel: u8) -> Option<Bss> {
         country: None,
         wmm: false,
         best_effort: None,
+        ht: None,
+        obss_scan_interval: None,
+        forbids_40: forbids_40(frame),
     };
+    let mut secondary = None;
     for (id, data) in elements(&body[12..]) {
         match id {
+            EID_HT_CAPABILITIES => bss.ht = parse_ht_capabilities(data),
+            EID_HT_OPERATION => secondary = parse_ht_operation(data),
+            EID_OBSS_SCAN if data.len() >= 6 => bss.obss_scan_interval = Some(u16::from_le_bytes([data[4], data[5]])),
             EID_SSID => bss.ssid = data.to_vec(),
             EID_RATES | EID_EXT_RATES => bss.rates.extend_from_slice(data),
             EID_DS if data.len() == 1 => bss.channel = data[0],
@@ -181,6 +276,9 @@ pub fn parse_bss(frame: &[u8], rssi: i8, channel: u8) -> Option<Bss> {
             },
             _ => {}
         }
+    }
+    if let Some(ht) = bss.ht.as_mut() {
+        ht.secondary = secondary.unwrap_or(Secondary::None);
     }
     Some(bss)
 }
@@ -224,19 +322,47 @@ impl Bss {
     }
 
     /// The rates both sides have, slowest first, and the slowest basic one.
-    pub fn common_rates(&self) -> (Vec<Rate>, Rate) {
-        let mut common: Vec<Rate> = self.rates.iter().filter_map(|&r| Rate::from_units(r & 0x7f)).collect();
+    pub fn common_rates(&self) -> (Vec<LegacyRate>, LegacyRate) {
+        let mut common: Vec<LegacyRate> = self.rates.iter().filter_map(|&r| LegacyRate::from_units(r & 0x7f)).collect();
         common.sort_by_key(|r| r.units());
         common.dedup();
         let basic = self
             .rates
             .iter()
             .filter(|&&r| r & 0x80 != 0)
-            .filter_map(|&r| Rate::from_units(r & 0x7f))
+            .filter_map(|&r| LegacyRate::from_units(r & 0x7f))
             .min_by_key(|r| r.units())
-            .unwrap_or(Rate::Mbps1);
+            .unwrap_or(LegacyRate::Mbps1);
         (common, basic)
     }
+}
+
+/// Our HT Capabilities element, with 40 MHz if `wide`.
+pub fn ht_capabilities(own: &HtCapabilities, wide: bool) -> Vec<u8> {
+    let mut info = HT_CAP_SM_POWER_SAVE_OFF | HT_CAP_DSSS_40;
+    if own.short_gi_20 {
+        info |= HT_CAP_SHORT_GI_20;
+    }
+    if own.rx_stbc {
+        info |= HT_CAP_RX_STBC_1;
+    }
+    if wide {
+        info |= HT_CAP_WIDTH_40;
+        if own.short_gi_40 {
+            info |= HT_CAP_SHORT_GI_40;
+        }
+    }
+    let mut body = [0u8; 26];
+    body[..2].copy_from_slice(&info.to_le_bytes());
+    body[2] = own.max_ampdu_exponent & 3 | (own.min_mpdu_spacing & 7) << 2;
+    body[3] = 0xff;
+    body[15] = 1;
+    whole(EID_HT_CAPABILITIES, &body)
+}
+
+/// With `coexistence`, it takes part in 20/40 BSS coexistence management.
+pub fn extended_capabilities(coexistence: bool) -> Vec<u8> {
+    whole(EID_EXT_CAPABILITIES, &[if coexistence { EXT_CAP_COEXISTENCE } else { 0 }])
 }
 
 pub fn probe_request(own: [u8; 6], ssid: &[u8], seq: u16) -> Vec<u8> {
@@ -262,7 +388,8 @@ pub fn parse_auth(frame: &[u8]) -> Option<(u16, u16, u16, &[u8])> {
     Some((word(0), word(2), word(4), &frame[HEADER + 6..]))
 }
 
-pub fn assoc_request(own: [u8; 6], bss: &Bss, seq: u16, security: &[u8]) -> Vec<u8> {
+/// `security` and `ht` are whole elements.
+pub fn assoc_request(own: [u8; 6], bss: &Bss, seq: u16, security: &[u8], ht: &[u8]) -> Vec<u8> {
     let mut f = header(ASSOC_REQUEST, 0, bss.bssid, own, bss.bssid, seq);
     let mut capability = CAP_ESS | CAP_SHORT_SLOT & bss.capability | CAP_SHORT_PREAMBLE & bss.capability;
     if bss.capability & CAP_PRIVACY != 0 {
@@ -273,6 +400,7 @@ pub fn assoc_request(own: [u8; 6], bss: &Bss, seq: u16, security: &[u8]) -> Vec<
     element(&mut f, EID_SSID, &bss.ssid);
     rates(&mut f);
     f.extend_from_slice(security);
+    f.extend_from_slice(ht);
     if bss.wmm {
         element(&mut f, EID_VENDOR, &[WMM_HEAD[0], WMM_HEAD[1], WMM_HEAD[2], WMM_HEAD[3], WMM_INFO, 1, 0]);
     }
@@ -288,6 +416,93 @@ pub fn parse_assoc_response(frame: &[u8]) -> Option<(u16, u16)> {
 pub fn reason(frame: &[u8]) -> Option<u16> {
     let b = frame.get(HEADER..HEADER + 2)?;
     Some(u16::from_le_bytes([b[0], b[1]]))
+}
+
+/// The body of an ADDBA Request, Response or DELBA frame, after the category
+/// and action.
+pub fn block_ack_action(action: u8, token: u8, fields: &[u16]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(3 + 2 * fields.len());
+    body.extend_from_slice(&[ACTION_BLOCK_ACK, action]);
+    if action != DELBA {
+        body.push(token);
+    }
+    for field in fields {
+        body.extend_from_slice(&field.to_le_bytes());
+    }
+    body
+}
+
+/// The Block Ack Parameter Set: immediate, without A-MSDUs.
+pub fn block_ack_parameters(tid: u8, buffer: u16) -> u16 {
+    1 << 1 | u16::from(tid & QOS_TID) << 2 | buffer << 6
+}
+
+/// Of a Block Ack Parameter Set: TID and buffer size.
+pub fn parse_block_ack_parameters(parameters: u16) -> (u8, u16) {
+    ((parameters >> 2 & 0xf) as u8, parameters >> 6)
+}
+
+pub fn block_ack_request(own: [u8; 6], bssid: [u8; 6], tid: u8, start: u16) -> Vec<u8> {
+    let mut f = Vec::with_capacity(20);
+    f.extend_from_slice(&[BLOCK_ACK_REQUEST, 0, 0, 0]);
+    f.extend_from_slice(&bssid);
+    f.extend_from_slice(&own);
+    f.extend_from_slice(&(u16::from(tid & QOS_TID) << 12 | 1 << 2).to_le_bytes());
+    f.extend_from_slice(&(start << 4).to_le_bytes());
+    f
+}
+
+/// Of a Block Ack Request: transmitter, TID and starting sequence number.
+pub fn parse_block_ack_request(frame: &[u8]) -> Option<([u8; 6], u8, u16)> {
+    let b = frame.get(16..20)?;
+    Some((addr(frame, 1)?, (u16::from_le_bytes([b[0], b[1]]) >> 12) as u8, u16::from_le_bytes([b[2], b[3]]) >> 4))
+}
+
+/// The body of a 20/40 BSS Coexistence Management frame: channels with
+/// networks without HT, and whether one forbids 40 MHz.
+pub fn coexistence(intolerant: bool, channels: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(8 + channels.len());
+    body.extend_from_slice(&[ACTION_PUBLIC, PUBLIC_COEXISTENCE]);
+    let info = if intolerant { COEXISTENCE_WIDTH_REQUEST } else { 0 };
+    element(&mut body, EID_COEXISTENCE, &[info]);
+    if !channels.is_empty() {
+        let mut report = Vec::with_capacity(1 + channels.len());
+        report.push(OPERATING_CLASS_2G4);
+        report.extend_from_slice(channels);
+        element(&mut body, EID_INTOLERANT_REPORT, &report);
+    }
+    body
+}
+
+/// Of a beacon: where the secondary channel is, if 40 MHz may be used, from
+/// its HT Operation element.
+pub fn ht_secondary(frame: &[u8]) -> Option<Secondary> {
+    elements(frame.get(HEADER + 12..)?).find(|&(id, _)| id == EID_HT_OPERATION).and_then(|(_, data)| parse_ht_operation(data))
+}
+
+/// Of a beacon or probe response: it asks that no BSS around use 40 MHz.
+pub fn forbids_40(frame: &[u8]) -> bool {
+    let Some(body) = frame.get(HEADER + 12..) else { return false };
+    elements(body).any(|(id, data)| match id {
+        EID_HT_CAPABILITIES => data.len() >= 2 && u16::from_le_bytes([data[0], data[1]]) & HT_CAP_INTOLERANT_40 != 0,
+        EID_COEXISTENCE => data.first().is_some_and(|&info| info & COEXISTENCE_INTOLERANT != 0),
+        _ => false,
+    })
+}
+
+/// The MSDUs of an A-MSDU, each as destination, source and the LLC/SNAP
+/// header with what follows.
+pub fn msdus(body: &[u8]) -> impl Iterator<Item = ([u8; 6], [u8; 6], &[u8])> {
+    let mut rest = body;
+    core::iter::from_fn(move || {
+        let head = rest.get(..14)?;
+        let length = usize::from(u16::from_be_bytes([head[12], head[13]]));
+        let msdu = rest.get(14..14 + length)?;
+        let destination = head[..6].try_into().ok()?;
+        let source = head[6..12].try_into().ok()?;
+        rest = rest.get((14 + length).next_multiple_of(4)..).unwrap_or(&[]);
+        Some((destination, source, msdu))
+    })
 }
 
 /// With `qos`, QoS Data of best effort.
@@ -371,12 +586,16 @@ pub fn payload(frame: &[u8], header_len: usize) -> Option<(u16, &[u8])> {
 pub fn to_ethernet(frame: &[u8], ethertype: u16, payload: &[u8]) -> Option<Vec<u8>> {
     let destination = addr(frame, 0)?;
     let source = if flags(frame) & FROM_DS != 0 { addr(frame, 2)? } else { addr(frame, 1)? };
+    Some(ethernet(destination, source, ethertype, payload))
+}
+
+pub fn ethernet(destination: [u8; 6], source: [u8; 6], ethertype: u16, payload: &[u8]) -> Vec<u8> {
     let mut eth = Vec::with_capacity(14 + payload.len());
     eth.extend_from_slice(&destination);
     eth.extend_from_slice(&source);
     eth.extend_from_slice(&ethertype.to_be_bytes());
     eth.extend_from_slice(payload);
-    Some(eth)
+    eth
 }
 
 /// Verifies the MMIE of a group management frame with BIP-CMAC-128, and

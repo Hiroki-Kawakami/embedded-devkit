@@ -70,8 +70,10 @@ and `Unsupported` comes back if nothing fits.
 1. Authentication: open system, or SAE, each frame sent up to 3 times and
    answered within 500 ms. An anti-clogging token is sent back with the commit.
 2. Association: the SSID, the 12 legacy rates, our RSN or WPA element, the
-   RSNXE of H2E, and a WMM Information element (without U-APSD) when the AP
-   has a WMM element; status 0 is needed, else `Other(status)`.
+   RSNXE of H2E, an HT Capabilities element when both the MAC and the AP have
+   HT and the pairwise cipher is not TKIP, and a WMM Information element
+   (without U-APSD) when the AP has a WMM element; status 0 is needed, else
+   `Other(status)`.
 3. The 4-way handshake within 10 s, and the group key handshake with WPA:
    `AuthFailed` if it does not end, or if the AP leaves during it.
 
@@ -82,24 +84,65 @@ keys: it drops what is protected before that.
 ## Frames
 
 Frames to the AP go with To DS and LLC/SNAP before the ethertype: as QoS Data
-of best effort (TID 0) on a network joined with WMM, else as Data. They come
-back from Data or QoS Data with From DS; A-MSDUs are dropped. Group frames that
-the AP sends back from us are dropped. CCMP and TKIP protect them with the
-pairwise key, with a PN or TSC that grows from 1; received ones are checked
-with the pairwise key or the group key of their key ID, and dropped when their
-PN does not grow, for each TID apart. Once a network has keys, unprotected
-frames other than EAPOL are dropped. With WMM, the MAC contends with the AIFSN
-and windows of best effort from the AP's WMM Parameter element.
+of best effort (TID 0) on a network joined with WMM, with sequence numbers of
+their own, else as Data. They come back from Data or QoS Data with From DS,
+and the MSDUs of an A-MSDU each as a frame. Group frames that the AP sends
+back from us are dropped. CCMP and TKIP protect them with the pairwise key,
+with a PN or TSC that grows from 1; received ones are checked with the
+pairwise key or the group key of their key ID, and dropped when their PN does
+not grow, for each TID apart, for data without QoS, and for management frames.
+Once a network has keys, unprotected frames other than EAPOL are dropped. With
+WMM, the MAC contends with the AIFSN and windows of best effort from the AP's
+WMM Parameter element.
 
 With PMF, our Deauthentication frames and SA Query responses are protected with
 CCMP; Deauthentication and Disassociation frames from the AP count only if they
 are protected, or, to a group, if their BIP-CMAC-128 MMIE checks with the IGTK
 and its IPN grows. The AP's SA Query requests are answered.
 
-Data goes at the rates that both sides have, starting at the fastest up to
-24 Mb/s: one step down when a frame is not acknowledged after 7 retries, one
-step up after 20 acknowledged in a row. Management frames and EAPOL go at the
-AP's slowest basic rate.
+Data goes at the rates that both sides have: with HT, MCS 0 to 7 of those the
+AP receives, starting at MCS 3, with a short guard interval only at MCS 7 and
+only if both sides have it at the channel's width; without HT, the legacy
+rates, starting at the fastest up to 24 Mb/s. A frame goes twice at the rate,
+twice one step lower, then four times at the slowest common OFDM rate (else
+the slowest basic one). The rate goes one step down when a frame is not
+acknowledged, or when less than half of an A-MPDU is, and one step up after
+20 frames acknowledged since. Management frames and EAPOL go at the AP's
+slowest basic rate, 8 times.
+
+## HT
+
+With HT, the channel is 20 MHz unless `set_bandwidth` asked for 40 MHz, the
+MAC can, the AP's HT Operation element allows a secondary channel, and the
+rules hold both channels (above: up to 4 channels below the last; below:
+from channel 5). Our HT Capabilities then offer 40 MHz, and the width follows
+the AP's beacons while joined.
+
+Block Ack, for QoS Data:
+
+- **As recipient**, for an AP's ADDBA Request on any TID, while the MAC has
+  room for it (`rx_block_acks`): buffer size 6 at most, immediate, without
+  A-MSDUs, no timeout; status 37 otherwise. The MAC answers the A-MPDUs; the
+  station passes the frames on in order of their sequence numbers, holding up
+  to the buffer size, gives up a gap after 300 ms, moves on at a Block Ack
+  Request, and checks the PN once a frame is in order. Until the first frame
+  of an A-MPDU, an older one starts the window again. A DELBA from the AP, or
+  an ADDBA Response that is not acknowledged, ends it.
+- **As originator**, of TID 0: an ADDBA Request (buffer size 64, immediate,
+  no timeout) goes before the first data, again 1 s after for the first 3
+  tries, then every 10 s; a decline stops it until the next connection, a
+  DELBA starts it over. Under it, data goes in A-MPDUs of what waits, within
+  the agreed buffer size from the oldest and the AP's Maximum A-MPDU Length,
+  64 frames waiting at most. What a Block Ack does not acknowledge goes again
+  with the Retry bit, up to 8 times, after which a Block Ack Request moves
+  the AP on; one also goes when no Block Ack comes.
+
+With 40 MHz, the station takes part in 20/40 BSS coexistence: our Extended
+Capabilities say so, and every BSS Width Trigger Scan Interval of the AP's
+OBSS Scan Parameters, 120 s without them, it tells the AP that it dozes and
+scans all channels; data waits meanwhile. If networks without HT, or one that
+forbids 40 MHz, were found, a 20/40 BSS Coexistence Management frame reports
+their channels (operating class 81) and asks for 20 MHz.
 
 ## Power save
 
@@ -142,10 +185,13 @@ latest beacon.
 
 ## Not supported
 
-HT, VHT and HE (only legacy rates are offered, so there are no A-MPDUs or
-A-MSDUs), access categories other than best effort, PS-Poll, U-APSD, TWT, access points, fragments, WEP, 5 GHz and 6 GHz, and roaming.
+VHT and HE, sending A-MSDUs, HT with more than one spatial stream, STBC to
+send, LDPC, Greenfield, Notify Channel Width and SM Power Save frames, access
+categories other than best effort, PS-Poll, U-APSD, TWT, access points,
+fragments, WEP, 5 GHz and 6 GHz, and roaming.
 
 `devkit test devkit_ieee80211` runs on the host: beacons and their security,
-the authentication and association frames, WMM and QoS frames, the TIM and
-beacon timing, Data to Ethernet, the Michael
-vectors of IEEE 802.11, TKIP both ways, and BIP.
+the authentication and association frames, WMM and QoS frames, the HT
+elements, Block Ack and 20/40 frames, A-MSDUs, the reordering of Block Ack,
+the TIM and beacon timing, Data to Ethernet, the Michael vectors of IEEE
+802.11, TKIP both ways, and BIP.

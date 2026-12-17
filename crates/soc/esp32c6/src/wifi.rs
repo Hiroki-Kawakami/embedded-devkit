@@ -12,7 +12,10 @@ use core::sync::atomic::{AtomicBool, AtomicI8, AtomicU8, AtomicU32, Ordering};
 
 use devkit::claim::InUse;
 use devkit::executor::timeout;
-use devkit::hal::wlan::{Contention, Delivery, Filter, Mac, Rate, Received};
+use devkit::hal::wlan::{
+    Aggregated, BlockAck, Capabilities, Contention, Delivery, Filter, HtCapabilities, LegacyRate, Mac, Rate, Received,
+    Secondary, Width,
+};
 use devkit::hal::{Error, Result};
 use devkit::reg::{RW, Reg};
 use devkit::sync::{Mutex, Signal, Spinlock};
@@ -73,6 +76,17 @@ const RX_BUFFER_SIZE: usize = 0x6a4;
 const RX_HEADER: usize = 0x5c;
 const RX_SIG_LEN: usize = 0x54;
 const RX_STATE: usize = 0x58;
+/// The rate code in [4:0], and in [7:6] 0 for non-HT, 1 for HT.
+const RX_RATE: usize = 0x01;
+/// HT-SIG for HT, as `TXQ_B + 0x0c` takes it.
+const RX_SIG: usize = 0x04;
+const HT_SIG_MCS: u32 = 0x7f;
+const HT_SIG_40: u32 = 1 << 7;
+const HT_SIG_LENGTH_SHIFT: u32 = 8;
+/// Smoothing, not sounding and the reserved bit.
+const HT_SIG_FIXED: u32 = 7 << 24;
+const HT_SIG_AGGREGATE: u32 = 1 << 27;
+const HT_SIG_SHORT_GI: u32 = 1 << 31;
 /// In microseconds of `TSF`, as the frame started.
 const RX_TIME: usize = 0x0c;
 const TSF: usize = 0x000;
@@ -81,10 +95,40 @@ const FCS: usize = 4;
 
 const DESC_SIZE_MASK: u32 = 0x3fff;
 const DESC_LENGTH_SHIFT: u32 = 14;
+const DESC_SOSF: u32 = 1 << 29;
 const DESC_EOF: u32 = 1 << 30;
 const DESC_OWNER: u32 = 1 << 31;
 
 const TX_PREFIX: usize = 8;
+const ACK_NONE: u32 = 0;
+const ACK_NORMAL: u32 = 1;
+const ACK_BLOCK: u32 = 2;
+const BLOCK_ACK_REQUEST: u8 = 0x84;
+const FORMAT_HT: u32 = 1 << 25;
+const TX_STATUS_40: u32 = 3 << 25;
+/// [19:16] TID, [15:4] the starting sequence number.
+const BLOCK_ACK_START: usize = TXQ_B + 0x54;
+const BLOCK_ACK_LOW: usize = TXQ_B + 0x50;
+const BLOCK_ACK_HIGH: usize = TXQ_B + 0x4c;
+const AGGREGATE_MAX: usize = 64;
+/// Of an A-MPDU at 40 MHz, in bytes, by MCS; at 20 MHz, half.
+const AGGREGATE_LIMIT: [u32; 8] = [6490, 9600, 19200, 25600, 43200, 50000, 57600, 65535];
+/// The shortest subframe, in bytes, for Minimum MPDU Start Spacing codes 5 to
+/// 7, at 20 and 40 MHz; below 5, `SUBFRAME_MIN`.
+const SPACING_LENGTH: [[u32; 2]; 3] = [[40, 76], [76, 152], [148, 300]];
+const SUBFRAME_MIN: u32 = 20;
+const DELIMITER: u32 = 4;
+/// Up to the Sequence Control field.
+const MAC_HEADER: usize = 24;
+
+/// Agreement n at `RX_BA - 0x28 * n`; those after `RX_BA_SLOTS` are of the
+/// AP interface.
+const RX_BA: usize = 0x290;
+const RX_BA_STROBE: usize = 0x2b4;
+const RX_BA_SLOTS: usize = 4;
+/// Whatever the agreement's buffer size, as ESP-IDF writes it.
+const RX_BA_WINDOW: u32 = 64;
+const RX_BA_ON: u32 = 0xc000_0005;
 const RATE_CODES: usize = 43;
 const RESPONSE_POWER_FIRST: usize = 0x408;
 const RESPONSE_POWER_LAST: usize = 0x42c;
@@ -275,14 +319,24 @@ fn parse(data: &[u8], channel: u8) -> Option<Received> {
         return None;
     }
     let end = (RX_HEADER + sig_len.checked_sub(FCS)?).min(data.len());
-    let stamp = u32::from_le_bytes([data[RX_TIME], data[RX_TIME + 1], data[RX_TIME + 2], data[RX_TIME + 3]]);
-    let age = pwr(TSF).read().wrapping_sub(stamp);
+    let word = |at: usize| u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+    let age = pwr(TSF).read().wrapping_sub(word(RX_TIME));
     let at = Instant::now().checked_sub(Duration::from_micros(age.into())).unwrap_or_else(Instant::now);
-    Some(Received { frame: data[RX_HEADER..end].to_vec(), rssi: data[0] as i8, channel, at })
+    let sig = word(RX_SIG);
+    let (rate, aggregated) = match data[RX_RATE] >> 6 {
+        0 => (legacy_rate(data[RX_RATE] & 0x1f).map(Rate::Legacy), false),
+        1 => {
+            let mcs = (sig & HT_SIG_MCS) as u8;
+            let width = if sig & HT_SIG_40 != 0 { Width::Mhz40 } else { Width::Mhz20 };
+            ((mcs <= 7).then_some(Rate::Ht { mcs, width, short_gi: sig & HT_SIG_SHORT_GI != 0 }), sig & HT_SIG_AGGREGATE != 0)
+        }
+        _ => (None, true),
+    };
+    Some(Received { frame: data[RX_HEADER..end].to_vec(), rssi: data[0] as i8, channel, at, rate, aggregated })
 }
 
 struct Tx {
-    descriptor: Box<Descriptor>,
+    descriptors: Box<[Descriptor]>,
 }
 
 unsafe impl Send for Tx {}
@@ -295,9 +349,11 @@ struct Shared {
     tx_done: AtomicU32,
     tx_failed: AtomicU32,
     channel: AtomicU8,
+    secondary: Spinlock<Secondary>,
+    rx_block_acks: Spinlock<RxBlockAcks>,
     sniffer_default: AtomicU32,
     run: AtomicU32,
-    powers: Spinlock<[i8; RATE_CODES]>,
+    powers: Spinlock<[[i8; 2]; RATE_CODES]>,
     max_power: AtomicI8,
     contention: Spinlock<Contention>,
     on: AtomicBool,
@@ -311,6 +367,13 @@ struct Shared {
 struct State {
     interrupt: Option<Interrupt>,
     started: bool,
+}
+
+/// Of a peer and TID, from a sequence number.
+struct RxBlockAcks {
+    slots: [Option<([u8; 6], u8, u16)>; RX_BA_SLOTS],
+    /// Slots to write to the MAC once it is on and awake.
+    pending: u8,
 }
 
 /// The Wi-Fi MAC of the chip, of which there is one.
@@ -328,15 +391,19 @@ impl Wifi {
         }
         let shared = Box::leak(Box::new(Shared {
             rx: Mutex::new(None),
-            tx: Mutex::new(Tx { descriptor: Box::new(Descriptor { w0: 0, buf: 0, next: 0 }) }),
+            tx: Mutex::new(Tx {
+                descriptors: (0..AGGREGATE_MAX).map(|_| Descriptor { w0: 0, buf: 0, next: 0 }).collect(),
+            }),
             rx_ready: Signal::new(),
             tx_ready: Signal::new(),
             tx_done: AtomicU32::new(0),
             tx_failed: AtomicU32::new(0),
             channel: AtomicU8::new(1),
+            secondary: Spinlock::new(Secondary::None),
+            rx_block_acks: Spinlock::new(RxBlockAcks { slots: [None; RX_BA_SLOTS], pending: 0 }),
             sniffer_default: AtomicU32::new(0),
             run: AtomicU32::new(0),
-            powers: Spinlock::new([0; RATE_CODES]),
+            powers: Spinlock::new([[0; 2]; RATE_CODES]),
             max_power: AtomicI8::new(i8::MAX),
             contention: Spinlock::new(CONTENTION),
             on: AtomicBool::new(false),
@@ -585,20 +652,81 @@ fn init(rx_base: u32) {
     field(0xdd8, 0, 4, 1);
 }
 
+/// The code of the rate and of the rate of the response to it.
 fn rate_code(rate: Rate) -> (u32, u32) {
     match rate {
-        Rate::Mbps1 => (0x0, 0x0),
-        Rate::Mbps2 => (0x1, 0x0),
-        Rate::Mbps5_5 => (0x2, 0x0),
-        Rate::Mbps11 => (0x3, 0x0),
-        Rate::Mbps6 => (0xb, 0xb),
-        Rate::Mbps9 => (0xf, 0xb),
-        Rate::Mbps12 => (0xa, 0xa),
-        Rate::Mbps18 => (0xe, 0xa),
-        Rate::Mbps24 => (0x9, 0x9),
-        Rate::Mbps36 => (0xd, 0x9),
-        Rate::Mbps48 => (0x8, 0x9),
-        Rate::Mbps54 => (0xc, 0x9),
+        Rate::Legacy(rate) => match rate {
+            LegacyRate::Mbps1 => (0x0, 0x0),
+            LegacyRate::Mbps2 => (0x1, 0x0),
+            LegacyRate::Mbps5_5 => (0x2, 0x0),
+            LegacyRate::Mbps11 => (0x3, 0x0),
+            LegacyRate::Mbps6 => (0xb, 0xb),
+            LegacyRate::Mbps9 => (0xf, 0xb),
+            LegacyRate::Mbps12 => (0xa, 0xa),
+            LegacyRate::Mbps18 => (0xe, 0xa),
+            LegacyRate::Mbps24 => (0x9, 0x9),
+            LegacyRate::Mbps36 => (0xd, 0x9),
+            LegacyRate::Mbps48 => (0x8, 0x9),
+            LegacyRate::Mbps54 => (0xc, 0x9),
+        },
+        Rate::Ht { mcs, short_gi, .. } => {
+            let response = match mcs {
+                0 => 0xb,
+                1 | 2 => 0xa,
+                _ => 0x9,
+            };
+            (u32::from(mcs) + if short_gi { 0x1a } else { 0x10 }, response)
+        }
+    }
+}
+
+fn legacy_rate(code: u8) -> Option<LegacyRate> {
+    Some(match code {
+        0x0 => LegacyRate::Mbps1,
+        0x1 | 0x5 => LegacyRate::Mbps2,
+        0x2 | 0x6 => LegacyRate::Mbps5_5,
+        0x3 | 0x7 => LegacyRate::Mbps11,
+        0x8 => LegacyRate::Mbps48,
+        0x9 => LegacyRate::Mbps24,
+        0xa => LegacyRate::Mbps12,
+        0xb => LegacyRate::Mbps6,
+        0xc => LegacyRate::Mbps54,
+        0xd => LegacyRate::Mbps36,
+        0xe => LegacyRate::Mbps18,
+        0xf => LegacyRate::Mbps9,
+        _ => return None,
+    })
+}
+
+struct Ppdu {
+    /// Of the PSDU, with the FCS.
+    length: u32,
+    rate: Rate,
+    ack: u32,
+    aggregate: Option<Layout>,
+}
+
+struct Layout {
+    subframes: u32,
+    /// The subframes and length if it goes at 20 MHz, from a 40 MHz one.
+    narrow: Option<(u32, u32)>,
+    /// The shortest subframe.
+    spacing: u32,
+}
+
+/// Of the transmission that just ended.
+fn block_ack(rssi: i8) -> BlockAck {
+    BlockAck {
+        start: (reg(BLOCK_ACK_START).read() >> 4 & 0xfff) as u16,
+        bitmap: u64::from(reg(BLOCK_ACK_LOW).read()) | u64::from(reg(BLOCK_ACK_HIGH).read()) << 32,
+        rssi,
+    }
+}
+
+fn spacing_length(spacing: u8, width: Width) -> u32 {
+    match spacing {
+        5..=7 => SPACING_LENGTH[usize::from(spacing - 5)][usize::from(width == Width::Mhz40)],
+        _ => SUBFRAME_MIN,
     }
 }
 
@@ -616,7 +744,7 @@ impl Shared {
                 *power = phy::max_power(code as u8);
             }
         });
-        let rx = self.bring_up(1);
+        let rx = self.bring_up(1, Secondary::None);
         self.on.store(true, Ordering::Release);
         *self.rx.lock_async().await = Some(rx);
         self.filter.with(|filter| *filter = Filter::Off);
@@ -646,11 +774,11 @@ impl Shared {
     }
 
     /// Resets the MAC and sets it up again on `channel`, with the PHY as it is.
-    fn bring_up(&self, channel: u8) -> Rx {
+    fn bring_up(&self, channel: u8, secondary: Secondary) -> Rx {
         modem::reset_wifi_mac();
         clear(RX_CTRL, RX_ENABLE);
         release();
-        self.retune(channel);
+        self.retune(channel, secondary);
         let rx = Rx::new();
         init(rx.base());
         self.set_response_powers();
@@ -659,6 +787,14 @@ impl Shared {
         set_bssid(STA, address);
         set_policy(STA, false, true);
         set_unicast_bssid_check(STA, false);
+        self.rx_block_acks.with(|agreements| {
+            for (slot, agreement) in agreements.slots.iter().enumerate() {
+                if agreement.is_some() {
+                    self.write_rx_block_ack(slot, *agreement);
+                }
+            }
+            agreements.pending = 0;
+        });
         rx
     }
 
@@ -674,7 +810,8 @@ impl Shared {
         reg(INT_ENA).write_value(0);
         halt();
         let mut rx = self.rx.lock_async().await;
-        *rx = Some(self.bring_up(self.channel.load(Ordering::Relaxed)));
+        let secondary = self.secondary.with(|s| *s);
+        *rx = Some(self.bring_up(self.channel.load(Ordering::Relaxed), secondary));
         drop(rx);
         self.on.store(true, Ordering::Release);
         self.timeouts.store(0, Ordering::Relaxed);
@@ -693,6 +830,7 @@ impl Shared {
         halt();
         state.interrupt = None;
         *self.rx.lock_async().await = None;
+        self.rx_block_acks.with(|agreements| *agreements = RxBlockAcks { slots: [None; RX_BA_SLOTS], pending: 0 });
         if !self.asleep.swap(false, Ordering::AcqRel) {
             phy::disable();
             modem::disable(Module::Wifi);
@@ -714,8 +852,12 @@ impl Shared {
             modem::enable(Module::Wifi);
             phy::enable();
             release();
-            self.asleep.store(false, Ordering::Release);        } else {
-            self.asleep.store(true, Ordering::Release);
+            self.rx_block_acks.with(|agreements| {
+                self.asleep.store(false, Ordering::Release);
+                self.write_pending_rx_block_acks(agreements);
+            });
+        } else {
+            self.rx_block_acks.with(|_| self.asleep.store(true, Ordering::Release));
             halt();
             phy::disable();
             modem::disable(Module::Wifi);
@@ -724,24 +866,94 @@ impl Shared {
     }
 
     /// Of a rate by its code, in dBm.
-    fn power(&self, code: u32) -> u8 {
-        let power = self.powers.with(|powers| powers.get(code as usize).copied().unwrap_or(0));
-        power.min(self.max_power.load(Ordering::Relaxed)).max(0) as u8
+    fn power(&self, code: u32, width: Width) -> u32 {
+        let power = self.powers.with(|powers| powers.get(code as usize).map_or(0, |p| p[usize::from(width == Width::Mhz40)]));
+        power.min(self.max_power.load(Ordering::Relaxed)).max(0) as u32
     }
 
     fn set_response_powers(&self) {
         for offset in (RESPONSE_POWER_FIRST..=RESPONSE_POWER_LAST).step_by(4) {
             let code = reg(offset).read() >> 16 & 0x3f;
-            field(offset, 8, 6, u32::from(self.power(code)));
+            field(offset, 8, 6, self.power(code, Width::Mhz20));
         }
     }
 
-    fn retune(&self, channel: u8) {
+    fn retune(&self, channel: u8, secondary: Secondary) {
         halt();
-        phy::set_channel(channel);
-        clear(0x118, 3 << 7);
+        let above = match secondary {
+            Secondary::None => None,
+            Secondary::Above => Some(true),
+            Secondary::Below => Some(false),
+        };
+        phy::set_channel(channel, above);
+        match above {
+            None => clear(0x118, 1 << 8),
+            Some(above) => {
+                set(0x118, 1 << 8);
+                if above { clear(0x118, 1 << 7) } else { set(0x118, 1 << 7) }
+            }
+        }
         release();
         self.channel.store(channel, Ordering::Relaxed);
+        self.secondary.with(|s| *s = secondary);
+    }
+
+    fn write_rx_block_ack(&self, slot: usize, agreement: Option<([u8; 6], u8, u16)>) {
+        let base = RX_BA - 0x28 * slot;
+        clear(base, 1 << 31);
+        reg(base + 0x18).write_value(0);
+        reg(base + 0x20).write_value(0);
+        let Some((peer, tid, start)) = agreement else {
+            set(base, 1 << 31);
+            reg(base).write_value(0);
+            return;
+        };
+        reg(base + 8).write_value(u32::from_le_bytes([peer[0], peer[1], peer[2], peer[3]]));
+        reg(base + 4).write_value(u32::from(peer[4]) | u32::from(peer[5]) << 8 | RX_BA_WINDOW << 18);
+        reg(base + 0x10).write_value(u32::from(start) & 0xfff);
+        set(RX_BA_STROBE, 1 << slot);
+        reg(base).write_value(RX_BA_ON | u32::from(tid & 0xf) << 12);
+    }
+
+    /// With the lock of the agreements, which keeps the MAC from sleeping
+    /// meanwhile.
+    fn put_rx_block_ack(&self, agreements: &mut RxBlockAcks, slot: usize, agreement: Option<([u8; 6], u8, u16)>) {
+        agreements.slots[slot] = agreement;
+        if self.on.load(Ordering::Acquire) && !self.asleep.load(Ordering::Acquire) {
+            self.write_rx_block_ack(slot, agreement);
+        } else {
+            agreements.pending |= 1 << slot;
+        }
+    }
+
+    fn write_pending_rx_block_acks(&self, agreements: &mut RxBlockAcks) {
+        for slot in 0..RX_BA_SLOTS {
+            if agreements.pending & 1 << slot != 0 {
+                self.write_rx_block_ack(slot, agreements.slots[slot]);
+            }
+        }
+        agreements.pending = 0;
+    }
+
+    fn add_rx_block_ack(&self, peer: [u8; 6], tid: u8, start: u16) -> Result<()> {
+        self.rx_block_acks.with(|agreements| {
+            let slot = agreements
+                .slots
+                .iter()
+                .position(|s| s.is_some_and(|(p, t, _)| p == peer && t == tid))
+                .or_else(|| agreements.slots.iter().position(Option::is_none))
+                .ok_or(Error::InUse)?;
+            self.put_rx_block_ack(agreements, slot, Some((peer, tid, start)));
+            Ok(())
+        })
+    }
+
+    fn remove_rx_block_ack(&self, peer: [u8; 6], tid: u8) {
+        self.rx_block_acks.with(|agreements| {
+            if let Some(slot) = agreements.slots.iter().position(|s| s.is_some_and(|(p, t, _)| p == peer && t == tid)) {
+                self.put_rx_block_ack(agreements, slot, None);
+            }
+        });
     }
 
     fn set_filter(&self, filter: Filter) {
@@ -775,84 +987,224 @@ impl Shared {
         set(RX_CTRL, RX_ENABLE);
     }
 
-    async fn transmit(&self, frame: &[u8], rate: Rate, retries: u8) -> Result<Delivery> {
-        if frame.len() < 10 || frame.len() + FCS > 0xfff {
-            return Err(Error::InvalidArgument);
+    fn check(&self, rate: Rate) -> Result<()> {
+        match rate {
+            Rate::Ht { mcs, width, .. }
+                if mcs > 7 || width == Width::Mhz40 && self.secondary.with(|s| *s) == Secondary::None =>
+            {
+                Err(Error::InvalidArgument)
+            }
+            _ => Ok(()),
         }
+    }
+
+    async fn ready(&self) -> Result<devkit::sync::MutexGuard<'_, Tx>> {
         if self.asleep.load(Ordering::Acquire) {
             return Err(Error::Unsupported);
         }
-        let mut tx = self.tx.lock_async().await;
+        let tx = self.tx.lock_async().await;
         if self.fatal.swap(false, Ordering::AcqRel) {
             devkit::error!("wifi: MAC error");
             self.rebuild().await;
         }
-        let unicast = frame[4] & 1 == 0;
-        let len = frame.len() as u32;
-        let mut buffer = vec![0u8; TX_PREFIX + frame.len() + FCS];
-        buffer[..4].copy_from_slice(&((len + FCS as u32) & 0x3fff).to_le_bytes());
-        buffer[TX_PREFIX..TX_PREFIX + frame.len()].copy_from_slice(frame);
-        let descriptor = &mut *tx.descriptor as *mut Descriptor as usize;
-        let (code, response) = rate_code(rate);
-        let power = self.power(code) as u32 | (self.power(response) as u32) << 16 | (self.power(response) as u32) << 24;
+        Ok(tx)
+    }
+
+    fn contention(&self) -> (u32, u32, u32) {
         let contention = self.contention.with(|c| *c);
-        let aifsn = u32::from(contention.aifsn.min(15));
         let cw_max = u32::from(contention.cw_max.min(1023));
-        let mut window = u32::from(contention.cw_min).min(cw_max);
-        for attempt in 0..=retries {
-            if attempt > 0 {
-                buffer[TX_PREFIX + 1] |= 0x08;
+        (u32::from(contention.aifsn.min(15)), u32::from(contention.cw_min).min(cw_max), cw_max)
+    }
+
+    /// Sends the descriptors from `first` once, and returns whether it ended
+    /// without a failure of the MAC, and its status.
+    async fn send_once(&self, first: u32, ppdu: &Ppdu, aifsn: u32, window: u32) -> Result<(bool, u32)> {
+        let (code, response) = rate_code(ppdu.rate);
+        let backoff = modem::random() % (window + 1);
+        self.tx_done.fetch_and(!TXQ, Ordering::AcqRel);
+        self.tx_failed.fetch_and(!TXQ, Ordering::AcqRel);
+        let _ = self.tx_ready.try_take();
+        reg(TXQ_C + 8).write_value(aifsn << 24 | backoff << 12 | 0x3ff);
+        reg(TXQ_C + 0xc).write_value(first & 0xfffff | 0x60_0000 | ppdu.ack << 24);
+        match ppdu.rate {
+            Rate::Legacy(_) => {
+                reg(TXQ_B).write_value(ppdu.length & 0xfff | code << 12);
+                clear(TXQ_C + 4, 8);
+                reg(TXQ_B + 0x34).write_value(1 << 22 | response << 6 | 4);
+                let power = self.power(code, Width::Mhz20)
+                    | self.power(response, Width::Mhz20) << 16
+                    | self.power(response, Width::Mhz40) << 24;
+                reg(TXQ_B + 0x24).write_value(power);
+                reg(TXQ_B + 8).write_value(1 << 20);
+                clear(TXQ_C, 1 << 31);
             }
-            let total = (TX_PREFIX + frame.len() + FCS) as u32;
-            unsafe {
-                core::ptr::write_volatile(
-                    descriptor as *mut Descriptor,
-                    Descriptor { w0: DESC_OWNER | DESC_EOF | total << DESC_LENGTH_SHIFT | total, buf: buffer.as_ptr() as u32, next: 0 },
-                );
-            }
-            let backoff = modem::random() % (window + 1);
-            self.tx_done.fetch_and(!TXQ, Ordering::AcqRel);
-            self.tx_failed.fetch_and(!TXQ, Ordering::AcqRel);
-            let _ = self.tx_ready.try_take();
-            reg(TXQ_C + 8).write_value(aifsn << 24 | backoff << 12 | 0x3ff);
-            reg(TXQ_C + 0xc).write_value(descriptor as u32 & 0xfffff | 0x60_0000 | u32::from(unicast) << 24);
-            reg(TXQ_B).write_value((len + FCS as u32) & 0xfff | code << 12);
-            clear(TXQ_C + 4, 8);
-            reg(TXQ_B + 0x34).write_value(1 << 22 | response << 6 | 4);
-            reg(TXQ_B + 0x24).write_value(power);
-            reg(TXQ_B + 8).write_value(1 << 20);
-            clear(TXQ_C, 1 << 31);
-            set(TXQ_C + 0xc, TXQ_GO);
-            let finished = timeout(TX_WAIT, async {
-                loop {
-                    if self.tx_done.load(Ordering::Acquire) & TXQ != 0 {
-                        return true;
-                    }
-                    if self.tx_failed.load(Ordering::Acquire) & TXQ != 0 {
-                        return false;
-                    }
-                    self.tx_ready.wait_async().await;
+            Rate::Ht { mcs, width, short_gi } => {
+                let (subframes, narrow, spacing) = match &ppdu.aggregate {
+                    Some(layout) => (layout.subframes, layout.narrow, layout.spacing),
+                    None => (0, None, 0),
+                };
+                let (before, sig_length) = narrow.unwrap_or((subframes, ppdu.length));
+                clear(TXQ_C, 1 << 31);
+                reg(TXQ_B).write_value(code << 12 & 0x1_f000 | FORMAT_HT);
+                clear(TXQ_C + 4, 8);
+                let mut sig = u32::from(mcs) | (sig_length & 0xffff) << HT_SIG_LENGTH_SHIFT | HT_SIG_FIXED;
+                if width == Width::Mhz40 {
+                    sig |= HT_SIG_40;
                 }
-            })
-            .await;
-            let Ok(done) = finished else {
-                clear(TXQ_C + 0xc, TXQ_GO);
-                if self.timeouts.fetch_add(1, Ordering::AcqRel) + 1 >= TIMEOUTS_BEFORE_RESET {
-                    self.rebuild().await;
+                if ppdu.aggregate.is_some() {
+                    sig |= HT_SIG_AGGREGATE;
                 }
-                return Err(Error::Timeout);
-            };
-            self.timeouts.store(0, Ordering::Relaxed);
-            if !unicast {
-                return Ok(Delivery::Sent);
+                if short_gi {
+                    sig |= HT_SIG_SHORT_GI;
+                }
+                reg(TXQ_B + 0xc).write_value(sig);
+                reg(TXQ_B + 0x28).write_value(before | subframes << 7 | before << 14);
+                reg(TXQ_C).write_value(spacing | spacing << 10 | spacing << 20);
+                reg(TXQ_B + 0x34).write_value(1 << 22 | response << 6 | 4);
+                let lengths = if narrow.is_some() { 2 } else { 1 };
+                reg(TXQ_B + 0x30).write_value(ppdu.length & 0xffff | lengths << 22 | (u32::from(mcs) & 0xf) << 28);
+                let entry = if short_gi { code - 10 } else { code };
+                let power = self.power(entry, Width::Mhz20)
+                    | self.power(entry, Width::Mhz40) << 8
+                    | self.power(response, Width::Mhz20) << 16
+                    | self.power(response, Width::Mhz40) << 24;
+                reg(TXQ_B + 0x24).write_value(power);
+                reg(TXQ_B + 8).write_value(1 << 20);
             }
-            let status = reg(TX_STATUS).read();
-            if done && status >> 12 & 0xf == 0 {
-                return Ok(Delivery::Acked { rssi: (status >> 16) as u8 as i8 });
+        }
+        set(TXQ_C + 0xc, TXQ_GO);
+        let finished = timeout(TX_WAIT, async {
+            loop {
+                if self.tx_done.load(Ordering::Acquire) & TXQ != 0 {
+                    return true;
+                }
+                if self.tx_failed.load(Ordering::Acquire) & TXQ != 0 {
+                    return false;
+                }
+                self.tx_ready.wait_async().await;
             }
-            window = (window * 2 + 1).min(cw_max);
+        })
+        .await;
+        let Ok(done) = finished else {
+            clear(TXQ_C + 0xc, TXQ_GO);
+            if self.timeouts.fetch_add(1, Ordering::AcqRel) + 1 >= TIMEOUTS_BEFORE_RESET {
+                self.rebuild().await;
+            }
+            return Err(Error::Timeout);
+        };
+        self.timeouts.store(0, Ordering::Relaxed);
+        Ok((done, reg(TX_STATUS).read()))
+    }
+
+    async fn transmit(&self, frame: &[u8], attempts: &[(Rate, u8)]) -> Result<Delivery> {
+        if attempts.is_empty() || frame.len() < 10 || frame.len() + FCS > 0xfff {
+            return Err(Error::InvalidArgument);
+        }
+        for &(rate, _) in attempts {
+            self.check(rate)?;
+        }
+        let mut tx = self.ready().await?;
+        let unicast = frame[4] & 1 == 0;
+        let length = (frame.len() + FCS) as u32;
+        let mut buffer = vec![0u8; TX_PREFIX + frame.len() + FCS];
+        buffer[..4].copy_from_slice(&(length & 0x3fff).to_le_bytes());
+        buffer[TX_PREFIX..TX_PREFIX + frame.len()].copy_from_slice(frame);
+        let descriptor = tx.descriptors.as_mut_ptr() as usize;
+        let (aifsn, mut window, cw_max) = self.contention();
+        let mut first = true;
+        for &(rate, tries) in attempts {
+            for _ in 0..tries {
+                if !first {
+                    buffer[TX_PREFIX + 1] |= 0x08;
+                }
+                first = false;
+                let total = buffer.len() as u32;
+                unsafe {
+                    core::ptr::write_volatile(
+                        descriptor as *mut Descriptor,
+                        Descriptor { w0: DESC_OWNER | DESC_EOF | total << DESC_LENGTH_SHIFT | total, buf: buffer.as_ptr() as u32, next: 0 },
+                    );
+                }
+                let ack = match frame[0] {
+                    _ if !unicast => ACK_NONE,
+                    BLOCK_ACK_REQUEST => ACK_BLOCK,
+                    _ => ACK_NORMAL,
+                };
+                let ppdu = Ppdu { length, rate, ack, aggregate: None };
+                let (done, status) = self.send_once(descriptor as u32, &ppdu, aifsn, window).await?;
+                if !unicast {
+                    return Ok(Delivery::Sent);
+                }
+                if done && status >> 12 & 0xf == 0 {
+                    let rssi = (status >> 16) as u8 as i8;
+                    return Ok(match ack {
+                        ACK_BLOCK => Delivery::BlockAcked(block_ack(rssi)),
+                        _ => Delivery::Acked { rssi },
+                    });
+                }
+                window = (window * 2 + 1).min(cw_max);
+            }
         }
         Ok(Delivery::NotAcked)
+    }
+
+    async fn transmit_aggregate(&self, frames: &[&[u8]], rate: Rate, spacing: u8) -> Result<Aggregated> {
+        let Rate::Ht { mcs, width, .. } = rate else { return Err(Error::InvalidArgument) };
+        if frames.is_empty() || frames.iter().any(|f| f.len() < MAC_HEADER || f.len() + FCS > 0xfff) {
+            return Err(Error::InvalidArgument);
+        }
+        self.check(rate)?;
+        let mut tx = self.ready().await?;
+        let wide = AGGREGATE_LIMIT[usize::from(mcs)];
+        let limit = if width == Width::Mhz40 { wide } else { wide / 2 };
+        let shortest = spacing_length(spacing, width);
+        let mut buffers: Vec<Vec<u8>> = Vec::new();
+        let mut total = 0;
+        let mut trailing = 0;
+        let mut narrow = None;
+        for frame in frames.iter().take(AGGREGATE_MAX) {
+            let psdu = (frame.len() + FCS) as u32;
+            let padded = psdu.next_multiple_of(4);
+            let delimited = (psdu + DELIMITER).next_multiple_of(4);
+            let pad = shortest.saturating_sub(delimited) / 4;
+            let subframe = DELIMITER + padded + DELIMITER * pad;
+            if total + subframe > limit && !buffers.is_empty() {
+                break;
+            }
+            if width == Width::Mhz40 && narrow.is_none() && total + subframe > wide / 2 && !buffers.is_empty() {
+                narrow = Some((buffers.len() as u32, total - trailing));
+            }
+            trailing = padded - psdu + DELIMITER * pad;
+            total += subframe;
+            let seq = u16::from_le_bytes([frame[22], frame[23]]) >> 4;
+            let mut buffer = vec![0u8; TX_PREFIX + frame.len() + FCS];
+            buffer[..4].copy_from_slice(&(psdu & 0x3fff | u32::from(seq & 0xff) << 16).to_le_bytes());
+            buffer[4] = pad as u8;
+            buffer[5] = pad as u8;
+            buffer[TX_PREFIX..TX_PREFIX + frame.len()].copy_from_slice(frame);
+            buffers.push(buffer);
+        }
+        let count = buffers.len();
+        let base = tx.descriptors.as_mut_ptr() as usize;
+        let at = |i: usize| (base + i * core::mem::size_of::<Descriptor>()) as *mut Descriptor;
+        for (i, buffer) in buffers.iter().enumerate() {
+            let size = buffer.len() as u32;
+            let last = i + 1 == count || narrow.is_some_and(|(before, _)| before as usize == i + 1);
+            let next = if i + 1 == count { 0 } else { at(i + 1) as u32 };
+            let w0 = DESC_OWNER | DESC_SOSF | if last { DESC_EOF } else { 0 } | size << DESC_LENGTH_SHIFT | size;
+            unsafe { core::ptr::write_volatile(at(i), Descriptor { w0, buf: buffer.as_ptr() as u32, next }) };
+        }
+        let layout = Layout { subframes: count as u32, narrow, spacing: shortest };
+        let ppdu = Ppdu { length: total - trailing, rate, ack: ACK_BLOCK, aggregate: Some(layout) };
+        let (aifsn, window, _) = self.contention();
+        let (done, status) = self.send_once(base as u32, &ppdu, aifsn, window).await?;
+        let sent = match narrow {
+            Some((before, _)) if status & TX_STATUS_40 == 0 => before as usize,
+            _ => count,
+        };
+        let block_ack = (done && status >> 12 & 0xf == 0).then(|| block_ack((status >> 16) as u8 as i8));
+        drop(buffers);
+        Ok(Aggregated { sent, block_ack })
     }
 
     async fn receive(&self) -> Received {
@@ -889,15 +1241,34 @@ impl Mac for Wifi {
         self.shared.stop().await
     }
 
-    async fn set_channel(&self, channel: u8) -> Result<()> {
-        if !(1..=14).contains(&channel) {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            ht: Some(HtCapabilities {
+                width_40: true,
+                short_gi_20: true,
+                short_gi_40: true,
+                rx_stbc: true,
+                max_ampdu_exponent: 0,
+                min_mpdu_spacing: 0,
+                rx_block_acks: RX_BA_SLOTS as u8,
+            }),
+        }
+    }
+
+    async fn set_channel(&self, channel: u8, secondary: Secondary) -> Result<()> {
+        let fits = match secondary {
+            Secondary::None => (1..=14).contains(&channel),
+            Secondary::Above => (1..=9).contains(&channel),
+            Secondary::Below => (5..=13).contains(&channel),
+        };
+        if !fits {
             return Err(Error::InvalidArgument);
         }
         let state = self.shared.state.lock_async().await;
         if !state.started {
             return Err(Error::Unsupported);
         }
-        self.shared.retune(channel);
+        self.shared.retune(channel, secondary);
         Ok(())
     }
 
@@ -920,8 +1291,20 @@ impl Mac for Wifi {
         self.shared.set_awake(awake).await
     }
 
-    async fn transmit(&self, frame: &[u8], rate: Rate, retries: u8) -> Result<Delivery> {
-        self.shared.transmit(frame, rate, retries).await
+    async fn transmit(&self, frame: &[u8], attempts: &[(Rate, u8)]) -> Result<Delivery> {
+        self.shared.transmit(frame, attempts).await
+    }
+
+    async fn transmit_aggregate(&self, frames: &[&[u8]], rate: Rate, spacing: u8) -> Result<Aggregated> {
+        self.shared.transmit_aggregate(frames, rate, spacing).await
+    }
+
+    fn add_rx_block_ack(&self, peer: [u8; 6], tid: u8, start: u16) -> Result<()> {
+        self.shared.add_rx_block_ack(peer, tid, start)
+    }
+
+    fn remove_rx_block_ack(&self, peer: [u8; 6], tid: u8) {
+        self.shared.remove_rx_block_ack(peer, tid)
     }
 
     async fn receive(&self) -> Received {

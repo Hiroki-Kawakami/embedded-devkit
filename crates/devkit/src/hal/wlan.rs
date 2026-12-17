@@ -9,9 +9,9 @@ use core::future::Future;
 use super::Result;
 use crate::time::Instant;
 
-/// The legacy rates of 2.4 GHz: DSSS/CCK, then OFDM.
+/// The non-HT rates of 2.4 GHz: DSSS/CCK, then OFDM.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Rate {
+pub enum LegacyRate {
     Mbps1,
     Mbps2,
     Mbps5_5,
@@ -26,7 +26,7 @@ pub enum Rate {
     Mbps54,
 }
 
-impl Rate {
+impl LegacyRate {
     /// In units of 500 kb/s, as in the Supported Rates element.
     pub const fn units(self) -> u8 {
         match self {
@@ -68,6 +68,72 @@ impl Rate {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Width {
+    Mhz20,
+    Mhz40,
+}
+
+/// How a PPDU is modulated.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rate {
+    Legacy(LegacyRate),
+    /// One spatial stream: MCS 0 to 7.
+    Ht { mcs: u8, width: Width, short_gi: bool },
+}
+
+impl From<LegacyRate> for Rate {
+    fn from(rate: LegacyRate) -> Self {
+        Self::Legacy(rate)
+    }
+}
+
+/// Where the secondary 20 MHz channel of a 40 MHz one is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Secondary {
+    None,
+    Above,
+    Below,
+}
+
+/// What the MAC can do of IEEE 802.11n.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct HtCapabilities {
+    pub width_40: bool,
+    pub short_gi_20: bool,
+    pub short_gi_40: bool,
+    pub rx_stbc: bool,
+    /// The Maximum A-MPDU Length Exponent that it receives.
+    pub max_ampdu_exponent: u8,
+    /// The Minimum MPDU Start Spacing code that it needs.
+    pub min_mpdu_spacing: u8,
+    /// Block Ack agreements as recipient, at most.
+    pub rx_block_acks: u8,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Capabilities {
+    pub ht: Option<HtCapabilities>,
+}
+
+/// The answer to an A-MPDU.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BlockAck {
+    /// Of the first sequence number in the bitmap.
+    pub start: u16,
+    /// Bit n acknowledges sequence number `start + n`.
+    pub bitmap: u64,
+    pub rssi: i8,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Aggregated {
+    /// The first this many frames were sent; the rest are left out.
+    pub sent: usize,
+    /// `None` if no Block Ack came.
+    pub block_ack: Option<BlockAck>,
+}
+
 /// Which frames are received.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Filter {
@@ -88,6 +154,10 @@ pub struct Received {
     pub channel: u8,
     /// When its first bit came in.
     pub at: Instant,
+    /// `None` for a modulation that `Rate` does not have.
+    pub rate: Option<Rate>,
+    /// It came in an A-MPDU.
+    pub aggregated: bool,
 }
 
 /// How a transmission contends for the medium.
@@ -106,6 +176,8 @@ pub enum Delivery {
     Sent,
     /// With the signal strength of the acknowledgement.
     Acked { rssi: i8 },
+    /// What answered a Block Ack Request.
+    BlockAcked(BlockAck),
     NotAcked,
 }
 
@@ -116,13 +188,16 @@ pub trait Mac: Send + Sync + 'static {
     /// Of the station.
     fn address(&self) -> [u8; 6];
 
+    fn capabilities(&self) -> Capabilities;
+
     /// Powers the radio on, on channel 1, with the filter `Off`.
     fn start(&self) -> impl Future<Output = Result<()>> + Send;
 
     fn stop(&self) -> impl Future<Output = ()> + Send;
 
-    /// 1 to 14, with 20 MHz.
-    fn set_channel(&self, channel: u8) -> impl Future<Output = Result<()>> + Send;
+    /// The primary channel, 1 to 14. `InvalidArgument` for a secondary one
+    /// outside the band, or without 40 MHz.
+    fn set_channel(&self, channel: u8, secondary: Secondary) -> impl Future<Output = Result<()>> + Send;
 
     fn set_filter(&self, filter: Filter);
 
@@ -139,9 +214,24 @@ pub trait Mac: Send + Sync + 'static {
     fn set_awake(&self, awake: bool) -> impl Future<Output = Result<()>> + Send;
 
     /// Sends the MPDU, from its header, without the FCS. The duration field
-    /// is the hardware's. A frame to a unicast address is sent again, with
-    /// the Retry bit, up to `retries` times until it is acknowledged.
-    fn transmit(&self, frame: &[u8], rate: Rate, retries: u8) -> impl Future<Output = Result<Delivery>> + Send;
+    /// is the hardware's. A frame to a unicast address goes at each rate of
+    /// `attempts` that many times, with the Retry bit after the first, until
+    /// it is acknowledged, or for a Block Ack Request, answered with a Block
+    /// Ack; a group frame goes once, at the first.
+    fn transmit(&self, frame: &[u8], attempts: &[(Rate, u8)]) -> impl Future<Output = Result<Delivery>> + Send;
+
+    /// Sends QoS Data MPDUs of one TID to one receiver as an A-MPDU, once, at
+    /// an HT `rate`, with `spacing` as the receiver's Minimum MPDU Start
+    /// Spacing code. Sends as many from the first as the hardware takes in
+    /// one PPDU.
+    fn transmit_aggregate(&self, frames: &[&[u8]], rate: Rate, spacing: u8) -> impl Future<Output = Result<Aggregated>> + Send;
+
+    /// Answers A-MPDUs and Block Ack Requests of `tid` from `peer` with a
+    /// Block Ack, from `start`. `InUse` when there are as many as
+    /// `rx_block_acks`.
+    fn add_rx_block_ack(&self, peer: [u8; 6], tid: u8, start: u16) -> Result<()>;
+
+    fn remove_rx_block_ack(&self, peer: [u8; 6], tid: u8);
 
     /// The next frame. Those that came while none was awaited are kept, up to
     /// a few.

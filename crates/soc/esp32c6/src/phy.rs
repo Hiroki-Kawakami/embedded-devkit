@@ -82,16 +82,23 @@ pub(crate) fn disable() {
     modem::disable(Module::Phy);
 }
 
-pub(crate) fn set_channel(channel: u8) {
+/// `above` is `None` for 20 MHz, else where the secondary channel is.
+pub(crate) fn set_channel(channel: u8, above: Option<bool>) {
     let mhz = if channel == 14 { 2484 } else { 2407 + 5 * u32::from(channel) };
-    unsafe { phy_change_channel(mhz, 1, 0, 0) };
+    let (mhz, bandwidth) = match above {
+        None => (mhz, 0),
+        Some(true) => (mhz + 10, 2),
+        Some(false) => (mhz - 10, 3),
+    };
+    unsafe { phy_change_channel(mhz, 1, 0, bandwidth) };
 }
 
-/// In dBm, of a rate by the code that the MAC takes, once enabled.
-pub(crate) fn max_power(rate: u8) -> i8 {
+/// In dBm, of a rate by the code that the MAC takes, once enabled: at 20 MHz,
+/// then at 40 MHz.
+pub(crate) fn max_power(rate: u8) -> [i8; 2] {
     let mut power = [0; 2];
     unsafe { phy_get_max_pwr(rate, &mut power) };
-    power[0]
+    power
 }
 
 pub(crate) fn track() {

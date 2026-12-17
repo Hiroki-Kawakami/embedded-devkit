@@ -6,7 +6,10 @@
 use alloc::vec::Vec;
 
 use devkit::device::wireless::wifi::{Country, Security};
-use devkit::hal::wlan::{Contention, Rate};
+use devkit::hal::wlan::{Contention, HtCapabilities, LegacyRate, Secondary};
+use devkit::time::{Duration, Instant};
+
+use crate::block_ack::{self, Reorder, TxBlockAck};
 
 use crate::frame::{self, Bss};
 use crate::regulatory::{self, Rules};
@@ -46,9 +49,10 @@ fn beacon_fields() {
     assert_eq!(bss.security(), Security::Wpa3Personal);
     let (rates, basic) = bss.common_rates();
     assert_eq!(rates.len(), 12);
-    assert_eq!(rates[0], Rate::Mbps1);
-    assert_eq!(*rates.last().unwrap(), Rate::Mbps54);
-    assert_eq!(basic, Rate::Mbps1);
+    assert_eq!(rates[0], LegacyRate::Mbps1);
+    assert_eq!(*rates.last().unwrap(), LegacyRate::Mbps54);
+    assert_eq!(basic, LegacyRate::Mbps1);
+    assert_eq!(bss.ht, None);
 }
 
 #[test]
@@ -79,6 +83,9 @@ fn bss(rsn: Option<&str>, wpa: Option<&str>, capability: u16) -> Bss {
         country: None,
         wmm: false,
         best_effort: None,
+        ht: None,
+        obss_scan_interval: None,
+        forbids_40: false,
     }
 }
 
@@ -90,7 +97,7 @@ fn wmm() {
     let network = frame::parse_bss(&beacon(&e, frame::CAP_ESS), -40, 1).unwrap();
     assert!(network.wmm);
     assert_eq!(network.best_effort, Some(Contention { aifsn: 3, cw_min: 15, cw_max: 1023 }));
-    let request = frame::assoc_request(STA, &network, 1, &[]);
+    let request = frame::assoc_request(STA, &network, 1, &[], &[]);
     assert!(request.ends_with(&hex("dd07 0050f2 02 00 01 00")));
     let data = frame::data_header(STA, AP, frame::BROADCAST, 5, true);
     assert_eq!(frame::kind(&data), frame::QOS_DATA);
@@ -98,7 +105,7 @@ fn wmm() {
     let null = frame::null(STA, AP, 6, true, true);
     assert_eq!((frame::kind(&null), frame::flags(&null), null.len()), (frame::QOS_NULL, frame::TO_DS | frame::POWER_MANAGEMENT, 26));
     let legacy = bss(None, None, frame::CAP_ESS);
-    assert!(!frame::assoc_request(STA, &legacy, 1, &[]).windows(4).any(|w| w == [0x00, 0x50, 0xf2, 0x02]));
+    assert!(!frame::assoc_request(STA, &legacy, 1, &[], &[]).windows(4).any(|w| w == [0x00, 0x50, 0xf2, 0x02]));
 }
 
 #[test]
@@ -143,10 +150,129 @@ fn auth_and_assoc() {
     let mut reply = frame::header(frame::ASSOC_RESPONSE, 0, STA, AP, AP, 2);
     reply.extend_from_slice(&[0x11, 0x04, 0, 0, 0x05, 0xc0]);
     assert_eq!(frame::parse_assoc_response(&reply), Some((0, 5)));
-    let request = frame::assoc_request(STA, &bss(None, None, frame::CAP_ESS), 3, &[0xdd, 0]);
+    let request = frame::assoc_request(STA, &bss(None, None, frame::CAP_ESS), 3, &[0xdd, 0], &[]);
     assert_eq!(frame::addr(&request, 0), Some(AP));
     let ids: Vec<u8> = frame::elements(&request[frame::HEADER + 4..]).map(|(id, _)| id).collect();
     assert_eq!(ids, [frame::EID_SSID, frame::EID_RATES, frame::EID_EXT_RATES, frame::EID_VENDOR]);
+}
+
+const OWN_HT: HtCapabilities = HtCapabilities {
+    width_40: true,
+    short_gi_20: true,
+    short_gi_40: true,
+    rx_stbc: true,
+    max_ampdu_exponent: 0,
+    min_mpdu_spacing: 0,
+    rx_block_acks: 4,
+};
+
+#[test]
+fn ht_elements() {
+    let narrow = frame::ht_capabilities(&OWN_HT, false);
+    assert_eq!((narrow[0], narrow[1]), (frame::EID_HT_CAPABILITIES, 26));
+    assert_eq!(u16::from_le_bytes([narrow[2], narrow[3]]), 0x112c);
+    assert_eq!((narrow[5], narrow[17]), (0xff, 1));
+    let wide = frame::ht_capabilities(&OWN_HT, true);
+    assert_eq!(u16::from_le_bytes([wide[2], wide[3]]), 0x116e);
+    assert_eq!(frame::extended_capabilities(true), [frame::EID_EXT_CAPABILITIES, 1, 1]);
+
+    let mut e = Vec::new();
+    frame::element(&mut e, frame::EID_HT_CAPABILITIES, &hex("ef19 1b ffff0000 000000000000000000000000 0000 00000000 00"));
+    frame::element(&mut e, frame::EID_HT_OPERATION, &hex("06 05 0000 0000 0000000000000000000000000000"));
+    frame::element(&mut e, frame::EID_OBSS_SCAN, &hex("1400 0a00 2c01 c800 1400 0500 1900"));
+    let f = beacon(&e, frame::CAP_ESS);
+    let ht = frame::parse_bss(&f, 0, 6).unwrap().ht.unwrap();
+    assert_eq!((ht.secondary, ht.mcs, ht.spacing(), ht.max_ampdu()), (Secondary::Above, 0xff, 6, 65535));
+    assert!(ht.short_gi(false) && ht.short_gi(true));
+    assert_eq!(frame::parse_bss(&f, 0, 6).unwrap().obss_scan_interval, Some(300));
+    assert_eq!(frame::ht_secondary(&f), Some(Secondary::Above));
+    assert!(!frame::forbids_40(&f));
+
+    let mut e = Vec::new();
+    frame::element(&mut e, frame::EID_HT_CAPABILITIES, &hex("2c40 00 ff000000 000000000000000000000000 0000 00000000 00"));
+    frame::element(&mut e, frame::EID_HT_OPERATION, &hex("0b 07 0000 0000 0000000000000000000000000000"));
+    let f = beacon(&e, frame::CAP_ESS);
+    assert_eq!(frame::parse_bss(&f, 0, 11).unwrap().ht.unwrap().secondary, Secondary::Below);
+    assert!(frame::forbids_40(&f));
+
+    let jp = regulatory::of(*b"JP").unwrap();
+    let us = regulatory::of(*b"US").unwrap();
+    assert!(regulatory::allows_40(jp, 9, Secondary::Above));
+    assert!(!regulatory::allows_40(us, 9, Secondary::Above));
+    assert!(regulatory::allows_40(us, 7, Secondary::Above));
+    assert!(!regulatory::allows_40(jp, 4, Secondary::Below));
+    assert!(!regulatory::allows_40(jp, 6, Secondary::None));
+}
+
+#[test]
+fn block_ack_frames() {
+    let parameters = frame::block_ack_parameters(5, 64);
+    assert_eq!(parameters, 0x1016);
+    assert_eq!(frame::parse_block_ack_parameters(parameters), (5, 64));
+    assert_eq!(frame::block_ack_action(frame::ADDBA_REQUEST, 9, &[parameters, 0, 0x0120]), hex("0300 09 1610 0000 2001"));
+    assert_eq!(frame::block_ack_action(frame::DELBA, 0, &[0x5000, 37]), hex("0302 0050 2500"));
+    let bar = frame::block_ack_request(STA, AP, 3, 0x123);
+    assert_eq!(bar.len(), 20);
+    assert_eq!(frame::kind(&bar), frame::BLOCK_ACK_REQUEST);
+    assert_eq!(frame::parse_block_ack_request(&bar), Some((STA, 3, 0x123)));
+    assert_eq!(frame::coexistence(true, &[1, 11]), hex("0400 4801 04 4903 51 01 0b"));
+    assert_eq!(frame::coexistence(false, &[]), hex("0400 4801 00"));
+}
+
+#[test]
+fn msdus() {
+    let a = [0x02, 0, 0, 0, 0, 1];
+    let b = [0x02, 0, 0, 0, 0, 2];
+    let mut body = Vec::new();
+    body.extend_from_slice(&a);
+    body.extend_from_slice(&b);
+    body.extend_from_slice(&9u16.to_be_bytes());
+    body.extend_from_slice(&hex("aaaa03 000000 0800 ff"));
+    body.push(0);
+    body.extend_from_slice(&b);
+    body.extend_from_slice(&a);
+    body.extend_from_slice(&10u16.to_be_bytes());
+    body.extend_from_slice(&hex("aaaa03 000000 0806 eeee"));
+    let msdus: Vec<_> = frame::msdus(&body).collect();
+    assert_eq!(msdus.len(), 2);
+    assert_eq!((msdus[0].0, msdus[0].1, msdus[0].2.len()), (a, b, 9));
+    assert_eq!(frame::payload(msdus[1].2, 0), Some((0x0806, &[0xee, 0xee][..])));
+}
+
+#[test]
+fn reorder() {
+    let t = Instant::now();
+    let mut r = Reorder::new(10, 4);
+    assert_eq!(r.receive(10, t, 10, false), [10]);
+    assert_eq!(r.receive(12, t, 12, false), Vec::<u16>::new());
+    assert_eq!(r.receive(12, t, 12, false), Vec::<u16>::new());
+    assert_eq!(r.receive(11, t, 11, false), [11, 12]);
+    assert_eq!(r.receive(14, t, 14, true), Vec::<u16>::new());
+    assert_eq!(r.receive(9, t, 9, true), Vec::<u16>::new());
+    assert_eq!(r.receive(18, t, 18, true), [14]);
+    assert_eq!(r.move_to(17), Vec::<u16>::new());
+    assert_eq!(r.receive(17, t, 17, true), [17, 18]);
+    assert_eq!(r.receive(21, t, 21, true), Vec::<u16>::new());
+    assert_eq!(r.deadline(block_ack::RX_AGE), Some(t + block_ack::RX_AGE));
+    assert_eq!(r.expire(t + Duration::from_millis(100), block_ack::RX_AGE), Vec::<u16>::new());
+    assert_eq!(r.expire(t + block_ack::RX_AGE, block_ack::RX_AGE), [21]);
+    assert_eq!(r.receive(22, t, 22, true), [22]);
+
+    let mut wrap = Reorder::new(4095, 6);
+    assert_eq!(wrap.receive(0, t, 0, false), Vec::<u16>::new());
+    assert_eq!(wrap.receive(4095, t, 4095, false), [4095, 0]);
+    let mut fresh = Reorder::new(100, 6);
+    assert_eq!(fresh.receive(50, t, 50, false), [50]);
+    assert_eq!(fresh.receive(51, t, 51, false), [51]);
+
+    assert!(block_ack::acknowledges(4090, 1 << 10, 4));
+    assert!(!block_ack::acknowledges(4090, 1 << 10, 5));
+    assert!(!block_ack::acknowledges(10, u64::MAX, 9));
+    assert!(TxBlockAck::Idle.due(t));
+    assert!(!TxBlockAck::Requested { token: 1, at: t, tries: 1 }.due(t + Duration::from_millis(500)));
+    assert!(TxBlockAck::Requested { token: 1, at: t, tries: 1 }.due(t + Duration::from_secs(1)));
+    assert!(!TxBlockAck::Requested { token: 1, at: t, tries: 3 }.due(t + Duration::from_secs(5)));
+    assert!(!TxBlockAck::Refused.due(t));
 }
 
 #[test]

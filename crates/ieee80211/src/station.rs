@@ -12,14 +12,17 @@ use core::future::Future;
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use devkit::device::netif::{Frame, Frames, TransmitError};
-use devkit::device::wireless::wifi::{self, Auth, Country, DisconnectReason, Events, PowerSave, ScanRecord, StationConfig};
+use devkit::device::wireless::wifi::{
+    self, Auth, Bandwidth, Country, DisconnectReason, Events, PowerSave, ScanRecord, StationConfig,
+};
 use devkit::executor::{Spawner, sleep, timeout};
-use devkit::thread;
-use devkit::hal::wlan::{Delivery, Filter, Mac, Rate, Received};
+use devkit::hal::wlan::{BlockAck, Delivery, Filter, LegacyRate, Mac, Rate, Received, Secondary, Width};
 use devkit::sync::{Mutex, OnceLock, Receiver, Sender, Signal, channel};
+use devkit::thread;
 use devkit::time::{Duration, Instant};
 use devkit_supplicant::{Action, Akm, Cipher, Handshake, Network, Proto, Sae, SaeCommit, ccmp};
 
+use crate::block_ack::{self, Reorder, TxBlockAck};
 use crate::frame::{self, Bss};
 use crate::regulatory::{self, Rules};
 use crate::tkip;
@@ -35,8 +38,22 @@ const BEACON_LOSS: Duration = Duration::from_secs(10);
 const WATCH: Duration = Duration::from_secs(1);
 const QUEUE: usize = 16;
 const THREAD_STACK: usize = devkit_config::ieee80211::STACK_SIZE as usize;
-const RETRIES: u8 = 7;
+const TRANSMISSIONS: u8 = 8;
+const TRIES_AT_RATE: u8 = 2;
+const TRIES_LOWER: u8 = 2;
+const TRIES_ROBUST: u8 = 4;
 const RATE_UP_AFTER: u32 = 20;
+const FIRST_MCS: u8 = 3;
+const AGGREGATE_TRIES: u8 = 8;
+/// Of the frames that a Block Ack answers, the share below which the rate
+/// goes down, in percent.
+const AGGREGATE_RATE_DOWN: usize = 50;
+const COEXISTENCE_INTERVAL: u16 = 120;
+/// Replay counters after those of the TIDs: of data without QoS, and of
+/// robust management frames.
+const REPLAY_DATA: usize = 16;
+const REPLAY_MANAGEMENT: usize = 17;
+const REPLAY_COUNTERS: usize = 18;
 /// Awake after a frame is sent or received, for what may follow.
 const ACTIVE: Duration = Duration::from_millis(100);
 /// Awake after a DTIM beacon that announces group frames.
@@ -50,7 +67,7 @@ const BEACON_WAIT: Duration = Duration::from_millis(30);
 const IDLE_CHECK: Duration = Duration::from_secs(1);
 const RETRY: Duration = Duration::from_millis(50);
 const MAX_LISTEN_BEACONS: u64 = 3;
-const FIRST_DATA_RATE: Rate = Rate::Mbps24;
+const FIRST_DATA_RATE: LegacyRate = LegacyRate::Mbps24;
 const STATUS_SAE_TOKEN: u16 = 76;
 const REASON_LEAVING: u16 = 3;
 const REASON_PREV_AUTH_INVALID: u16 = 2;
@@ -58,8 +75,37 @@ const REASON_4WAY_TIMEOUT: u16 = 15;
 
 struct Outgoing {
     frame: Vec<u8>,
-    data: bool,
-    eapol: bool,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Data,
+    Eapol,
+    Management,
+    /// Agreeing to a Block Ack agreement of this TID, which ends if it is not
+    /// acknowledged.
+    AddbaResponse(u8),
+}
+
+#[derive(Clone, Copy)]
+struct HtLink {
+    width: Width,
+    secondary: Secondary,
+    /// We offered 40 MHz, and take part in 20/40 BSS coexistence.
+    wide: bool,
+    /// Both sides have it, at 20 and at 40 MHz.
+    short_gi: [bool; 2],
+    /// Of the AP.
+    mcs: u8,
+    spacing: u8,
+    max_ampdu: u32,
+}
+
+impl HtLink {
+    fn short_gi(&self) -> bool {
+        self.short_gi[usize::from(self.width == Width::Mhz40)]
+    }
 }
 
 struct GroupKey {
@@ -75,15 +121,26 @@ struct Link {
     network: Option<Network>,
     handshake: Option<Handshake>,
     pairwise: Option<(Cipher, Vec<u8>)>,
-    /// Of each TID, then of frames without QoS.
-    rx_pn: [Option<[u8; 6]>; 17],
+    /// Of each TID, then `REPLAY_DATA` and `REPLAY_MANAGEMENT`.
+    rx_pn: [Option<[u8; 6]>; REPLAY_COUNTERS],
     tx_pn: u64,
     groups: [Option<GroupKey>; 4],
     igtk: Option<([u8; 16], [u8; 6])>,
-    rates: Vec<Rate>,
+    rates: Vec<LegacyRate>,
+    basic: LegacyRate,
+    ht: Option<HtLink>,
+    /// Data rates, slowest first.
+    ladder: Vec<Rate>,
     rate: usize,
-    basic: Rate,
     acked: u32,
+    /// Of QoS Data of TID 0.
+    tid_seq: u16,
+    /// As recipient, by TID.
+    rx_block_acks: [Option<Reorder<Plain>>; 8],
+    /// As originator, of TID 0.
+    tx_block_ack: TxBlockAck,
+    token: u8,
+    next_coexistence: Instant,
     last_beacon: Instant,
     rssi: i8,
     aid: u16,
@@ -165,19 +222,111 @@ impl Link {
             key.next_pn = increment(pn);
             return Some(plain);
         }
+        let plain = self.decrypt(frame, header_len)?;
+        self.accept(&plain).then_some(plain.frame)
+    }
+
+    /// A unicast frame, whose PN `accept` checks once it is in order.
+    fn decrypt(&self, frame: &[u8], header_len: usize) -> Option<Plain> {
         let (cipher, key) = self.pairwise.as_ref()?;
         let (plain, pn) = decrypt(*cipher, key, frame, header_len, true)?;
-        let counter = if frame::kind(frame) & 0x80 != 0 { usize::from(frame[header_len - 2] & 0x0f) } else { 16 };
+        let counter = match frame::kind(frame) {
+            kind if frame::is_qos_data(kind) => usize::from(frame[header_len - 2] & frame::QOS_TID),
+            frame::DATA => REPLAY_DATA,
+            _ => REPLAY_MANAGEMENT,
+        };
+        Some(Plain { frame: plain, header_len, pn: Some((pn, counter)), protected: true })
+    }
+
+    fn accept(&mut self, plain: &Plain) -> bool {
+        let Some((pn, counter)) = plain.pn else { return true };
         if self.rx_pn[counter].is_some_and(|last| pn <= last) {
-            return None;
+            return false;
         }
         self.rx_pn[counter] = Some(pn);
-        Some(plain)
+        true
+    }
+
+    fn robust_rate(&self) -> LegacyRate {
+        self.rates.iter().find(|r| r.is_ofdm()).copied().unwrap_or(self.basic)
     }
 
     fn data_rate(&self) -> Rate {
-        self.rates.get(self.rate).copied().unwrap_or(self.basic)
+        self.ladder.get(self.rate).copied().unwrap_or(Rate::Legacy(self.basic))
     }
+
+    fn attempts(&self) -> [(Rate, u8); 3] {
+        let lower = self.ladder.get(self.rate.saturating_sub(1)).copied().unwrap_or(self.data_rate());
+        [(self.data_rate(), TRIES_AT_RATE), (lower, TRIES_LOWER), (Rate::Legacy(self.robust_rate()), TRIES_ROBUST)]
+    }
+
+    fn rate_up(&mut self, acked: u32) {
+        self.acked += acked;
+        if self.acked >= RATE_UP_AFTER && self.rate + 1 < self.ladder.len() {
+            self.rate += 1;
+            self.acked = 0;
+        }
+    }
+
+    fn rate_down(&mut self) {
+        self.acked = 0;
+        self.rate = self.rate.saturating_sub(1);
+    }
+
+    fn set_ladder(&mut self) {
+        let current = self.data_rate();
+        self.ladder = ladder(&self.rates, self.ht);
+        let first = match self.ht {
+            Some(_) => self.ladder.iter().rposition(|r| matches!(r, Rate::Ht { mcs, .. } if *mcs <= FIRST_MCS)),
+            None => self.rates.iter().rposition(|r| r.units() <= FIRST_DATA_RATE.units()),
+        };
+        self.rate = self.ladder.iter().position(|&r| same_step(r, current)).or(first).unwrap_or(0);
+    }
+
+    fn next_tid_seq(&mut self) -> u16 {
+        let seq = self.tid_seq;
+        self.tid_seq = (seq + 1) & 0xfff;
+        seq
+    }
+
+    fn next_token(&mut self) -> u8 {
+        self.token = self.token.wrapping_add(1).max(1);
+        self.token
+    }
+}
+
+/// Data from the AP as plaintext, before its PN is checked.
+struct Plain {
+    frame: Vec<u8>,
+    header_len: usize,
+    pn: Option<([u8; 6], usize)>,
+    protected: bool,
+}
+
+fn once(rate: LegacyRate) -> [(Rate, u8); 1] {
+    [(Rate::Legacy(rate), TRANSMISSIONS)]
+}
+
+fn seq_of(frame: &[u8]) -> u16 {
+    frame.get(22..24).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) >> 4)
+}
+
+fn same_step(a: Rate, b: Rate) -> bool {
+    match (a, b) {
+        (Rate::Ht { mcs: x, .. }, Rate::Ht { mcs: y, .. }) => x == y,
+        _ => a == b,
+    }
+}
+
+fn ladder(rates: &[LegacyRate], ht: Option<HtLink>) -> Vec<Rate> {
+    let ladder: Vec<Rate> = match ht {
+        Some(ht) => (0..8u8)
+            .filter(|mcs| ht.mcs & 1 << mcs != 0)
+            .map(|mcs| Rate::Ht { mcs, width: ht.width, short_gi: mcs == 7 && ht.short_gi() })
+            .collect(),
+        None => Vec::new(),
+    };
+    if ladder.is_empty() { rates.iter().map(|&r| Rate::Legacy(r)).collect() } else { ladder }
 }
 
 fn decrypt(cipher: Cipher, key: &[u8], frame: &[u8], header_len: usize, pairwise: bool) -> Option<(Vec<u8>, [u8; 6])> {
@@ -216,6 +365,8 @@ pub(crate) struct Inner<M> {
     worker: Mutex<Option<Spawner>>,
     power_save: Mutex<PowerSave>,
     country: Mutex<Country>,
+    bandwidth: Mutex<Bandwidth>,
+    scanning: Mutex<()>,
     started: AtomicBool,
     blocked: AtomicBool,
     asleep: AtomicBool,
@@ -223,6 +374,7 @@ pub(crate) struct Inner<M> {
     busy: AtomicU32,
     power: Signal<()>,
     tim: Signal<frame::Tim>,
+    joined: Signal<()>,
 }
 
 impl<M: Mac> Inner<M> {
@@ -247,12 +399,15 @@ impl<M: Mac> Inner<M> {
             worker: Mutex::new(None),
             power_save: Mutex::new(PowerSave::default()),
             country: Mutex::new(Country::AUTO),
+            bandwidth: Mutex::new(Bandwidth::Mhz20),
+            scanning: Mutex::new(()),
             started: AtomicBool::new(false),
             blocked: AtomicBool::new(false),
             asleep: AtomicBool::new(false),
             busy: AtomicU32::new(0),
             power: Signal::new(),
             tim: Signal::new(),
+            joined: Signal::new(),
         })
     }
 
@@ -302,6 +457,7 @@ impl<M: Mac> Inner<M> {
                 worker.spawn(self.clone().receive_task());
                 worker.spawn(self.clone().transmit_task(queue_rx));
                 worker.spawn(self.clone().power_task());
+                worker.spawn(self.clone().coexistence_task());
                 *self.worker.lock() = Some(worker.clone());
                 worker
             }
@@ -362,7 +518,7 @@ impl<M: Mac> Inner<M> {
     async fn send_null(&self, doze: bool) -> bool {
         let null = self.link.lock().as_ref().map(|l| (frame::null(self.own(), l.bss.bssid, self.next_seq(), doze, l.qos), l.basic));
         let Some((null, rate)) = null else { return false };
-        matches!(self.send(&null, rate).await, Ok(Delivery::Acked { .. }))
+        matches!(self.send(&null, &once(rate)).await, Ok(Delivery::Acked { .. }))
     }
 
     async fn power_task(self: Arc<Self>) {
@@ -479,6 +635,48 @@ impl<M: Mac> Inner<M> {
         Duration::ZERO
     }
 
+    async fn coexistence_task(self: Arc<Self>) {
+        loop {
+            let due = self.link.lock().as_ref().filter(|l| l.connected && l.ht.is_some_and(|ht| ht.wide)).map(|l| l.next_coexistence);
+            let Some(due) = due else {
+                self.joined.wait_async().await;
+                continue;
+            };
+            let now = Instant::now();
+            if now < due {
+                let _ = timeout(due - now, self.joined.wait_async()).await;
+                continue;
+            }
+            if let Some(l) = self.link.lock().as_mut() {
+                let interval = l.bss.obss_scan_interval.unwrap_or(COEXISTENCE_INTERVAL).max(1);
+                l.next_coexistence = now + Duration::from_secs(interval.into());
+            }
+            self.busy.fetch_add(1, Ordering::AcqRel);
+            if self.send_null(true).await
+                && let Some(l) = self.link.lock().as_mut()
+            {
+                l.dozing = true;
+            }
+            let found = self.scan_bss(&[]).await;
+            self.busy.fetch_sub(1, Ordering::AcqRel);
+            self.power.signal(());
+            let Ok(found) = found else { continue };
+            let mut channels: Vec<u8> = found.iter().filter(|b| b.ht.is_none()).map(|b| b.channel).collect();
+            channels.sort_unstable();
+            channels.dedup();
+            let intolerant = found.iter().any(|b| b.forbids_40);
+            if channels.is_empty() && !intolerant {
+                continue;
+            }
+            let report = {
+                let mut link = self.link.lock();
+                let Some(l) = link.as_mut().filter(|l| l.connected) else { continue };
+                self.management(l, &frame::coexistence(intolerant, &channels))
+            };
+            let _ = self.queue.try_send(Outgoing { frame: report, kind: Kind::Management });
+        }
+    }
+
     pub fn set_country(&self, country: Country) -> wifi::Result<()> {
         if country != Country::AUTO && regulatory::of(country.0).is_none() {
             return Err(wifi::Error::InvalidArgument);
@@ -491,6 +689,10 @@ impl<M: Mac> Inner<M> {
         regulatory::select(*self.country.lock(), bss.and_then(|bss| bss.country))
     }
 
+    pub fn set_bandwidth(&self, bandwidth: Bandwidth) {
+        *self.bandwidth.lock() = bandwidth;
+    }
+
     pub fn rssi(&self) -> wifi::Result<i8> {
         self.link.lock().as_ref().filter(|l| l.connected).map(|l| l.rssi).ok_or(wifi::Error::NotConnected)
     }
@@ -498,35 +700,47 @@ impl<M: Mac> Inner<M> {
     /// Wakes the radio for it. A frame without the Power Management bit tells
     /// the AP that we are awake. Without QoS, a station that dozes sends with
     /// the bit and keeps dozing.
-    async fn send(&self, frame: &[u8], rate: Rate) -> wifi::Result<Delivery> {
+    async fn send(&self, frame: &[u8], attempts: &[(Rate, u8)]) -> wifi::Result<Delivery> {
         let (delivery, dozing) = {
             let _radio = self.radio.lock_async().await;
             self.wake(true).await;
             if self.keeps_dozing(frame) {
                 let mut f = frame.to_vec();
                 f[1] |= frame::POWER_MANAGEMENT;
-                (self.mac.transmit(&f, rate, RETRIES).await?, true)
+                (self.mac.transmit(&f, attempts).await?, true)
             } else {
-                (self.mac.transmit(frame, rate, RETRIES).await?, false)
+                (self.mac.transmit(frame, attempts).await?, false)
             }
         };
+        let data = matches!(frame::kind(frame), frame::DATA | frame::QOS_DATA);
+        self.sent(matches!(delivery, Delivery::Acked { .. }) && data, dozing, frame::flags(frame) & frame::POWER_MANAGEMENT != 0);
+        Ok(delivery)
+    }
+
+    fn sent(&self, data_acked: bool, dozing: bool, doze_bit: bool) {
         if let Some(l) = self.link.lock().as_mut().filter(|l| l.connected) {
             // Some APs check on a station in power save only right after a
             // frame that leaves it there, so data does not put that off.
-            if matches!(delivery, Delivery::Acked { .. })
-                && matches!(frame::kind(frame), frame::DATA | frame::QOS_DATA)
-                && *self.power_save.lock() == PowerSave::None
-            {
+            if data_acked && *self.power_save.lock() == PowerSave::None {
                 l.keep_alive = Instant::now() + KEEP_ALIVE;
             }
             if dozing {
                 l.listen_until = Instant::now() + LISTEN_AFTER_SEND;
                 self.power.signal(());
-            } else if frame::flags(frame) & frame::POWER_MANAGEMENT == 0 {
+            } else if !doze_bit {
                 self.active(l, true);
             }
         }
-        Ok(delivery)
+    }
+
+    async fn send_aggregate(&self, frames: &[&[u8]], rate: Rate, spacing: u8) -> wifi::Result<devkit::hal::wlan::Aggregated> {
+        let aggregated = {
+            let _radio = self.radio.lock_async().await;
+            self.wake(true).await;
+            self.mac.transmit_aggregate(frames, rate, spacing).await?
+        };
+        self.sent(aggregated.block_ack.is_some_and(|ba| ba.bitmap != 0), false, false);
+        Ok(aggregated)
     }
 
     fn keeps_dozing(&self, frame: &[u8]) -> bool {
@@ -536,10 +750,10 @@ impl<M: Mac> Inner<M> {
     }
 
     async fn settle(&self) {
-        let bss = self.link.lock().as_ref().map(|l| (l.bss.channel, l.bss.bssid));
+        let bss = self.link.lock().as_ref().map(|l| (l.bss.channel, l.ht.map_or(Secondary::None, |ht| ht.secondary), l.bss.bssid));
         match bss {
-            Some((channel, bssid)) => {
-                let _ = self.mac.set_channel(channel).await;
+            Some((channel, secondary, bssid)) => {
+                let _ = self.mac.set_channel(channel, secondary).await;
                 self.mac.set_filter(Filter::Bss(bssid));
             }
             None => self.mac.set_filter(Filter::Off),
@@ -547,6 +761,7 @@ impl<M: Mac> Inner<M> {
     }
 
     async fn scan_bss(&self, ssid: &[u8]) -> wifi::Result<Vec<Bss>> {
+        let _scanning = self.scanning.lock_async().await;
         {
             let _radio = self.radio.lock_async().await;
             self.wake(true).await;
@@ -563,11 +778,11 @@ impl<M: Mac> Inner<M> {
                 if !active && fixed {
                     continue;
                 }
-                self.mac.set_channel(channel).await?;
+                self.mac.set_channel(channel, Secondary::None).await?;
                 self.mac.set_filter(Filter::Scan);
                 if active {
                     let probe = frame::probe_request(own, ssid, self.next_seq());
-                    let _ = self.send(&probe, Rate::Mbps1).await;
+                    let _ = self.send(&probe, &once(LegacyRate::Mbps1)).await;
                 }
                 sleep(DWELL).await;
             }
@@ -655,7 +870,9 @@ impl<M: Mac> Inner<M> {
 
     async fn abandon(&self) {
         *self.inbox.lock() = None;
-        *self.link.lock() = None;
+        if let Some(l) = self.link.lock().take() {
+            self.forget(&l);
+        }
         self.mac.set_filter(Filter::Off);
     }
 
@@ -673,11 +890,29 @@ impl<M: Mac> Inner<M> {
             pmk = Some(devkit_supplicant::psk(password, &bss.ssid).map_err(|_| Joining::Failed(DisconnectReason::AuthFailed))?);
         }
         let (rates, basic) = bss.common_rates();
+        let own_ht = self.mac.capabilities().ht.filter(|_| network.is_none_or(|n| n.pairwise != Cipher::Tkip));
+        let ht = own_ht.zip(bss.ht).map(|(own, ap)| {
+            let wide = own.width_40 && *self.bandwidth.lock() == Bandwidth::Mhz40;
+            let secondary = if wide && regulatory::allows_40(self.rules(Some(&bss)), bss.channel, ap.secondary) {
+                ap.secondary
+            } else {
+                Secondary::None
+            };
+            let width = if secondary == Secondary::None { Width::Mhz20 } else { Width::Mhz40 };
+            let short_gi = [ap.short_gi(false) && own.short_gi_20, wide && ap.short_gi(true) && own.short_gi_40];
+            let link = HtLink { width, secondary, wide, short_gi, mcs: ap.mcs, spacing: ap.spacing(), max_ampdu: ap.max_ampdu() };
+            let mut elements = frame::ht_capabilities(&own, wide);
+            if wide {
+                elements.extend_from_slice(&frame::extended_capabilities(true));
+            }
+            (link, elements)
+        });
+        let secondary = ht.as_ref().map_or(Secondary::None, |(link, _)| link.secondary);
         {
             let _radio = self.radio.lock_async().await;
             self.wake(true).await;
         }
-        self.mac.set_channel(bss.channel).await.map_err(|e| Joining::Error(e.into()))?;
+        self.mac.set_channel(bss.channel, secondary).await.map_err(|e| Joining::Error(e.into()))?;
         self.mac.set_filter(Filter::Bss(bssid));
         let (sender, inbox) = channel(4);
         *self.inbox.lock() = Some(sender);
@@ -691,11 +926,12 @@ impl<M: Mac> Inner<M> {
         if let Some(rsnxe) = network.and_then(|n| n.rsnxe()) {
             security.extend_from_slice(&rsnxe);
         }
-        let request = frame::assoc_request(own, &bss, self.next_seq(), &security);
+        let ht_elements = ht.as_ref().map(|(_, elements)| elements.as_slice()).unwrap_or_default();
+        let request = frame::assoc_request(own, &bss, self.next_seq(), &security, ht_elements);
         let mut associated = false;
         let mut aid = 0;
         for _ in 0..TRIES {
-            self.send(&request, basic).await.map_err(Joining::Error)?;
+            self.send(&request, &once(basic)).await.map_err(Joining::Error)?;
             let Some(reply) = self.reply(&inbox, frame::ASSOC_RESPONSE).await else { continue };
             if frame::kind(&reply) != frame::ASSOC_RESPONSE {
                 devkit::warn!("wifi: assoc answered by {:02x} {:?}", frame::kind(&reply), frame::reason(&reply));
@@ -715,7 +951,6 @@ impl<M: Mac> Inner<M> {
         if !associated {
             return Err(Joining::Failed(DisconnectReason::Lost));
         }
-        let first = rates.iter().rposition(|r| r.units() <= FIRST_DATA_RATE.units()).unwrap_or(0);
         let handshake = match (network, pmk) {
             (Some(network), Some(pmk)) => {
                 let ap_ie = match network.proto {
@@ -732,20 +967,28 @@ impl<M: Mac> Inner<M> {
         let rssi = bss.rssi;
         let qos = bss.wmm;
         self.mac.set_contention(if qos { bss.best_effort } else { None });
-        *self.link.lock() = Some(Link {
+        let interval = bss.obss_scan_interval.unwrap_or(COEXISTENCE_INTERVAL).max(1);
+        let mut link = Link {
             bss,
             connected: false,
             network,
             handshake,
             pairwise: None,
-            rx_pn: [None; 17],
+            rx_pn: [None; REPLAY_COUNTERS],
             tx_pn: 0,
             groups: [None, None, None, None],
             igtk: None,
             rates,
-            rate: first,
             basic,
+            ht: ht.map(|(link, _)| link),
+            ladder: Vec::new(),
+            rate: 0,
             acked: 0,
+            tid_seq: 0,
+            rx_block_acks: core::array::from_fn(|_| None),
+            tx_block_ack: TxBlockAck::Idle,
+            token: 0,
+            next_coexistence: Instant::now() + Duration::from_secs(interval.into()),
             last_beacon: Instant::now(),
             rssi,
             aid,
@@ -755,7 +998,9 @@ impl<M: Mac> Inner<M> {
             qos,
             listen_until: Instant::now(),
             keep_alive: Instant::now() + KEEP_ALIVE,
-        });
+        };
+        link.set_ladder();
+        *self.link.lock() = Some(link);
         if network.is_some() {
             match timeout(HANDSHAKE_WAIT, self.outcome.wait_async()).await {
                 Ok(None) => {}
@@ -777,6 +1022,7 @@ impl<M: Mac> Inner<M> {
             link.connected = true;
             link.last_beacon = Instant::now();
         }
+        self.joined.signal(());
         self.set_up(true);
         if let Some(events) = self.events.get() {
             events.connected(bssid, channel);
@@ -784,10 +1030,10 @@ impl<M: Mac> Inner<M> {
         Ok(())
     }
 
-    async fn open_auth(&self, inbox: &Receiver<Vec<u8>>, bssid: [u8; 6], rate: Rate) -> Result<(), Joining> {
+    async fn open_auth(&self, inbox: &Receiver<Vec<u8>>, bssid: [u8; 6], rate: LegacyRate) -> Result<(), Joining> {
         let request = frame::auth(self.own(), bssid, self.next_seq(), frame::AUTH_OPEN, 1, 0, &[]);
         for _ in 0..TRIES {
-            self.send(&request, rate).await.map_err(Joining::Error)?;
+            self.send(&request, &once(rate)).await.map_err(Joining::Error)?;
             let Some(reply) = self.reply(inbox, frame::AUTH).await else { continue };
             match frame::parse_auth(&reply) {
                 Some((frame::AUTH_OPEN, 2, 0, _)) => return Ok(()),
@@ -798,7 +1044,8 @@ impl<M: Mac> Inner<M> {
         Err(Joining::Failed(DisconnectReason::Lost))
     }
 
-    async fn sae(&self, inbox: &Receiver<Vec<u8>>, password: &[u8], bss: &Bss, rate: Rate, h2e: bool) -> Result<[u8; 32], Joining> {
+    async fn sae(&self, inbox: &Receiver<Vec<u8>>, password: &[u8], bss: &Bss, rate: LegacyRate, h2e: bool) -> Result<[u8; 32], Joining> {
+        let rate = &once(rate);
         let own = self.own();
         let bssid = bss.bssid;
         let mut rng = self.rng();
@@ -848,13 +1095,14 @@ impl<M: Mac> Inner<M> {
         let deauth = {
             let mut link = self.link.lock();
             let Some(mut l) = link.take() else { return };
+            self.forget(&l);
             let mut f = frame::header(frame::DEAUTH, 0, l.bss.bssid, self.own(), l.bss.bssid, self.next_seq());
             f.extend_from_slice(&REASON_LEAVING.to_le_bytes());
             let f = if l.pmf() && l.pairwise.is_some() { l.protect(f, frame::HEADER) } else { f };
             (f, l.basic)
         };
         self.set_up(false);
-        let _ = self.send(&deauth.0, deauth.1).await;
+        let _ = self.send(&deauth.0, &once(deauth.1)).await;
         self.mac.set_filter(Filter::Off);
         if let Some(reason) = reason {
             self.report(reason);
@@ -880,44 +1128,88 @@ impl<M: Mac> Inner<M> {
         let mut link = self.link.lock();
         let Some(l) = link.as_mut().filter(|l| l.connected) else { return Err(TransmitError::Down) };
         let destination: [u8; 6] = eth[..6].try_into().map_err(|_| TransmitError::Down)?;
-        let mut f = frame::data_header(own, l.bss.bssid, destination, self.next_seq(), l.qos);
+        let seq = if l.qos { l.next_tid_seq() } else { self.next_seq() };
+        let mut f = frame::data_header(own, l.bss.bssid, destination, seq, l.qos);
         let header_len = f.len();
         frame::llc(&mut f, ethertype);
         f.extend_from_slice(&eth[14..]);
         let f = l.protect(f, header_len);
         drop(link);
-        self.queue.try_send(Outgoing { frame: f, data: true, eapol: false }).map_err(|_| {
+        self.queue.try_send(Outgoing { frame: f, kind: Kind::Data }).map_err(|_| {
             self.blocked.store(true, Ordering::Release);
             TransmitError::Busy
         })
     }
 
-    async fn transmit_task(self: Arc<Self>, queue: Receiver<Outgoing>) {
-        while let Some(out) = queue.recv_async().await {
-            let rate = self.link.lock().as_ref().map(|l| if out.data { l.data_rate() } else { l.basic });
-            let Some(rate) = rate else { continue };
-            let delivery = self.send(&out.frame, rate).await;
-            if out.eapol {
-                self.eapol_sent.fetch_add(1, Ordering::AcqRel);
-                self.eapol_progress.signal(());
+    /// A management frame to the AP, protected if it is robust and the link
+    /// protects them.
+    fn management(&self, l: &mut Link, body: &[u8]) -> Vec<u8> {
+        let mut f = frame::header(frame::ACTION, 0, l.bss.bssid, self.own(), l.bss.bssid, self.next_seq());
+        f.extend_from_slice(body);
+        let robust = body.first() != Some(&frame::ACTION_PUBLIC);
+        if robust && l.pmf() && l.pairwise.is_some() { l.protect(f, frame::HEADER) } else { f }
+    }
+
+    /// Whether data goes in A-MPDUs; before that, asks for it when it is time.
+    async fn aggregating(&self) -> bool {
+        let request = {
+            let mut link = self.link.lock();
+            let Some(l) = link.as_mut().filter(|l| l.connected && l.qos && l.ht.is_some()) else { return false };
+            if let TxBlockAck::Running { .. } = l.tx_block_ack {
+                return true;
             }
-            if out.data
-                && let Some(l) = self.link.lock().as_mut()
-            {
-                match delivery {
-                    Ok(Delivery::Acked { .. }) => {
-                        l.acked += 1;
-                        if l.acked >= RATE_UP_AFTER && l.rate + 1 < l.rates.len() {
-                            l.rate += 1;
-                            l.acked = 0;
+            if !l.tx_block_ack.due(Instant::now()) {
+                return false;
+            }
+            let tries = match l.tx_block_ack {
+                TxBlockAck::Requested { tries, .. } => tries + 1,
+                _ => 1,
+            };
+            let token = l.next_token();
+            let parameters = frame::block_ack_parameters(0, block_ack::WINDOW);
+            let body = frame::block_ack_action(frame::ADDBA_REQUEST, token, &[parameters, 0, l.tid_seq << 4]);
+            l.tx_block_ack = TxBlockAck::Requested { token, at: Instant::now(), tries };
+            (self.management(l, &body), l.basic)
+        };
+        let _ = self.send(&request.0, &once(request.1)).await;
+        false
+    }
+
+    async fn transmit_task(self: Arc<Self>, queue: Receiver<Outgoing>) {
+        let mut waiting: Option<Outgoing> = None;
+        let mut unacked: Vec<(Vec<u8>, u8)> = Vec::new();
+        loop {
+            if !self.link.lock().as_ref().is_some_and(|l| l.connected) {
+                unacked.clear();
+            }
+            let pending = usize::from(block_ack::WINDOW);
+            let out = match waiting.take() {
+                Some(out) => Some(out),
+                None if unacked.is_empty() => match queue.recv_async().await {
+                    Some(out) => Some(out),
+                    None => return,
+                },
+                None if unacked.len() < pending => queue.try_recv(),
+                None => None,
+            };
+            // Away from the channel, what we send would not reach the AP.
+            let _scanning = self.scanning.lock_async().await;
+            match out {
+                Some(out) if out.kind == Kind::Data && self.aggregating().await => {
+                    let mut fresh = Vec::from([out.frame]);
+                    while unacked.len() + fresh.len() < pending
+                        && let Some(next) = queue.try_recv()
+                    {
+                        if next.kind != Kind::Data {
+                            waiting = Some(next);
+                            break;
                         }
+                        fresh.push(next.frame);
                     }
-                    Ok(Delivery::NotAcked) => {
-                        l.acked = 0;
-                        l.rate = l.rate.saturating_sub(1);
-                    }
-                    _ => {}
+                    self.aggregate(fresh, &mut unacked).await;
                 }
+                Some(out) => self.transmit_one(out).await,
+                None => self.aggregate(Vec::new(), &mut unacked).await,
             }
             if self.blocked.swap(false, Ordering::AcqRel)
                 && let Some(frames) = self.frames.get()
@@ -927,14 +1219,137 @@ impl<M: Mac> Inner<M> {
         }
     }
 
+    async fn transmit_one(&self, out: Outgoing) {
+        let attempts = self.link.lock().as_ref().map(|l| match out.kind {
+            Kind::Data => l.attempts().to_vec(),
+            _ => once(l.basic).to_vec(),
+        });
+        let Some(attempts) = attempts else { return };
+        let delivery = self.send(&out.frame, &attempts).await;
+        let mut link = self.link.lock();
+        match out.kind {
+            Kind::Eapol => {
+                self.eapol_sent.fetch_add(1, Ordering::AcqRel);
+                self.eapol_progress.signal(());
+            }
+            Kind::Data => match (link.as_mut(), delivery) {
+                (Some(l), Ok(Delivery::Acked { .. })) => l.rate_up(1),
+                (Some(l), Ok(Delivery::NotAcked)) => l.rate_down(),
+                _ => {}
+            },
+            Kind::AddbaResponse(tid) => {
+                if !matches!(delivery, Ok(Delivery::Acked { .. }))
+                    && let Some(l) = link.as_mut()
+                    && l.rx_block_acks[usize::from(tid)].take().is_some()
+                {
+                    self.mac.remove_rx_block_ack(l.bss.bssid, tid);
+                }
+            }
+            Kind::Management => {}
+        }
+    }
+
+    /// Sends what waits for an acknowledgement under our agreement, then
+    /// `fresh`, in A-MPDUs; keeps in `unacked` what is to be sent again.
+    async fn aggregate(&self, fresh: Vec<Vec<u8>>, unacked: &mut Vec<(Vec<u8>, u8)>) {
+        let mut queue: Vec<(Vec<u8>, u8)> = unacked.drain(..).chain(fresh.into_iter().map(|f| (f, 0))).collect();
+        if queue.is_empty() {
+            return;
+        }
+        let setting = self.link.lock().as_ref().and_then(|l| match (l.tx_block_ack, l.ht, l.data_rate()) {
+            (TxBlockAck::Running { window }, Some(ht), rate @ Rate::Ht { .. }) => Some((window, ht, rate, l.bss.bssid, l.robust_rate())),
+            _ => None,
+        });
+        let Some((window, ht, rate, bssid, robust)) = setting else {
+            for (frame, _) in queue {
+                self.transmit_one(Outgoing { frame, kind: Kind::Data }).await;
+            }
+            return;
+        };
+        let first = seq_of(&queue[0].0);
+        let mut bytes = 0;
+        let count = queue
+            .iter()
+            .take_while(|(f, _)| {
+                bytes += f.len() as u32 + 8;
+                block_ack::distance(first, seq_of(f)) < window && bytes <= ht.max_ampdu
+            })
+            .count()
+            .max(1);
+        let later = queue.split_off(count);
+        let frames: Vec<&[u8]> = queue.iter().map(|(f, _)| f.as_slice()).collect();
+        let result = self.send_aggregate(&frames, rate, ht.spacing).await;
+        drop(frames);
+        let (sent, mut answer) = match result {
+            Ok(aggregated) => (aggregated.sent, aggregated.block_ack),
+            Err(error) => {
+                devkit::warn!("wifi: A-MPDU: {error:?}");
+                unacked.extend(queue);
+                unacked.extend(later);
+                sleep(RETRY).await;
+                return;
+            }
+        };
+        if sent > 0 && answer.is_none() {
+            let bar = frame::block_ack_request(self.own(), bssid, 0, first);
+            if let Ok(Delivery::BlockAcked(ba)) = self.send(&bar, &once(robust)).await {
+                answer = Some(ba);
+            }
+        }
+        let acked = queue[..sent].iter().filter(|(f, _)| answer.is_some_and(|ba| block_ack::acknowledges(ba.start, ba.bitmap, seq_of(f)))).count();
+        let mut dropped = false;
+        for (i, (mut frame, tries)) in queue.into_iter().enumerate() {
+            if i >= sent {
+                unacked.push((frame, tries));
+                continue;
+            }
+            if answer.is_some_and(|ba: BlockAck| block_ack::acknowledges(ba.start, ba.bitmap, seq_of(&frame))) {
+                continue;
+            }
+            if tries + 1 >= AGGREGATE_TRIES {
+                dropped = true;
+                continue;
+            }
+            frame[1] |= 0x08;
+            unacked.push((frame, tries + 1));
+        }
+        unacked.extend(later);
+        if dropped {
+            let start = match unacked.first() {
+                Some((f, _)) => seq_of(f),
+                None => self.link.lock().as_ref().map_or(0, |l| l.tid_seq),
+            };
+            let bar = frame::block_ack_request(self.own(), bssid, 0, start);
+            let _ = self.send(&bar, &once(robust)).await;
+        }
+        if let Some(l) = self.link.lock().as_mut()
+            && sent > 0
+        {
+            if acked * 100 < sent * AGGREGATE_RATE_DOWN {
+                l.rate_down();
+            } else {
+                l.rate_up(acked as u32);
+            }
+        }
+    }
+
     async fn receive_task(self: Arc<Self>) {
         loop {
-            if let Ok(received) = timeout(WATCH, self.mac.receive()).await {
-                self.handle(received);
+            let deadline = self.link.lock().as_ref().and_then(|l| {
+                l.rx_block_acks.iter().flatten().filter_map(|r| r.deadline(block_ack::RX_AGE)).min()
+            });
+            let wait = deadline.map_or(WATCH, |d| d.duration_since(Instant::now()).min(WATCH));
+            if let Ok(received) = timeout(wait, self.mac.receive()).await
+                && self.handle(received)
+            {
+                self.settle().await;
             }
+            self.expire();
             let lost = self.link.lock().as_ref().is_some_and(|l| l.connected && l.last_beacon.elapsed() > BEACON_LOSS);
             if lost {
-                *self.link.lock() = None;
+                if let Some(l) = self.link.lock().take() {
+                    self.forget(&l);
+                }
                 self.set_up(false);
                 self.mac.set_filter(Filter::Off);
                 self.report(DisconnectReason::Lost);
@@ -942,16 +1357,71 @@ impl<M: Mac> Inner<M> {
         }
     }
 
-    fn handle(&self, received: Received) {
+    fn forget(&self, l: &Link) {
+        for (tid, agreement) in l.rx_block_acks.iter().enumerate() {
+            if agreement.is_some() {
+                self.mac.remove_rx_block_ack(l.bss.bssid, tid as u8);
+            }
+        }
+    }
+
+    /// Returns whether the channel is to be tuned again.
+    fn handle(&self, received: Received) -> bool {
         let f = &received.frame;
         match frame::kind(f) {
-            frame::BEACON | frame::PROBE_RESPONSE => self.on_beacon(&received),
+            frame::BEACON | frame::PROBE_RESPONSE => return self.on_beacon(&received),
             frame::AUTH | frame::ASSOC_RESPONSE => self.to_inbox(f),
             frame::DEAUTH | frame::DISASSOC => self.on_leave(f),
             frame::ACTION => self.on_action(f),
-            frame::DATA | frame::QOS_DATA => self.on_data(f),
+            frame::DATA | frame::QOS_DATA => self.on_data(&received),
+            frame::BLOCK_ACK_REQUEST => self.on_block_ack_request(f),
             _ => {}
         }
+        false
+    }
+
+    fn expire(&self) {
+        let mut out = Vec::new();
+        {
+            let mut link = self.link.lock();
+            let Some(l) = link.as_mut() else { return };
+            let now = Instant::now();
+            for tid in 0..l.rx_block_acks.len() {
+                let released = match l.rx_block_acks[tid].as_mut() {
+                    Some(reorder) => reorder.expire(now, block_ack::RX_AGE),
+                    None => continue,
+                };
+                for plain in released {
+                    self.pass_on(l, plain, &mut out);
+                }
+            }
+        }
+        self.deliver(out);
+    }
+
+    fn deliver(&self, frames: Vec<Vec<u8>>) {
+        if let Some(netif) = self.frames.get() {
+            for eth in frames {
+                netif.deliver(Frame::from(eth.into_boxed_slice()));
+            }
+        }
+    }
+
+    fn on_block_ack_request(&self, f: &[u8]) {
+        let Some((transmitter, tid, start)) = frame::parse_block_ack_request(f) else { return };
+        let mut out = Vec::new();
+        {
+            let mut link = self.link.lock();
+            let Some(l) = link.as_mut().filter(|l| l.bss.bssid == transmitter) else { return };
+            let released = match l.rx_block_acks.get_mut(usize::from(tid)).and_then(Option::as_mut) {
+                Some(reorder) => reorder.move_to(start),
+                None => return,
+            };
+            for plain in released {
+                self.pass_on(l, plain, &mut out);
+            }
+        }
+        self.deliver(out);
     }
 
     fn to_inbox(&self, f: &[u8]) {
@@ -962,7 +1432,7 @@ impl<M: Mac> Inner<M> {
         }
     }
 
-    fn on_beacon(&self, received: &Received) {
+    fn on_beacon(&self, received: &Received) -> bool {
         let f = &received.frame;
         if let Some(scan) = self.scan.lock().as_mut()
             && let Some(bss) = frame::parse_bss(f, received.rssi, received.channel)
@@ -998,7 +1468,21 @@ impl<M: Mac> Inner<M> {
                     self.tim.signal(tim);
                 }
             }
+            if l.connected
+                && let Some(ht) = l.ht.filter(|ht| ht.wide)
+                && let Some(offered) = frame::ht_secondary(f)
+            {
+                let secondary =
+                    if regulatory::allows_40(self.rules(Some(&l.bss)), l.bss.channel, offered) { offered } else { Secondary::None };
+                if secondary != ht.secondary {
+                    let width = if secondary == Secondary::None { Width::Mhz20 } else { Width::Mhz40 };
+                    l.ht = Some(HtLink { secondary, width, ..ht });
+                    l.set_ladder();
+                    return true;
+                }
+            }
         }
+        false
     }
 
     /// A robust management frame from the AP as sent, or after its protection
@@ -1045,7 +1529,9 @@ impl<M: Mac> Inner<M> {
             self.outcome.signal(Some(if failed { DisconnectReason::AuthFailed } else { DisconnectReason::Other(reason) }));
             return;
         }
-        *link = None;
+        if let Some(l) = link.take() {
+            self.forget(&l);
+        }
         drop(link);
         self.set_up(false);
         self.mac.set_filter(Filter::Off);
@@ -1057,15 +1543,74 @@ impl<M: Mac> Inner<M> {
         let Some(l) = link.as_mut() else { return };
         let Some(plain) = self.robust(l, f) else { return };
         let body = &plain[frame::HEADER..];
-        if body.len() >= 4 && body[0] == frame::ACTION_SA_QUERY && body[1] == 0 {
-            let mut reply = frame::header(frame::ACTION, 0, l.bss.bssid, self.own(), l.bss.bssid, self.next_seq());
-            reply.extend_from_slice(&[frame::ACTION_SA_QUERY, 1, body[2], body[3]]);
-            let reply = if l.pmf() { l.protect(reply, frame::HEADER) } else { reply };
-            let _ = self.queue.try_send(Outgoing { frame: reply, data: false, eapol: false });
+        let field = |i: usize| body.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        match (body.first().copied(), body.get(1).copied()) {
+            (Some(frame::ACTION_SA_QUERY), Some(0)) if body.len() >= 4 => {
+                let mut reply = frame::header(frame::ACTION, 0, l.bss.bssid, self.own(), l.bss.bssid, self.next_seq());
+                reply.extend_from_slice(&[frame::ACTION_SA_QUERY, 1, body[2], body[3]]);
+                let reply = if l.pmf() { l.protect(reply, frame::HEADER) } else { reply };
+                let _ = self.queue.try_send(Outgoing { frame: reply, kind: Kind::Management });
+            }
+            (Some(frame::ACTION_BLOCK_ACK), Some(frame::ADDBA_REQUEST)) => {
+                let (Some(parameters), Some(start)) = (field(3), field(7)) else { return };
+                self.on_addba_request(l, body[2], parameters, start >> 4);
+            }
+            (Some(frame::ACTION_BLOCK_ACK), Some(frame::ADDBA_RESPONSE)) => {
+                let (Some(status), Some(parameters)) = (field(3), field(5)) else { return };
+                let (tid, buffer) = frame::parse_block_ack_parameters(parameters);
+                if tid == 0
+                    && matches!(l.tx_block_ack, TxBlockAck::Requested { token, .. } if token == body[2])
+                {
+                    l.tx_block_ack = if status == frame::STATUS_SUCCESS {
+                        TxBlockAck::Running { window: if buffer == 0 { block_ack::WINDOW } else { buffer.min(block_ack::WINDOW) } }
+                    } else {
+                        TxBlockAck::Refused
+                    };
+                }
+            }
+            (Some(frame::ACTION_BLOCK_ACK), Some(frame::DELBA)) => {
+                let Some(parameters) = field(2) else { return };
+                let tid = (parameters >> 12) as u8;
+                let initiator = parameters & 1 << 11 != 0;
+                if !initiator && tid == 0 {
+                    l.tx_block_ack = TxBlockAck::Idle;
+                } else if initiator && l.rx_block_acks.get_mut(usize::from(tid)).and_then(Option::take).is_some() {
+                    self.mac.remove_rx_block_ack(l.bss.bssid, tid);
+                }
+            }
+            _ => {}
         }
     }
 
-    fn on_data(&self, f: &[u8]) {
+    fn on_addba_request(&self, l: &mut Link, token: u8, parameters: u16, start: u16) {
+        let (tid, buffer) = frame::parse_block_ack_parameters(parameters);
+        let slot = usize::from(tid);
+        let buffer = if buffer == 0 { block_ack::RX_WINDOW } else { buffer.min(block_ack::RX_WINDOW) };
+        let agreed = slot < l.rx_block_acks.len()
+            && l.connected
+            && l.ht.is_some()
+            && self.mac.add_rx_block_ack(l.bss.bssid, tid, start).is_ok();
+        let status = if agreed { frame::STATUS_SUCCESS } else { frame::STATUS_DECLINED };
+        if agreed {
+            l.rx_block_acks[slot] = Some(Reorder::new(start, buffer));
+        }
+        let body = frame::block_ack_action(frame::ADDBA_RESPONSE, token, &[status, frame::block_ack_parameters(tid, buffer), 0]);
+        let response = self.management(l, &body);
+        let kind = if agreed { Kind::AddbaResponse(tid) } else { Kind::Management };
+        if self.queue.try_send(Outgoing { frame: response, kind }).is_err() && agreed {
+            l.rx_block_acks[slot] = None;
+            self.mac.remove_rx_block_ack(l.bss.bssid, tid);
+        }
+    }
+
+    fn on_data(&self, received: &Received) {
+        let mut out = Vec::new();
+        self.take_data(received, &mut out);
+        self.deliver(out);
+    }
+
+    fn take_data(&self, received: &Received, out: &mut Vec<Vec<u8>>) {
+        let f = &received.frame;
         let own = self.own();
         let mut link = self.link.lock();
         let Some(l) = link.as_mut() else { return };
@@ -1088,30 +1633,57 @@ impl<M: Mac> Inner<M> {
             self.active(l, false);
         }
         let header_len = frame::data_header_len(f);
-        if frame::kind(f) & 0x80 != 0 && f.get(header_len - 2).is_none_or(|qos| qos & frame::QOS_AMSDU != 0) {
-            return;
-        }
-        let protected = frame::flags(f) & frame::PROTECTED != 0;
-        let plain = if protected {
-            match l.unprotect(f, header_len) {
+        let qos = frame::kind(f) & 0x80 != 0;
+        let group = frame::is_group(&a1);
+        let plain = match frame::flags(f) & frame::PROTECTED != 0 {
+            true if group => match l.unprotect(f, header_len) {
+                Some(plain) => Plain { frame: plain, header_len, pn: None, protected: true },
+                None => return,
+            },
+            true => match l.decrypt(f, header_len) {
                 Some(plain) => plain,
                 None => return,
-            }
-        } else {
-            f.to_vec()
+            },
+            false => Plain { frame: f.to_vec(), header_len, pn: None, protected: false },
         };
-        let Some((ethertype, payload)) = frame::payload(&plain, header_len) else { return };
+        let tid = if qos { usize::from(f[header_len - 2] & frame::QOS_TID) } else { 0 };
+        match l.rx_block_acks.get_mut(tid).and_then(Option::as_mut) {
+            Some(reorder) if qos && !group => {
+                for plain in reorder.receive(seq_of(f), Instant::now(), plain, received.aggregated) {
+                    self.pass_on(l, plain, out);
+                }
+            }
+            _ => self.pass_on(l, plain, out),
+        }
+    }
+
+    /// Data in order: what goes to the network interface goes to `out`.
+    fn pass_on(&self, l: &mut Link, plain: Plain, out: &mut Vec<Vec<u8>>) {
+        if !l.accept(&plain) {
+            return;
+        }
+        let f = &plain.frame;
+        let header_len = plain.header_len;
+        let passes = l.connected && (plain.protected || l.network.is_none());
+        if frame::kind(f) & 0x80 != 0 && f.get(header_len - 2).is_some_and(|qos| qos & frame::QOS_AMSDU != 0) {
+            if passes {
+                for (destination, source, msdu) in frame::msdus(&f[header_len..]) {
+                    if let Some((ethertype, payload)) = frame::payload(msdu, 0)
+                        && ethertype != frame::ETHERTYPE_EAPOL
+                    {
+                        out.push(frame::ethernet(destination, source, ethertype, payload));
+                    }
+                }
+            }
+            return;
+        }
+        let Some((ethertype, payload)) = frame::payload(f, header_len) else { return };
         if ethertype == frame::ETHERTYPE_EAPOL {
             self.on_eapol(l, payload);
             return;
         }
-        if !l.connected || !protected && l.network.is_some() {
-            return;
-        }
-        let Some(eth) = frame::to_ethernet(&plain, ethertype, payload) else { return };
-        drop(link);
-        if let Some(frames) = self.frames.get() {
-            frames.deliver(Frame::from(eth.into_boxed_slice()));
+        if passes && let Some(eth) = frame::to_ethernet(f, ethertype, payload) {
+            out.push(eth);
         }
     }
 
@@ -1128,20 +1700,21 @@ impl<M: Mac> Inner<M> {
         for action in actions {
             match action {
                 Action::Send(pdu) => {
-                    let mut f = frame::data_header(self.own(), l.bss.bssid, l.bss.bssid, self.next_seq(), l.qos);
+                    let seq = if l.qos { l.next_tid_seq() } else { self.next_seq() };
+                    let mut f = frame::data_header(self.own(), l.bss.bssid, l.bss.bssid, seq, l.qos);
                     let header_len = f.len();
                     frame::llc(&mut f, frame::ETHERTYPE_EAPOL);
                     f.extend_from_slice(&pdu);
                     let f = l.protect(f, header_len);
                     self.eapol_queued.fetch_add(1, Ordering::AcqRel);
-                    if self.queue.try_send(Outgoing { frame: f, data: false, eapol: true }).is_err() {
+                    if self.queue.try_send(Outgoing { frame: f, kind: Kind::Eapol }).is_err() {
                         self.eapol_queued.fetch_sub(1, Ordering::AcqRel);
                         devkit::warn!("EAPOL: queue full");
                     }
                 }
                 Action::InstallPairwise { cipher, key } => {
                     l.pairwise = Some((cipher, key));
-                    l.rx_pn = [None; 17];
+                    l.rx_pn = [None; REPLAY_COUNTERS];
                     l.tx_pn = 0;
                 }
                 Action::InstallGroup { cipher, index, key, rsc, .. } => {

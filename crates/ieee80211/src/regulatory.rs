@@ -6,6 +6,7 @@
  */
 
 use devkit::device::wireless::wifi::Country;
+use devkit::hal::wlan::Secondary;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Rules {
@@ -51,6 +52,15 @@ const COUNTRIES: [(Rules, &[[u8; 2]]); 8] = [
 /// Of a country by its ISO 3166 code, on channels 1 to 13.
 pub fn of(code: [u8; 2]) -> Option<Rules> {
     COUNTRIES.iter().find(|(_, codes)| codes.contains(&code)).map(|(rules, _)| *rules)
+}
+
+/// Whether a 40 MHz channel stays within the rules.
+pub fn allows_40(rules: Rules, channel: u8, secondary: Secondary) -> bool {
+    match secondary {
+        Secondary::None => false,
+        Secondary::Above => channel + 4 <= rules.last,
+        Secondary::Below => channel >= 5 && channel <= rules.last,
+    }
 }
 
 /// Those of the country set, else, with `AUTO`, those of the country of the

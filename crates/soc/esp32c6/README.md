@@ -24,7 +24,7 @@ addresses, clocks, pins and interrupts.
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
 | LEDC | partly | see [LEDC](#ledc); PWM outputs from the crystal, without fades |
 | Modem | partly | see [Modem](#modem); what Wi-Fi needs |
-| Wi-Fi | partly | see [Wi-Fi](#wi-fi); a soft MAC on 2.4 GHz at legacy rates, as a station |
+| Wi-Fi | partly | see [Wi-Fi](#wi-fi); a soft MAC on 2.4 GHz at legacy and HT rates, as a station |
 | LP core, LP memory, Bluetooth, 802.15.4 | no | |
 | DMA, SPI, RMT, ADC, TWAI and others | no | |
 | Low-power modes | no | an idle core waits for interrupts (WFI) |
@@ -172,19 +172,37 @@ since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
 - **Filters** are those of the station's interface: `Scan` lets in management
   frames of any BSS, `Bss` the frames of one, and `Monitor` turns off the
   checks of addresses and acknowledgements of the sniffer's interface.
-- **Transmitting** uses queue 0, one frame at a time, at the power of the
-  PHY's table for the rate, as are the acknowledgements and CTS that it
-  sends, both at most `set_max_power`. Each try is programmed again, with the
-  AIFSN of `set_contention` and a backoff from a window that doubles from its
-  smallest to its largest; by default AIFSN 2 and 3 to 63 slots. A try that does not end within 100 ms fails with
-  `Timeout`.
+- **Transmitting** uses queue 0, one PPDU at a time, at the power of the
+  PHY's table for the rate and width, as are the acknowledgements and CTS
+  that it sends, both at most `set_max_power`. Each try is programmed again,
+  with the AIFSN of `set_contention` and a backoff from a window that doubles
+  from its smallest to its largest; by default AIFSN 2 and 3 to 63 slots. A
+  try that does not end within 100 ms fails with `Timeout`. A Block Ack
+  Request waits for a Block Ack.
+- **HT**: MCS 0 to 7, one stream, BCC, 20 or 40 MHz, long or short guard
+  interval. An A-MPDU is a chain of the MPDUs' buffers, with the delimiters
+  and padding that the hardware adds and as many zero-length delimiters as
+  the receiver's MPDU start spacing needs; it holds up to 64 MPDUs, as long as
+  the MCS allows (6490 to 65535 bytes at 40 MHz, half at 20 MHz). At 40 MHz,
+  one longer than the 20 MHz limit has a shorter length for 20 MHz too, which
+  the hardware falls back to; the MPDUs after that point then count as not
+  sent. The Block Ack comes back as the hardware received it.
+- **Block Ack as recipient**: 4 agreements, by address and TID, for which the
+  hardware answers A-MPDUs and Block Ack Requests, with a window of 64.
+  Agreements are written while the MAC is awake, and again after a reset.
+- **Capabilities**: 40 MHz, short guard interval at both widths, RX STBC of
+  one stream, A-MPDUs of 8191 bytes, no MPDU start spacing.
 - **Sleeping** halts the MAC and turns off the PHY and the modem's Wi-Fi
   clocks, in the order of ESP-IDF's modem sleep. Waking turns them on in
   reverse, the PHY with the results kept in RAM, in under 0.4 ms. The channel
   stays tuned. The PHY does not track the temperature while asleep.
 - **Received frames** carry the time their first bit came in, from the MAC's
-  microsecond counter in the buffer's metadata.
-- **Channels**: the MAC is halted while the PHY tunes, at 20 MHz.
+  microsecond counter in the buffer's metadata, and their rate and whether
+  they came in an A-MPDU, from its SIGNAL fields; each MPDU of an A-MPDU
+  comes on its own.
+- **Channels**: the MAC is halted while the PHY tunes, at 20 MHz or at the
+  centre of 40 MHz; the secondary channel above takes primary channels 1 to
+  9, below 5 to 13.
 - **Errors**: on an error that the MAC reports, or after 3 tries in a row that
   time out, the MAC is reset and set up again on its channel with its filter,
   the PHY as it is. Frames received and not taken yet are lost.

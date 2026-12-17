@@ -139,6 +139,15 @@ pub enum PowerSave {
     Max,
 }
 
+/// The widest channel that the radio joins with, where the network and the
+/// rules allow it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Bandwidth {
+    #[default]
+    Mhz20,
+    Mhz40,
+}
+
 /// Whose rules the radio follows: the channels it may transmit on and the
 /// most power. A country is its ISO 3166 code.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -204,8 +213,8 @@ impl From<hal::Error> for Error {
     }
 }
 
-/// Handles call one of these at a time, and only `start`, `set_power_save`
-/// and `set_country` while the radio is stopped.
+/// Handles call one of these at a time, and only `start`, `set_power_save`,
+/// `set_country` and `set_bandwidth` while the radio is stopped.
 pub trait Driver: Send + Sync {
     /// Called once, as the device is registered, with what it reports to.
     fn attach(&self, events: Events);
@@ -234,6 +243,11 @@ pub trait Driver: Send + Sync {
     /// connection. `InvalidArgument` for a country whose rules it does not
     /// know.
     fn set_country(&self, _country: Country) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
+    /// Kept while the radio is stopped, and used from the next connection.
+    fn set_bandwidth(&self, _bandwidth: Bandwidth) -> BoxFuture<'_, Result<()>> {
         Box::pin(async { Err(Error::Unsupported) })
     }
 }
@@ -533,6 +547,12 @@ impl Wifi {
     pub async fn set_country(&self, country: Country) -> Result<()> {
         let _operation = self.radio().operations.lock_async().await;
         self.driver().set_country(country).await
+    }
+
+    /// Kept while the radio is stopped, and used from the next connection.
+    pub async fn set_bandwidth(&self, bandwidth: Bandwidth) -> Result<()> {
+        let _operation = self.radio().operations.lock_async().await;
+        self.driver().set_bandwidth(bandwidth).await
     }
 
     async fn leave(&self) -> Result<()> {

@@ -318,14 +318,21 @@ board makes the concrete types and hands them to the drivers.
   of its `Config`, with high speed above 25 MHz, and reads and writes its
   registers and its functions' data.
 - **WLAN.** A `wlan::Mac` is a soft MAC: it powers the radio, tunes a
-  2.4 GHz channel, receives the frames that its `Filter` lets in, and sends
-  MPDUs at a legacy `Rate`, each without its FCS, at most at the power of
-  `set_max_power`, contending as `set_contention` says. Each received frame comes with the time it came in. Asleep,
-  the radio keeps its channel, filter and keys, and draws little. The hardware fills the
-  duration field and acknowledges frames to the station's address; a frame to
-  a unicast address is sent again with the Retry bit until it is acknowledged,
-  and `Delivery` tells how it went. One task receives and one transmits. The
-  station on top is [`devkit_ieee80211`](../ieee80211/README.md).
+  2.4 GHz channel of 20 MHz, or of 40 MHz with a `Secondary` one, receives
+  the frames that its `Filter` lets in, and sends MPDUs at a non-HT or HT
+  `Rate`, each without its FCS, at most at the power of `set_max_power`,
+  contending as `set_contention` says. `capabilities` tells what it can do
+  of 802.11n. Each received frame comes with the time it came in and its
+  rate. Asleep, the radio keeps its channel, filter and keys, and draws
+  little. The hardware fills the duration field and acknowledges frames to
+  the station's address; a frame to a unicast address is sent again with
+  the Retry bit, at the rates it is given, until it is acknowledged, and
+  `Delivery` tells how it went. An A-MPDU goes once, and the Block Ack that
+  answers it comes back as it is; the hardware also answers A-MPDUs with a
+  Block Ack for the agreements added with `add_rx_block_ack`, and the
+  station keeps the order of what they bring. One task receives and one
+  transmits. The station on top is
+  [`devkit_ieee80211`](../ieee80211/README.md).
 - **Dropping a future** stops what it does. Nothing touches its buffers after
   that, and the next call starts on hardware that is ready, or fails. An I2C
   transaction's buffers are not touched once its future is forgotten instead,

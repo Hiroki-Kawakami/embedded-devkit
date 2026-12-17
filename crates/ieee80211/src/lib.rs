@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+mod block_ack;
 mod frame;
 mod regulatory;
 mod station;
@@ -23,7 +24,7 @@ use alloc::vec::Vec;
 use devkit::device::DeviceId;
 use devkit::device::netif::{self, Frames, Medium, TransmitError};
 use devkit::device::wireless::wifi::{
-    Auth, Bands, BoxFuture, Country, Events, Modes, PowerSave, Result as WifiResult, ScanRecord, Securities,
+    Auth, Bands, Bandwidth, BoxFuture, Country, Events, Modes, PowerSave, Result as WifiResult, ScanRecord, Securities,
     StationConfig,
 };
 use devkit::device::wireless::{self, Info};
@@ -121,6 +122,11 @@ impl<M: Mac> devkit::device::wireless::wifi::Driver for Radio<M> {
     fn set_country(&self, country: Country) -> BoxFuture<'_, WifiResult<()>> {
         let result = self.inner.set_country(country);
         boxed(async move { result })
+    }
+
+    fn set_bandwidth(&self, bandwidth: Bandwidth) -> BoxFuture<'_, WifiResult<()>> {
+        self.inner.set_bandwidth(bandwidth);
+        boxed(async { Ok(()) })
     }
 }
 
