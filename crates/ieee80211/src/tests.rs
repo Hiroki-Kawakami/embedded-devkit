@@ -6,7 +6,7 @@
 use alloc::vec::Vec;
 
 use devkit::device::wireless::wifi::{Country, Security};
-use devkit::hal::wlan::Rate;
+use devkit::hal::wlan::{Contention, Rate};
 
 use crate::frame::{self, Bss};
 use crate::regulatory::{self, Rules};
@@ -51,6 +51,20 @@ fn beacon_fields() {
     assert_eq!(basic, Rate::Mbps1);
 }
 
+#[test]
+fn tim_and_timing() {
+    let mut e = Vec::new();
+    frame::element(&mut e, frame::EID_TIM, &[0, 3, 0x03, 0x02]);
+    let mut f = beacon(&e, frame::CAP_ESS);
+    f[frame::HEADER..frame::HEADER + 8].copy_from_slice(&1_234_567u64.to_le_bytes());
+    assert_eq!(frame::beacon_timing(&f), Some((1_234_567, 102_400)));
+    let tim = frame::tim(&f, 17).unwrap();
+    assert_eq!((tim.dtim_count, tim.dtim_period, tim.group, tim.ours), (0, 3, true, true));
+    for aid in [3, 16, 25] {
+        assert!(!frame::tim(&f, aid).unwrap().ours);
+    }
+}
+
 fn bss(rsn: Option<&str>, wpa: Option<&str>, capability: u16) -> Bss {
     Bss {
         bssid: AP,
@@ -63,7 +77,28 @@ fn bss(rsn: Option<&str>, wpa: Option<&str>, capability: u16) -> Bss {
         wpa: wpa.map(hex),
         rsnx: None,
         country: None,
+        wmm: false,
+        best_effort: None,
     }
+}
+
+#[test]
+fn wmm() {
+    let mut e = Vec::new();
+    frame::element(&mut e, frame::EID_SSID, b"net");
+    e.extend_from_slice(&hex("dd18 0050f2 02 01 01 80 00 03a4 0000 27a4 0000 4243 5e00 6232 2f00"));
+    let network = frame::parse_bss(&beacon(&e, frame::CAP_ESS), -40, 1).unwrap();
+    assert!(network.wmm);
+    assert_eq!(network.best_effort, Some(Contention { aifsn: 3, cw_min: 15, cw_max: 1023 }));
+    let request = frame::assoc_request(STA, &network, 1, &[]);
+    assert!(request.ends_with(&hex("dd07 0050f2 02 00 01 00")));
+    let data = frame::data_header(STA, AP, frame::BROADCAST, 5, true);
+    assert_eq!(frame::kind(&data), frame::QOS_DATA);
+    assert_eq!(frame::data_header_len(&data), data.len());
+    let null = frame::null(STA, AP, 6, true, true);
+    assert_eq!((frame::kind(&null), frame::flags(&null), null.len()), (frame::QOS_NULL, frame::TO_DS | frame::POWER_MANAGEMENT, 26));
+    let legacy = bss(None, None, frame::CAP_ESS);
+    assert!(!frame::assoc_request(STA, &legacy, 1, &[]).windows(4).any(|w| w == [0x00, 0x50, 0xf2, 0x02]));
 }
 
 #[test]

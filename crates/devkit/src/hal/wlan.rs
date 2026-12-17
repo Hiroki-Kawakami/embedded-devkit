@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use core::future::Future;
 
 use super::Result;
+use crate::time::Instant;
 
 /// The legacy rates of 2.4 GHz: DSSS/CCK, then OFDM.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,6 +86,18 @@ pub struct Received {
     pub frame: Vec<u8>,
     pub rssi: i8,
     pub channel: u8,
+    /// When its first bit came in.
+    pub at: Instant,
+}
+
+/// How a transmission contends for the medium.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Contention {
+    /// Slots after SIFS before the backoff.
+    pub aifsn: u8,
+    /// Contention windows, in slots: `2^n - 1`.
+    pub cw_min: u16,
+    pub cw_max: u16,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -116,6 +129,14 @@ pub trait Mac: Send + Sync + 'static {
     /// The most it transmits at, in dBm, at any rate and for responses too.
     /// Below that, each rate has the power of the hardware's own tables.
     fn set_max_power(&self, dbm: i8);
+
+    /// For the frames transmitted after it; `None` is the MAC's own.
+    fn set_contention(&self, contention: Option<Contention>);
+
+    /// Asleep, the radio neither receives nor transmits, and draws little; it
+    /// keeps its channel, filter and keys. `transmit` fails with `Unsupported`
+    /// then. It starts awake.
+    fn set_awake(&self, awake: bool) -> impl Future<Output = Result<()>> + Send;
 
     /// Sends the MPDU, from its header, without the FCS. The duration field
     /// is the hardware's. A frame to a unicast address is sent again, with

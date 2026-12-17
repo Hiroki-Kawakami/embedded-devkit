@@ -320,7 +320,8 @@ board makes the concrete types and hands them to the drivers.
 - **WLAN.** A `wlan::Mac` is a soft MAC: it powers the radio, tunes a
   2.4 GHz channel, receives the frames that its `Filter` lets in, and sends
   MPDUs at a legacy `Rate`, each without its FCS, at most at the power of
-  `set_max_power`. The hardware fills the
+  `set_max_power`, contending as `set_contention` says. Each received frame comes with the time it came in. Asleep,
+  the radio keeps its channel, filter and keys, and draws little. The hardware fills the
   duration field and acknowledges frames to the station's address; a frame to
   a unicast address is sent again with the Retry bit until it is acknowledged,
   and `Delivery` tells how it went. One task receives and one transmits. The

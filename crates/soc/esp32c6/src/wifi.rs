@@ -12,11 +12,11 @@ use core::sync::atomic::{AtomicBool, AtomicI8, AtomicU8, AtomicU32, Ordering};
 
 use devkit::claim::InUse;
 use devkit::executor::timeout;
-use devkit::hal::wlan::{Delivery, Filter, Mac, Rate, Received};
+use devkit::hal::wlan::{Contention, Delivery, Filter, Mac, Rate, Received};
 use devkit::hal::{Error, Result};
 use devkit::reg::{RW, Reg};
 use devkit::sync::{Mutex, Signal, Spinlock};
-use devkit::time::{Duration, spin};
+use devkit::time::{Duration, Instant, spin};
 
 use crate::interrupt::{Interrupt, Source};
 use crate::modem::{self, Module};
@@ -73,6 +73,9 @@ const RX_BUFFER_SIZE: usize = 0x6a4;
 const RX_HEADER: usize = 0x5c;
 const RX_SIG_LEN: usize = 0x54;
 const RX_STATE: usize = 0x58;
+/// In microseconds of `TSF`, as the frame started.
+const RX_TIME: usize = 0x0c;
+const TSF: usize = 0x000;
 const RX_STATE_UNDECRYPTED: u8 = 0xc6;
 const FCS: usize = 4;
 
@@ -89,6 +92,7 @@ const TX_WAIT: Duration = Duration::from_millis(100);
 const RELOAD_WAIT: Duration = Duration::from_millis(10);
 const PHY_TRACK_PERIOD: Duration = Duration::from_secs(1);
 const TIMEOUTS_BEFORE_RESET: u32 = 3;
+const CONTENTION: Contention = Contention { aifsn: 2, cw_min: 3, cw_max: 63 };
 
 const TX_POWER_TABLE: [(usize, u32); 13] = [
     (0x408, 0x0000_1414),
@@ -271,7 +275,10 @@ fn parse(data: &[u8], channel: u8) -> Option<Received> {
         return None;
     }
     let end = (RX_HEADER + sig_len.checked_sub(FCS)?).min(data.len());
-    Some(Received { frame: data[RX_HEADER..end].to_vec(), rssi: data[0] as i8, channel })
+    let stamp = u32::from_le_bytes([data[RX_TIME], data[RX_TIME + 1], data[RX_TIME + 2], data[RX_TIME + 3]]);
+    let age = pwr(TSF).read().wrapping_sub(stamp);
+    let at = Instant::now().checked_sub(Duration::from_micros(age.into())).unwrap_or_else(Instant::now);
+    Some(Received { frame: data[RX_HEADER..end].to_vec(), rssi: data[0] as i8, channel, at })
 }
 
 struct Tx {
@@ -292,7 +299,9 @@ struct Shared {
     run: AtomicU32,
     powers: Spinlock<[i8; RATE_CODES]>,
     max_power: AtomicI8,
+    contention: Spinlock<Contention>,
     on: AtomicBool,
+    asleep: AtomicBool,
     filter: Spinlock<Filter>,
     fatal: AtomicBool,
     timeouts: AtomicU32,
@@ -329,7 +338,9 @@ impl Wifi {
             run: AtomicU32::new(0),
             powers: Spinlock::new([0; RATE_CODES]),
             max_power: AtomicI8::new(i8::MAX),
+            contention: Spinlock::new(CONTENTION),
             on: AtomicBool::new(false),
+            asleep: AtomicBool::new(false),
             filter: Spinlock::new(Filter::Off),
             fatal: AtomicBool::new(false),
             timeouts: AtomicU32::new(0),
@@ -626,7 +637,9 @@ impl Shared {
                 if !state.started || self.run.load(Ordering::Acquire) != run {
                     return;
                 }
-                phy::track();
+                if !self.asleep.load(Ordering::Acquire) {
+                    phy::track();
+                }
             }
         });
         Ok(())
@@ -680,9 +693,34 @@ impl Shared {
         halt();
         state.interrupt = None;
         *self.rx.lock_async().await = None;
-        phy::disable();
-        modem::disable(Module::Wifi);
+        if !self.asleep.swap(false, Ordering::AcqRel) {
+            phy::disable();
+            modem::disable(Module::Wifi);
+        }
         state.started = false;
+    }
+
+    /// As ESP-IDF's modem sleep: the MAC halted, then the PHY and the clocks
+    /// of the Wi-Fi off; the MAC's state is kept.
+    async fn set_awake(&self, awake: bool) -> Result<()> {
+        let state = self.state.lock_async().await;
+        if !state.started {
+            return Err(Error::Unsupported);
+        }
+        if self.asleep.load(Ordering::Acquire) != awake {
+            return Ok(());
+        }
+        if awake {
+            modem::enable(Module::Wifi);
+            phy::enable();
+            release();
+            self.asleep.store(false, Ordering::Release);        } else {
+            self.asleep.store(true, Ordering::Release);
+            halt();
+            phy::disable();
+            modem::disable(Module::Wifi);
+        }
+        Ok(())
     }
 
     /// Of a rate by its code, in dBm.
@@ -741,6 +779,9 @@ impl Shared {
         if frame.len() < 10 || frame.len() + FCS > 0xfff {
             return Err(Error::InvalidArgument);
         }
+        if self.asleep.load(Ordering::Acquire) {
+            return Err(Error::Unsupported);
+        }
         let mut tx = self.tx.lock_async().await;
         if self.fatal.swap(false, Ordering::AcqRel) {
             devkit::error!("wifi: MAC error");
@@ -754,7 +795,10 @@ impl Shared {
         let descriptor = &mut *tx.descriptor as *mut Descriptor as usize;
         let (code, response) = rate_code(rate);
         let power = self.power(code) as u32 | (self.power(response) as u32) << 16 | (self.power(response) as u32) << 24;
-        let mut window = 3u32;
+        let contention = self.contention.with(|c| *c);
+        let aifsn = u32::from(contention.aifsn.min(15));
+        let cw_max = u32::from(contention.cw_max.min(1023));
+        let mut window = u32::from(contention.cw_min).min(cw_max);
         for attempt in 0..=retries {
             if attempt > 0 {
                 buffer[TX_PREFIX + 1] |= 0x08;
@@ -770,7 +814,7 @@ impl Shared {
             self.tx_done.fetch_and(!TXQ, Ordering::AcqRel);
             self.tx_failed.fetch_and(!TXQ, Ordering::AcqRel);
             let _ = self.tx_ready.try_take();
-            reg(TXQ_C + 8).write_value(2 << 24 | backoff << 12 | 0x3ff);
+            reg(TXQ_C + 8).write_value(aifsn << 24 | backoff << 12 | 0x3ff);
             reg(TXQ_C + 0xc).write_value(descriptor as u32 & 0xfffff | 0x60_0000 | u32::from(unicast) << 24);
             reg(TXQ_B).write_value((len + FCS as u32) & 0xfff | code << 12);
             clear(TXQ_C + 4, 8);
@@ -806,7 +850,7 @@ impl Shared {
             if done && status >> 12 & 0xf == 0 {
                 return Ok(Delivery::Acked { rssi: (status >> 16) as u8 as i8 });
             }
-            window = (window * 2 + 1).min(63);
+            window = (window * 2 + 1).min(cw_max);
         }
         Ok(Delivery::NotAcked)
     }
@@ -866,6 +910,14 @@ impl Mac for Wifi {
         if self.shared.on.load(Ordering::Acquire) {
             self.shared.set_response_powers();
         }
+    }
+
+    fn set_contention(&self, contention: Option<Contention>) {
+        self.shared.contention.with(|c| *c = contention.unwrap_or(CONTENTION));
+    }
+
+    async fn set_awake(&self, awake: bool) -> Result<()> {
+        self.shared.set_awake(awake).await
     }
 
     async fn transmit(&self, frame: &[u8], rate: Rate, retries: u8) -> Result<Delivery> {

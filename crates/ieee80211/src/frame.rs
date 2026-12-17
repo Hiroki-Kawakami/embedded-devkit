@@ -8,7 +8,7 @@
 use alloc::vec::Vec;
 
 use devkit::device::wireless::wifi::Security;
-use devkit::hal::wlan::Rate;
+use devkit::hal::wlan::{Contention, Rate};
 
 pub const HEADER: usize = 24;
 pub const BROADCAST: [u8; 6] = [0xff; 6];
@@ -23,15 +23,22 @@ pub const AUTH: u8 = 0xb0;
 pub const DEAUTH: u8 = 0xc0;
 pub const ACTION: u8 = 0xd0;
 pub const DATA: u8 = 0x08;
+pub const NULL: u8 = 0x48;
 pub const QOS_DATA: u8 = 0x88;
+pub const QOS_NULL: u8 = 0xc8;
+/// Of the first byte of the QoS Control field.
+pub const QOS_AMSDU: u8 = 0x80;
 
 pub const TO_DS: u8 = 0x01;
 pub const FROM_DS: u8 = 0x02;
+pub const POWER_MANAGEMENT: u8 = 0x10;
+pub const MORE_DATA: u8 = 0x20;
 pub const PROTECTED: u8 = 0x40;
 
 pub const EID_SSID: u8 = 0;
 pub const EID_RATES: u8 = 1;
 pub const EID_DS: u8 = 3;
+pub const EID_TIM: u8 = 5;
 pub const EID_COUNTRY: u8 = 7;
 pub const EID_RSN: u8 = 48;
 pub const EID_EXT_RATES: u8 = 50;
@@ -40,6 +47,9 @@ pub const EID_VENDOR: u8 = 221;
 pub const EID_RSNX: u8 = 244;
 
 const WPA_IE_HEAD: [u8; 4] = [0x00, 0x50, 0xf2, 0x01];
+const WMM_HEAD: [u8; 4] = [0x00, 0x50, 0xf2, 0x02];
+const WMM_INFO: u8 = 0;
+const WMM_PARAMETER: u8 = 1;
 pub const CAP_ESS: u16 = 1 << 0;
 pub const CAP_PRIVACY: u16 = 1 << 4;
 pub const CAP_SHORT_PREAMBLE: u16 = 1 << 5;
@@ -122,6 +132,10 @@ pub struct Bss {
     pub rsnx: Option<Vec<u8>>,
     /// Of the Country element.
     pub country: Option<[u8; 2]>,
+    /// It has a WMM element.
+    pub wmm: bool,
+    /// Of best effort, from the WMM Parameter element.
+    pub best_effort: Option<Contention>,
 }
 
 fn whole(id: u8, data: &[u8]) -> Vec<u8> {
@@ -145,6 +159,8 @@ pub fn parse_bss(frame: &[u8], rssi: i8, channel: u8) -> Option<Bss> {
         wpa: None,
         rsnx: None,
         country: None,
+        wmm: false,
+        best_effort: None,
     };
     for (id, data) in elements(&body[12..]) {
         match id {
@@ -155,10 +171,28 @@ pub fn parse_bss(frame: &[u8], rssi: i8, channel: u8) -> Option<Bss> {
             EID_RSN => bss.rsn = Some(whole(id, data)),
             EID_RSNX => bss.rsnx = Some(whole(id, data)),
             EID_VENDOR if data.starts_with(&WPA_IE_HEAD) => bss.wpa = Some(whole(id, data)),
+            EID_VENDOR if data.starts_with(&WMM_HEAD) => match data.get(4) {
+                Some(&WMM_INFO) => bss.wmm = true,
+                Some(&WMM_PARAMETER) => {
+                    bss.wmm = true;
+                    bss.best_effort = best_effort(data);
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
     Some(bss)
+}
+
+/// The record of AC_BE: ACI/AIFSN, then ECWmin and ECWmax, after the
+/// version, QoS Info and a reserved byte.
+fn best_effort(data: &[u8]) -> Option<Contention> {
+    data.get(8..24)?.chunks(4).find(|r| r[0] >> 5 & 3 == 0).map(|r| Contention {
+        aifsn: r[0] & 0x0f,
+        cw_min: (1 << (r[1] & 0x0f)) - 1,
+        cw_max: (1 << (r[1] >> 4)) - 1,
+    })
 }
 
 impl Bss {
@@ -239,6 +273,9 @@ pub fn assoc_request(own: [u8; 6], bss: &Bss, seq: u16, security: &[u8]) -> Vec<
     element(&mut f, EID_SSID, &bss.ssid);
     rates(&mut f);
     f.extend_from_slice(security);
+    if bss.wmm {
+        element(&mut f, EID_VENDOR, &[WMM_HEAD[0], WMM_HEAD[1], WMM_HEAD[2], WMM_HEAD[3], WMM_INFO, 1, 0]);
+    }
     f
 }
 
@@ -253,8 +290,55 @@ pub fn reason(frame: &[u8]) -> Option<u16> {
     Some(u16::from_le_bytes([b[0], b[1]]))
 }
 
-pub fn data_header(own: [u8; 6], bssid: [u8; 6], destination: [u8; 6], seq: u16) -> Vec<u8> {
-    header(DATA, TO_DS, bssid, own, destination, seq)
+/// With `qos`, QoS Data of best effort.
+pub fn data_header(own: [u8; 6], bssid: [u8; 6], destination: [u8; 6], seq: u16, qos: bool) -> Vec<u8> {
+    let mut f = header(if qos { QOS_DATA } else { DATA }, TO_DS, bssid, own, destination, seq);
+    if qos {
+        f.extend_from_slice(&[0, 0]);
+    }
+    f
+}
+
+/// A Null frame, or a QoS Null of best effort, which tells the AP whether we
+/// doze.
+pub fn null(own: [u8; 6], bssid: [u8; 6], seq: u16, doze: bool, qos: bool) -> Vec<u8> {
+    let mut f = header(if qos { QOS_NULL } else { NULL }, TO_DS | if doze { POWER_MANAGEMENT } else { 0 }, bssid, own, bssid, seq);
+    if qos {
+        f.extend_from_slice(&[0, 0]);
+    }
+    f
+}
+
+/// Of a beacon: its TSF, and the beacon interval in microseconds.
+pub fn beacon_timing(frame: &[u8]) -> Option<(u64, u64)> {
+    let fixed = frame.get(HEADER..HEADER + 10)?;
+    let tsf = u64::from_le_bytes(fixed[..8].try_into().ok()?);
+    let interval = u64::from(u16::from_le_bytes([fixed[8], fixed[9]])) * 1024;
+    (interval > 0).then_some((tsf, interval))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tim {
+    /// Beacons until the next DTIM, 0 for this one.
+    pub dtim_count: u8,
+    pub dtim_period: u8,
+    /// Group frames follow this DTIM beacon.
+    pub group: bool,
+    /// Frames to `aid` wait at the AP.
+    pub ours: bool,
+}
+
+pub fn tim(frame: &[u8], aid: u16) -> Option<Tim> {
+    let (_, data) = elements(frame.get(HEADER + 12..)?).find(|&(id, _)| id == EID_TIM)?;
+    let (&dtim_count, rest) = data.split_first()?;
+    let (&dtim_period, rest) = rest.split_first()?;
+    let (&control, bitmap) = rest.split_first()?;
+    let first = usize::from(control & 0xfe);
+    let byte = usize::from(aid / 8);
+    let ours = aid != 0
+        && byte >= first
+        && bitmap.get(byte - first).is_some_and(|b| b & 1 << (aid % 8) != 0);
+    Some(Tim { dtim_count, dtim_period, group: control & 1 != 0, ours })
 }
 
 pub fn llc(f: &mut Vec<u8>, ethertype: u16) {

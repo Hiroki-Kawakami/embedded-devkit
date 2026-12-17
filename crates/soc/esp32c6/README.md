@@ -174,9 +174,16 @@ since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
   checks of addresses and acknowledgements of the sniffer's interface.
 - **Transmitting** uses queue 0, one frame at a time, at the power of the
   PHY's table for the rate, as are the acknowledgements and CTS that it
-  sends, both at most `set_max_power`. Each try is programmed again, with a backoff from a window that
-  doubles up to 63 slots. A try that does not end within 100 ms fails with
+  sends, both at most `set_max_power`. Each try is programmed again, with the
+  AIFSN of `set_contention` and a backoff from a window that doubles from its
+  smallest to its largest; by default AIFSN 2 and 3 to 63 slots. A try that does not end within 100 ms fails with
   `Timeout`.
+- **Sleeping** halts the MAC and turns off the PHY and the modem's Wi-Fi
+  clocks, in the order of ESP-IDF's modem sleep. Waking turns them on in
+  reverse, the PHY with the results kept in RAM, in under 0.4 ms. The channel
+  stays tuned. The PHY does not track the temperature while asleep.
+- **Received frames** carry the time their first bit came in, from the MAC's
+  microsecond counter in the buffer's metadata.
 - **Channels**: the MAC is halted while the PHY tunes, at 20 MHz.
 - **Errors**: on an error that the MAC reports, or after 3 tries in a row that
   time out, the MAC is reset and set up again on its channel with its filter,

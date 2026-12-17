@@ -69,8 +69,9 @@ and `Unsupported` comes back if nothing fits.
 
 1. Authentication: open system, or SAE, each frame sent up to 3 times and
    answered within 500 ms. An anti-clogging token is sent back with the commit.
-2. Association: the SSID, the 12 legacy rates, our RSN or WPA element and the
-   RSNXE of H2E; status 0 is needed, else `Other(status)`.
+2. Association: the SSID, the 12 legacy rates, our RSN or WPA element, the
+   RSNXE of H2E, and a WMM Information element (without U-APSD) when the AP
+   has a WMM element; status 0 is needed, else `Other(status)`.
 3. The 4-way handshake within 10 s, and the group key handshake with WPA:
    `AuthFailed` if it does not end, or if the AP leaves during it.
 
@@ -80,12 +81,15 @@ keys: it drops what is protected before that.
 
 ## Frames
 
-Frames to the AP go as Data with To DS, LLC/SNAP before the ethertype, and
-come back from Data or QoS Data with From DS. Group frames that the AP sends
-back from us are dropped. CCMP and TKIP protect them with the pairwise key,
-with a PN or TSC that grows from 1; received ones are checked with the pairwise
-key or the group key of their key ID, and dropped when their PN does not grow.
-Once a network has keys, unprotected frames other than EAPOL are dropped.
+Frames to the AP go with To DS and LLC/SNAP before the ethertype: as QoS Data
+of best effort (TID 0) on a network joined with WMM, else as Data. They come
+back from Data or QoS Data with From DS; A-MSDUs are dropped. Group frames that
+the AP sends back from us are dropped. CCMP and TKIP protect them with the
+pairwise key, with a PN or TSC that grows from 1; received ones are checked
+with the pairwise key or the group key of their key ID, and dropped when their
+PN does not grow, for each TID apart. Once a network has keys, unprotected
+frames other than EAPOL are dropped. With WMM, the MAC contends with the AIFSN
+and windows of best effort from the AP's WMM Parameter element.
 
 With PMF, our Deauthentication frames and SA Query responses are protected with
 CCMP; Deauthentication and Disassociation frames from the AP count only if they
@@ -97,6 +101,38 @@ Data goes at the rates that both sides have, starting at the fastest up to
 step up after 20 acknowledged in a row. Management frames and EAPOL go at the
 AP's slowest basic rate.
 
+## Power save
+
+The radio sleeps while the station is started and not joined, except while it
+scans or joins. Joined, `PowerSave::None` keeps it awake. With `Min` it sleeps
+between DTIM beacons, and with `Max` it wakes for the first DTIM beacon at
+least 3 beacon intervals after the last one. The station
+wakes 1 ms before the beacon's time, which comes from the timestamp and
+interval of the AP's previous beacon. It sleeps again once the beacon is in,
+or after 30 ms without one. When it comes to doze while a beacon that it
+wakes for may be on the air, it stays awake for that beacon and the group
+frames after it.
+
+After 100 ms without a frame sent or received, a Null frame (QoS Null with
+WMM) with the Power Management bit tells the AP that the station dozes, and it
+buffers what comes for it. When a beacon's TIM has the station's AID, a Null
+frame without the bit fetches the buffered frames. When a DTIM beacon
+announces group frames, the station stays awake for them: 15 ms after the
+beacon and after each that has More Data, and 5 ms after one without it.
+Sending wakes the radio.
+
+With WMM, our frames go without the bit: the AP takes the station as awake
+until 100 ms after the last frame. Without WMM, a station that dozes sends
+with the bit and keeps dozing, and listens to every beacon for 300 ms after,
+for what answers it.
+
+A Null frame goes as a keep-alive every 10 s. In power save it goes with the
+bit, at the first moment the station dozes, whatever data goes meanwhile, and
+the station stays awake 5 ms after it for the AP's answer: some APs check on a
+station in power save only right after such a frame, and disassociate one
+that they could not check. Without power save, it goes without the bit, 10 s
+after the last data that the AP acknowledged.
+
 ## Leaving
 
 `disconnect` and `stop` send a Deauthentication, reason 3. Without a beacon
@@ -107,9 +143,9 @@ latest beacon.
 ## Not supported
 
 HT, VHT and HE (only legacy rates are offered, so there are no A-MPDUs or
-A-MSDUs), power save (`set_power_save` is kept, and the station stays awake),
-access points, fragments, WEP, 5 GHz and 6 GHz, and roaming.
+A-MSDUs), access categories other than best effort, PS-Poll, U-APSD, TWT, access points, fragments, WEP, 5 GHz and 6 GHz, and roaming.
 
 `devkit test devkit_ieee80211` runs on the host: beacons and their security,
-the authentication and association frames, Data to Ethernet, the Michael
+the authentication and association frames, WMM and QoS frames, the TIM and
+beacon timing, Data to Ethernet, the Michael
 vectors of IEEE 802.11, TKIP both ways, and BIP.
