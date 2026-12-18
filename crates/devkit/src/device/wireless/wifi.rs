@@ -148,6 +148,46 @@ pub enum Bandwidth {
     Mhz40,
 }
 
+/// When and how the radio moves to another AP of the network it joined.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Roaming {
+    /// Below this RSSI, in dBm, it looks for any stronger AP; after each look,
+    /// it waits for one `rssi_offset` dB lower, until the RSSI is back above.
+    pub low_rssi: Option<i8>,
+    pub rssi_offset: u8,
+    /// Below this RSSI, every `scan_interval`, it looks for an AP stronger by
+    /// `better_by` dB.
+    pub scan_below: Option<i8>,
+    pub scan_interval: Duration,
+    pub better_by: u8,
+    /// After it joins an AP or tries to move, before it looks again.
+    pub backoff: Duration,
+    /// Where the AP manages transitions (802.11v), it asks the AP where to go
+    /// once and this many more times, then goes by itself once.
+    pub assisted_retries: u8,
+    /// It goes by itself; where the AP manages transitions, after the AP did
+    /// not move it.
+    pub legacy: bool,
+    /// How often it asks the AP for its neighbors (802.11k).
+    pub neighbor_reports: Option<Duration>,
+}
+
+impl Default for Roaming {
+    fn default() -> Self {
+        Self {
+            low_rssi: Some(-60),
+            rssi_offset: 5,
+            scan_below: Some(-50),
+            scan_interval: Duration::from_secs(30),
+            better_by: 15,
+            backoff: Duration::from_secs(15),
+            assisted_retries: 2,
+            legacy: true,
+            neighbor_reports: None,
+        }
+    }
+}
+
 /// Whose rules the radio follows: the channels it may transmit on and the
 /// most power. A country is its ISO 3166 code.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -248,6 +288,12 @@ pub trait Driver: Send + Sync {
 
     /// Kept while the radio is stopped, and used from the next connection.
     fn set_bandwidth(&self, _bandwidth: Bandwidth) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
+    /// `None` stays with the AP joined. Takes effect at once, and is kept while
+    /// the radio is stopped.
+    fn set_roaming(&self, _roaming: Option<Roaming>) -> BoxFuture<'_, Result<()>> {
         Box::pin(async { Err(Error::Unsupported) })
     }
 }
@@ -553,6 +599,13 @@ impl Wifi {
     pub async fn set_bandwidth(&self, bandwidth: Bandwidth) -> Result<()> {
         let _operation = self.radio().operations.lock_async().await;
         self.driver().set_bandwidth(bandwidth).await
+    }
+
+    /// `None`, the default, stays with the AP joined. Once it moves, the state
+    /// is `Connected` with the new AP; the network interface stays up.
+    pub async fn set_roaming(&self, roaming: Option<Roaming>) -> Result<()> {
+        let _operation = self.radio().operations.lock_async().await;
+        self.driver().set_roaming(roaming).await
     }
 
     async fn leave(&self) -> Result<()> {

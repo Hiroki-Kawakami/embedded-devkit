@@ -15,6 +15,8 @@ pub const BROADCAST: [u8; 6] = [0xff; 6];
 
 pub const ASSOC_REQUEST: u8 = 0x00;
 pub const ASSOC_RESPONSE: u8 = 0x10;
+pub const REASSOC_REQUEST: u8 = 0x20;
+pub const REASSOC_RESPONSE: u8 = 0x30;
 pub const PROBE_REQUEST: u8 = 0x40;
 pub const PROBE_RESPONSE: u8 = 0x50;
 pub const BEACON: u8 = 0x80;
@@ -43,9 +45,15 @@ pub const EID_DS: u8 = 3;
 pub const EID_TIM: u8 = 5;
 pub const EID_COUNTRY: u8 = 7;
 pub const EID_HT_CAPABILITIES: u8 = 45;
+pub const EID_MEASUREMENT_REQUEST: u8 = 38;
+pub const EID_MEASUREMENT_REPORT: u8 = 39;
 pub const EID_RSN: u8 = 48;
 pub const EID_EXT_RATES: u8 = 50;
+pub const EID_AP_CHANNEL_REPORT: u8 = 51;
+pub const EID_NEIGHBOR_REPORT: u8 = 52;
+pub const EID_TIMEOUT_INTERVAL: u8 = 56;
 pub const EID_HT_OPERATION: u8 = 61;
+pub const EID_RRM_CAPABILITIES: u8 = 70;
 pub const EID_COEXISTENCE: u8 = 72;
 pub const EID_INTOLERANT_REPORT: u8 = 73;
 pub const EID_OBSS_SCAN: u8 = 74;
@@ -65,6 +73,7 @@ pub const CAP_ESS: u16 = 1 << 0;
 pub const CAP_PRIVACY: u16 = 1 << 4;
 pub const CAP_SHORT_PREAMBLE: u16 = 1 << 5;
 pub const CAP_SHORT_SLOT: u16 = 1 << 10;
+pub const CAP_RADIO_MEASUREMENT: u16 = 1 << 12;
 
 pub const ETHERTYPE_EAPOL: u16 = 0x888e;
 const LLC_SNAP: [u8; 6] = [0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00];
@@ -74,13 +83,39 @@ pub const AUTH_OPEN: u16 = 0;
 pub const AUTH_SAE: u16 = 3;
 pub const ACTION_BLOCK_ACK: u8 = 3;
 pub const ACTION_PUBLIC: u8 = 4;
+pub const ACTION_RADIO_MEASUREMENT: u8 = 5;
 pub const ACTION_SA_QUERY: u8 = 8;
+pub const ACTION_WNM: u8 = 10;
+pub const MEASUREMENT_REQUEST: u8 = 0;
+pub const MEASUREMENT_REPORT: u8 = 1;
+pub const NEIGHBOR_REQUEST: u8 = 4;
+pub const NEIGHBOR_RESPONSE: u8 = 5;
+pub const BTM_QUERY: u8 = 6;
+pub const BTM_REQUEST: u8 = 7;
+pub const BTM_RESPONSE: u8 = 8;
+pub const MEASUREMENT_BEACON: u8 = 5;
+pub const BEACON_PASSIVE: u8 = 0;
+pub const BEACON_TABLE: u8 = 2;
+/// Of the Measurement Request Mode field: it enables or disables reports
+/// that we would send by ourselves, rather than asking for one.
+pub const REQUEST_ENABLE: u8 = 1 << 1;
+/// Of the Measurement Report Mode field.
+pub const REPORT_INCAPABLE: u8 = 1 << 1;
+pub const REPORT_REFUSED: u8 = 1 << 2;
+pub const BTM_ACCEPT: u8 = 0;
+pub const BTM_REJECT: u8 = 1;
+pub const BTM_NO_CANDIDATES: u8 = 7;
+pub const BTM_REASON_BETTER_AP: u8 = 6;
+pub const BTM_REASON_LOW_RSSI: u8 = 16;
 pub const ADDBA_REQUEST: u8 = 0;
 pub const ADDBA_RESPONSE: u8 = 1;
 pub const DELBA: u8 = 2;
 pub const PUBLIC_COEXISTENCE: u8 = 0;
 pub const STATUS_SUCCESS: u16 = 0;
 pub const STATUS_DECLINED: u16 = 37;
+/// Associated already with PMF: the AP checks the old association first.
+pub const STATUS_COMEBACK: u16 = 30;
+const TIMEOUT_COMEBACK: u8 = 3;
 
 const HT_CAP_WIDTH_40: u16 = 1 << 1;
 const HT_CAP_SM_POWER_SAVE_OFF: u16 = 3 << 2;
@@ -90,6 +125,31 @@ const HT_CAP_RX_STBC_1: u16 = 1 << 8;
 const HT_CAP_DSSS_40: u16 = 1 << 12;
 pub const HT_CAP_INTOLERANT_40: u16 = 1 << 14;
 const EXT_CAP_COEXISTENCE: u8 = 1 << 0;
+/// Of the third byte.
+const EXT_CAP_BSS_TRANSITION: u8 = 1 << 3;
+/// Of the first byte of the RRM Enabled Capabilities element.
+const RRM_NEIGHBOR_REPORT: u8 = 1 << 1;
+const RRM_BEACON_PASSIVE: u8 = 1 << 4;
+const RRM_BEACON_ACTIVE: u8 = 1 << 5;
+const RRM_BEACON_TABLE: u8 = 1 << 6;
+/// Of the BSS Transition Management Request.
+const BTM_CANDIDATES: u8 = 1 << 0;
+pub const BTM_DISASSOC_IMMINENT: u8 = 1 << 2;
+const BTM_TERMINATION: u8 = 1 << 3;
+const BTM_URL: u8 = 1 << 4;
+const SUB_CANDIDATE_PREFERENCE: u8 = 3;
+const SUB_SSID: u8 = 0;
+const SUB_REPORTING_DETAIL: u8 = 2;
+const SUB_REQUEST: u8 = 10;
+const SUB_FRAME_BODY: u8 = 1;
+/// The BSSID Information of a neighbor that we name: reachable, with the same
+/// security.
+const NEIGHBOR_INFO: u32 = 3 | 1 << 2;
+const PHY_ERP: u8 = 6;
+const PHY_HT: u8 = 7;
+const PHY_HE: u8 = 14;
+/// The longest Reported Frame Body subelement.
+const FRAME_BODY_MAX: usize = 224;
 /// Of the 20/40 BSS Coexistence element.
 const COEXISTENCE_INTOLERANT: u8 = 1 << 1;
 const COEXISTENCE_WIDTH_REQUEST: u8 = 1 << 2;
@@ -181,6 +241,12 @@ pub struct Bss {
     /// It asks that no BSS around use 40 MHz.
     pub forbids_40: bool,
     pub he: Option<He>,
+    /// It answers Neighbor Report Requests (802.11k).
+    pub neighbor_reports: bool,
+    /// It manages BSS transitions (802.11v).
+    pub bss_transition: bool,
+    /// Of the frame it came in, after the header.
+    pub body: Vec<u8>,
 }
 
 /// Of the HE Capabilities and HE Operation elements of a BSS.
@@ -324,6 +390,9 @@ pub fn parse_bss(frame: &[u8], rssi: i8, channel: u8) -> Option<Bss> {
         obss_scan_interval: None,
         forbids_40: forbids_40(frame),
         he: None,
+        neighbor_reports: false,
+        bss_transition: false,
+        body: body.to_vec(),
     };
     let mut secondary = None;
     let mut he_operation = None;
@@ -332,6 +401,8 @@ pub fn parse_bss(frame: &[u8], rssi: i8, channel: u8) -> Option<Bss> {
             EID_HT_CAPABILITIES => bss.ht = parse_ht_capabilities(data),
             EID_HT_OPERATION => secondary = parse_ht_operation(data),
             EID_OBSS_SCAN if data.len() >= 6 => bss.obss_scan_interval = Some(u16::from_le_bytes([data[4], data[5]])),
+            EID_RRM_CAPABILITIES => bss.neighbor_reports = data.first().is_some_and(|b| b & RRM_NEIGHBOR_REPORT != 0),
+            EID_EXT_CAPABILITIES => bss.bss_transition = data.get(2).is_some_and(|b| b & EXT_CAP_BSS_TRANSITION != 0),
             EID_EXTENSION => match data.split_first() {
                 Some((&EXT_HE_CAPABILITIES, rest)) => bss.he = parse_he_capabilities(rest),
                 Some((&EXT_HE_OPERATION, rest)) => he_operation = parse_he_operation(rest),
@@ -442,9 +513,20 @@ pub fn ht_capabilities(own: &HtCapabilities, wide: bool) -> Vec<u8> {
     whole(EID_HT_CAPABILITIES, &body)
 }
 
-/// With `coexistence`, it takes part in 20/40 BSS coexistence management.
-pub fn extended_capabilities(coexistence: bool) -> Vec<u8> {
-    whole(EID_EXT_CAPABILITIES, &[if coexistence { EXT_CAP_COEXISTENCE } else { 0 }])
+/// With `coexistence`, it takes part in 20/40 BSS coexistence management;
+/// with `bss_transition`, in BSS transition management.
+pub fn extended_capabilities(coexistence: bool, bss_transition: bool) -> Vec<u8> {
+    let first = if coexistence { EXT_CAP_COEXISTENCE } else { 0 };
+    if bss_transition {
+        whole(EID_EXT_CAPABILITIES, &[first, 0, EXT_CAP_BSS_TRANSITION])
+    } else {
+        whole(EID_EXT_CAPABILITIES, &[first])
+    }
+}
+
+/// Neighbor reports, and beacon reports of each mode.
+pub fn rrm_capabilities() -> Vec<u8> {
+    whole(EID_RRM_CAPABILITIES, &[RRM_NEIGHBOR_REPORT | RRM_BEACON_PASSIVE | RRM_BEACON_ACTIVE | RRM_BEACON_TABLE, 0, 0, 0, 0])
 }
 
 pub fn probe_request(own: [u8; 6], ssid: &[u8], seq: u16) -> Vec<u8> {
@@ -470,19 +552,36 @@ pub fn parse_auth(frame: &[u8]) -> Option<(u16, u16, u16, &[u8])> {
     Some((word(0), word(2), word(4), &frame[HEADER + 6..]))
 }
 
-/// `security` and `ht` are whole elements.
-pub fn assoc_request(own: [u8; 6], bss: &Bss, seq: u16, security: &[u8], ht: &[u8]) -> Vec<u8> {
-    let mut f = header(ASSOC_REQUEST, 0, bss.bssid, own, bss.bssid, seq);
+/// A Reassociation Request with `current`, the AP that we leave. `security`
+/// and `capabilities` are whole elements; with `rrm`, `capabilities` has our
+/// RRM Enabled Capabilities.
+pub fn assoc_request(
+    own: [u8; 6],
+    bss: &Bss,
+    seq: u16,
+    current: Option<[u8; 6]>,
+    rrm: bool,
+    security: &[u8],
+    capabilities: &[u8],
+) -> Vec<u8> {
+    let kind = if current.is_some() { REASSOC_REQUEST } else { ASSOC_REQUEST };
+    let mut f = header(kind, 0, bss.bssid, own, bss.bssid, seq);
     let mut capability = CAP_ESS | CAP_SHORT_SLOT & bss.capability | CAP_SHORT_PREAMBLE & bss.capability;
     if bss.capability & CAP_PRIVACY != 0 {
         capability |= CAP_PRIVACY;
     }
+    if rrm {
+        capability |= CAP_RADIO_MEASUREMENT;
+    }
     f.extend_from_slice(&capability.to_le_bytes());
     f.extend_from_slice(&10u16.to_le_bytes());
+    if let Some(current) = current {
+        f.extend_from_slice(&current);
+    }
     element(&mut f, EID_SSID, &bss.ssid);
     rates(&mut f);
     f.extend_from_slice(security);
-    f.extend_from_slice(ht);
+    f.extend_from_slice(capabilities);
     if bss.wmm {
         element(&mut f, EID_VENDOR, &[WMM_HEAD[0], WMM_HEAD[1], WMM_HEAD[2], WMM_HEAD[3], WMM_INFO, 1, 0]);
     }
@@ -493,6 +592,14 @@ pub fn assoc_request(own: [u8; 6], bss: &Bss, seq: u16, security: &[u8], ht: &[u
 pub fn parse_assoc_response(frame: &[u8]) -> Option<(u16, u16)> {
     let b = frame.get(HEADER..HEADER + 6)?;
     Some((u16::from_le_bytes([b[2], b[3]]), u16::from_le_bytes([b[4], b[5]]) & 0x3fff))
+}
+
+/// Of an association response with status 30: the Association Comeback
+/// Time of its Timeout Interval element, in TUs.
+pub fn comeback(frame: &[u8]) -> Option<u32> {
+    elements(frame.get(HEADER + 6..)?)
+        .find(|&(id, data)| id == EID_TIMEOUT_INTERVAL && data.first() == Some(&TIMEOUT_COMEBACK))
+        .and_then(|(_, data)| Some(u32::from_le_bytes(data.get(1..5)?.try_into().ok()?)))
 }
 
 pub fn reason(frame: &[u8]) -> Option<u16> {
@@ -553,6 +660,192 @@ pub fn coexistence(intolerant: bool, channels: &[u8]) -> Vec<u8> {
         report.extend_from_slice(channels);
         element(&mut body, EID_INTOLERANT_REPORT, &report);
     }
+    body
+}
+
+/// An AP of a Neighbor Report element.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Neighbor {
+    pub bssid: [u8; 6],
+    pub channel: u8,
+    /// Of BSS transition: 0 excludes it, 255 is the most preferred.
+    pub preference: Option<u8>,
+}
+
+fn parse_neighbor(data: &[u8]) -> Option<Neighbor> {
+    let bssid = data.get(..6)?.try_into().ok()?;
+    let channel = *data.get(11)?;
+    let preference = elements(data.get(13..)?)
+        .find(|&(id, _)| id == SUB_CANDIDATE_PREFERENCE)
+        .and_then(|(_, d)| d.first().copied());
+    Some(Neighbor { bssid, channel, preference })
+}
+
+/// Of the Neighbor Report elements among `body`.
+pub fn neighbors(body: &[u8]) -> Vec<Neighbor> {
+    elements(body).filter(|&(id, _)| id == EID_NEIGHBOR_REPORT).filter_map(|(_, data)| parse_neighbor(data)).collect()
+}
+
+fn operating_class(channel: u8) -> u8 {
+    if channel == 14 { OPERATING_CLASS_2G4 + 1 } else { OPERATING_CLASS_2G4 }
+}
+
+fn phy_type(bss: &Bss) -> u8 {
+    if bss.he.is_some() {
+        PHY_HE
+    } else if bss.ht.is_some() {
+        PHY_HT
+    } else {
+        PHY_ERP
+    }
+}
+
+pub fn neighbor_request(token: u8) -> Vec<u8> {
+    alloc::vec![ACTION_RADIO_MEASUREMENT, NEIGHBOR_REQUEST, token]
+}
+
+/// Of a BSS Transition Management Request, after the category and action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BtmRequest {
+    pub token: u8,
+    pub mode: u8,
+    pub candidates: Vec<Neighbor>,
+}
+
+pub fn parse_btm_request(body: &[u8]) -> Option<BtmRequest> {
+    let token = *body.get(2)?;
+    let mode = *body.get(3)?;
+    let mut at = 7;
+    if mode & BTM_TERMINATION != 0 {
+        at += 12;
+    }
+    if mode & BTM_URL != 0 {
+        at += 1 + usize::from(*body.get(at)?);
+    }
+    let candidates = if mode & BTM_CANDIDATES != 0 { neighbors(body.get(at..)?) } else { Vec::new() };
+    Some(BtmRequest { token, mode, candidates })
+}
+
+/// With `target`, where we go, if we accept.
+pub fn btm_response(token: u8, status: u8, target: Option<[u8; 6]>) -> Vec<u8> {
+    let mut body = alloc::vec![ACTION_WNM, BTM_RESPONSE, token, status, 0];
+    if let Some(target) = target {
+        body.extend_from_slice(&target);
+    }
+    body
+}
+
+/// `candidates` go most preferred first.
+pub fn btm_query(token: u8, reason: u8, candidates: &[&Bss]) -> Vec<u8> {
+    let mut body = alloc::vec![ACTION_WNM, BTM_QUERY, token, reason];
+    for (i, bss) in candidates.iter().enumerate() {
+        let mut data = Vec::with_capacity(16);
+        data.extend_from_slice(&bss.bssid);
+        data.extend_from_slice(&NEIGHBOR_INFO.to_le_bytes());
+        data.extend_from_slice(&[operating_class(bss.channel), bss.channel, phy_type(bss)]);
+        data.extend_from_slice(&[SUB_CANDIDATE_PREFERENCE, 1, 255u8.saturating_sub(i as u8)]);
+        element(&mut body, EID_NEIGHBOR_REPORT, &data);
+    }
+    body
+}
+
+/// Of a Measurement Request element: its token, mode, type and request.
+pub fn measurement_requests(body: &[u8]) -> impl Iterator<Item = (u8, u8, u8, &[u8])> {
+    elements(body).filter(|&(id, data)| id == EID_MEASUREMENT_REQUEST && data.len() >= 3).map(|(_, d)| (d[0], d[1], d[2], &d[3..]))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BeaconRequest {
+    pub channel: u8,
+    /// In TUs.
+    pub duration: u16,
+    pub mode: u8,
+    pub bssid: [u8; 6],
+    pub ssid: Option<Vec<u8>>,
+    /// 0 without the frame body, 1 with the elements in `requested`, 2 with
+    /// all of them.
+    pub detail: u8,
+    pub requested: Vec<u8>,
+    /// Of its AP Channel Reports, those of 2.4 GHz.
+    pub channels: Vec<u8>,
+    /// It asks about 2.4 GHz.
+    pub ours: bool,
+}
+
+fn is_2g4(class: u8) -> bool {
+    (OPERATING_CLASS_2G4..=OPERATING_CLASS_2G4 + 3).contains(&class)
+}
+
+pub fn parse_beacon_request(data: &[u8]) -> Option<BeaconRequest> {
+    let fixed = data.get(..13)?;
+    let mut request = BeaconRequest {
+        channel: fixed[1],
+        duration: u16::from_le_bytes([fixed[4], fixed[5]]),
+        mode: fixed[6],
+        bssid: fixed[7..13].try_into().ok()?,
+        ssid: None,
+        detail: 2,
+        requested: Vec::new(),
+        channels: Vec::new(),
+        ours: is_2g4(fixed[0]),
+    };
+    for (id, sub) in elements(&data[13..]) {
+        match id {
+            SUB_SSID => request.ssid = Some(sub.to_vec()),
+            SUB_REPORTING_DETAIL => request.detail = sub.first().copied().unwrap_or(2),
+            SUB_REQUEST => request.requested = sub.to_vec(),
+            EID_AP_CHANNEL_REPORT => {
+                if let Some((&class, channels)) = sub.split_first()
+                    && is_2g4(class)
+                {
+                    request.channels.extend_from_slice(channels);
+                    request.ours = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(request)
+}
+
+/// A Measurement Report element without a report, with `mode` saying why.
+pub fn empty_report(token: u8, mode: u8, kind: u8) -> Vec<u8> {
+    whole(EID_MEASUREMENT_REPORT, &[token, mode, kind])
+}
+
+/// A Measurement Report element of `bss`. `start` is the TSF of the serving AP
+/// when the measurement began.
+pub fn beacon_report(token: u8, request: &BeaconRequest, bss: &Bss, start: u64) -> Vec<u8> {
+    let mut data = Vec::with_capacity(255);
+    data.extend_from_slice(&[token, 0, MEASUREMENT_BEACON, operating_class(bss.channel), bss.channel]);
+    data.extend_from_slice(&start.to_le_bytes());
+    data.extend_from_slice(&request.duration.to_le_bytes());
+    let rcpi = ((i16::from(bss.rssi) + 110) * 2).clamp(0, 220) as u8;
+    data.extend_from_slice(&[phy_type(bss), rcpi, 255]);
+    data.extend_from_slice(&bss.bssid);
+    data.push(0);
+    data.extend_from_slice(&(start as u32).to_le_bytes());
+    if request.detail > 0
+        && let Some(fixed) = bss.body.get(..12)
+    {
+        let mut frame_body = fixed.to_vec();
+        let wanted = |id: u8| request.detail >= 2 || request.requested.contains(&id);
+        for (id, element_data) in elements(&bss.body[12..]).filter(|&(id, _)| wanted(id)) {
+            if frame_body.len() + 2 + element_data.len() > FRAME_BODY_MAX {
+                break;
+            }
+            element(&mut frame_body, id, element_data);
+        }
+        element(&mut data, SUB_FRAME_BODY, &frame_body);
+    }
+    whole(EID_MEASUREMENT_REPORT, &data)
+}
+
+/// The body of a Radio Measurement Report frame.
+pub fn measurement_report(dialog: u8, reports: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(3 + reports.len());
+    body.extend_from_slice(&[ACTION_RADIO_MEASUREMENT, MEASUREMENT_REPORT, dialog]);
+    body.extend_from_slice(reports);
     body
 }
 

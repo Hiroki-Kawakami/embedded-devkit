@@ -73,7 +73,10 @@ and `Unsupported` comes back if nothing fits.
    RSNXE of H2E, an HT Capabilities element when both the MAC and the AP have
    HT and the pairwise cipher is not TKIP, and a WMM Information element
    (without U-APSD) when the AP has a WMM element; status 0 is needed, else
-   `Other(status)`.
+   `Other(status)`. With status 30, the AP still holds an association of
+   ours with PMF and checks it first: the request goes again after the
+   Association Comeback Time, 2 s at most. Protected Deauthentication and
+   Disassociation frames meanwhile end that old association and are ignored.
 3. The 4-way handshake within 10 s, and the group key handshake with WPA:
    `AuthFailed` if it does not end, or if the AP leaves during it.
 
@@ -164,6 +167,51 @@ then goes at HE-MCS 0 up to the highest of both sides, with a 0.8 µs guard
 interval and 2x HE-LTF, starting at MCS 3, as A-MPDUs once Block Ack runs and
 as single MPDUs before; the rest goes as without HE.
 
+## Roaming
+
+With `set_roaming`, the station moves to another AP of the network it joined:
+one with the same SSID, whose security `select` takes, and SAE where the
+network joined had it. Every second it averages the RSSI of the AP's beacons;
+`backoff` after it joined or last tried, it looks for an AP when the RSSI falls
+below the threshold, which starts at `low_rssi`, goes `rssi_offset` lower after
+each look and back once the RSSI is above `low_rssi` again, for any stronger
+one; or below `scan_below`, every `scan_interval`, for one `better_by` dB
+stronger. It looks with the AP's neighbors when it can, as below, else on all
+channels, telling the AP that it dozes as for coexistence, and takes the
+strongest.
+
+With an AP whose Extended Capabilities have BSS Transition, it first sends a
+BSS Transition Management Query (reason 16, low RSSI, or 6, a better AP) with up to 5 of the
+APs found, strongest first, and leaves the move to the AP's request; after
+`assisted_retries` more tries, the next one goes by itself, if `legacy`.
+
+To move, it authenticates with the new AP, sends a Reassociation Request with
+the address of the AP that it leaves, and does the 4-way handshake again; the
+PMK of a passphrase is derived once per network. The interface stays up, and
+the radio reports `connected` with the new BSSID; renewing the address is for
+the user. If the new AP does not take it, it reassociates with the old one,
+else reports `Lost`.
+
+While roaming is set at association, the station offers these to any AP:
+
+- **Radio measurements (802.11k).** RRM Enabled Capabilities with neighbor
+  reports and beacon reports of each mode. From an AP whose RRM Enabled
+  Capabilities have neighbor reports, before it looks, and every
+  `neighbor_reports` if set, it asks for a Neighbor Report, and looks on the
+  channels of the neighbors and its own, if any come within 500 ms. A Beacon
+  Request of 2.4 GHz is answered with a Beacon Report of each AP found on the
+  channel, all of them (channel 0), or those of its AP Channel Reports
+  (channel 255), that matches its BSSID and SSID: a scan of 120 ms per
+  channel, passive or active, or the last scan for the table mode. The frame
+  body goes with the reporting detail asked for, 2 by default, cut at a whole
+  element within 224 bytes. Other measurements are answered as incapable.
+- **BSS transition management (802.11v).** Extended Capabilities with BSS
+  Transition. A BSS Transition Management Request is accepted for the first
+  of its candidates, by preference, that a scan of their channels finds
+  joinable; without candidates and with Disassociation Imminent, for the
+  strongest AP found on all channels. Otherwise it is answered with status 7,
+  no suitable candidate, or 1, rejected, while roaming is not set.
+
 ## Power save
 
 The radio sleeps while the station is started and not joined, except while it
@@ -208,10 +256,12 @@ latest beacon.
 VHT, UL OFDMA, BSS Color collisions, sending A-MSDUs, HT or HE with more than
 one spatial stream, STBC to send, LDPC, Greenfield, Notify Channel Width and SM Power Save frames, access
 categories other than best effort, PS-Poll, U-APSD, TWT, access points,
-fragments, WEP, 5 GHz and 6 GHz, and roaming.
+fragments, WEP, 5 GHz and 6 GHz, fast BSS transition (802.11r), PMKSA
+caching, and avoiding APs that failed to take the station.
 
 `devkit test devkit_ieee80211` runs on the host: beacons and their security,
-the authentication and association frames, WMM and QoS frames, the HT and HE
-elements, Block Ack and 20/40 frames, A-MSDUs, the reordering of Block Ack,
+the authentication, association and reassociation frames, WMM and QoS frames,
+the HT and HE elements, Block Ack and 20/40 frames, the frames of radio
+measurements and BSS transitions, A-MSDUs, the reordering of Block Ack,
 the TIM and beacon timing, Data to Ethernet, the Michael vectors of IEEE
 802.11, TKIP both ways, and BIP.

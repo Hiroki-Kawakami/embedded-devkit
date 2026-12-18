@@ -87,6 +87,9 @@ fn bss(rsn: Option<&str>, wpa: Option<&str>, capability: u16) -> Bss {
         obss_scan_interval: None,
         forbids_40: false,
         he: None,
+        neighbor_reports: false,
+        bss_transition: false,
+        body: Vec::new(),
     }
 }
 
@@ -98,7 +101,7 @@ fn wmm() {
     let network = frame::parse_bss(&beacon(&e, frame::CAP_ESS), -40, 1).unwrap();
     assert!(network.wmm);
     assert_eq!(network.best_effort, Some(Contention { aifsn: 3, cw_min: 15, cw_max: 1023 }));
-    let request = frame::assoc_request(STA, &network, 1, &[], &[]);
+    let request = frame::assoc_request(STA, &network, 1, None, false, &[], &[]);
     assert!(request.ends_with(&hex("dd07 0050f2 02 00 01 00")));
     let data = frame::data_header(STA, AP, frame::BROADCAST, 5, true);
     assert_eq!(frame::kind(&data), frame::QOS_DATA);
@@ -106,7 +109,7 @@ fn wmm() {
     let null = frame::null(STA, AP, 6, true, true);
     assert_eq!((frame::kind(&null), frame::flags(&null), null.len()), (frame::QOS_NULL, frame::TO_DS | frame::POWER_MANAGEMENT, 26));
     let legacy = bss(None, None, frame::CAP_ESS);
-    assert!(!frame::assoc_request(STA, &legacy, 1, &[], &[]).windows(4).any(|w| w == [0x00, 0x50, 0xf2, 0x02]));
+    assert!(!frame::assoc_request(STA, &legacy, 1, None, false, &[], &[]).windows(4).any(|w| w == [0x00, 0x50, 0xf2, 0x02]));
 }
 
 #[test]
@@ -151,10 +154,24 @@ fn auth_and_assoc() {
     let mut reply = frame::header(frame::ASSOC_RESPONSE, 0, STA, AP, AP, 2);
     reply.extend_from_slice(&[0x11, 0x04, 0, 0, 0x05, 0xc0]);
     assert_eq!(frame::parse_assoc_response(&reply), Some((0, 5)));
-    let request = frame::assoc_request(STA, &bss(None, None, frame::CAP_ESS), 3, &[0xdd, 0], &[]);
+    let mut busy = frame::header(frame::REASSOC_RESPONSE, 0, STA, AP, AP, 3);
+    busy.extend_from_slice(&[0x11, 0x04, 30, 0, 0, 0]);
+    frame::element(&mut busy, frame::EID_TIMEOUT_INTERVAL, &[3, 0xe8, 0x03, 0, 0]);
+    assert_eq!(frame::parse_assoc_response(&busy), Some((frame::STATUS_COMEBACK, 0)));
+    assert_eq!(frame::comeback(&busy), Some(1000));
+    let request = frame::assoc_request(STA, &bss(None, None, frame::CAP_ESS), 3, None, false, &[0xdd, 0], &[]);
     assert_eq!(frame::addr(&request, 0), Some(AP));
     let ids: Vec<u8> = frame::elements(&request[frame::HEADER + 4..]).map(|(id, _)| id).collect();
     assert_eq!(ids, [frame::EID_SSID, frame::EID_RATES, frame::EID_EXT_RATES, frame::EID_VENDOR]);
+
+    let current = [0x02, 0, 0, 0, 0, 1];
+    let request = frame::assoc_request(STA, &bss(None, None, frame::CAP_ESS), 3, Some(current), true, &[], &frame::rrm_capabilities());
+    assert_eq!(frame::kind(&request), frame::REASSOC_REQUEST);
+    let capability = u16::from_le_bytes([request[frame::HEADER], request[frame::HEADER + 1]]);
+    assert_ne!(capability & frame::CAP_RADIO_MEASUREMENT, 0);
+    assert_eq!(request[frame::HEADER + 4..frame::HEADER + 10], current);
+    let ids: Vec<u8> = frame::elements(&request[frame::HEADER + 10..]).map(|(id, _)| id).collect();
+    assert_eq!(ids, [frame::EID_SSID, frame::EID_RATES, frame::EID_EXT_RATES, frame::EID_RRM_CAPABILITIES]);
 }
 
 const OWN_HT: HtCapabilities = HtCapabilities {
@@ -175,7 +192,8 @@ fn ht_elements() {
     assert_eq!((narrow[5], narrow[17]), (0xff, 1));
     let wide = frame::ht_capabilities(&OWN_HT, true);
     assert_eq!(u16::from_le_bytes([wide[2], wide[3]]), 0x116e);
-    assert_eq!(frame::extended_capabilities(true), [frame::EID_EXT_CAPABILITIES, 1, 1]);
+    assert_eq!(frame::extended_capabilities(true, false), [frame::EID_EXT_CAPABILITIES, 1, 1]);
+    assert_eq!(frame::extended_capabilities(false, true), [frame::EID_EXT_CAPABILITIES, 3, 0, 0, 0x08]);
 
     let mut e = Vec::new();
     frame::element(&mut e, frame::EID_HT_CAPABILITIES, &hex("ef19 1b ffff0000 000000000000000000000000 0000 00000000 00"));
@@ -393,4 +411,43 @@ fn bip() {
     assert_eq!(frame::bip_verify(&igtk, &f), Some([1, 0, 0, 0, 0, 0]));
     *f.last_mut().unwrap() ^= 1;
     assert_eq!(frame::bip_verify(&igtk, &f), None);
+}
+
+#[test]
+fn roaming_frames() {
+    let mut e = Vec::new();
+    frame::element(&mut e, frame::EID_SSID, b"net");
+    frame::element(&mut e, frame::EID_RRM_CAPABILITIES, &[0x73, 0, 0, 0, 0]);
+    frame::element(&mut e, frame::EID_EXT_CAPABILITIES, &[0, 0, 0x08]);
+    let bss = frame::parse_bss(&beacon(&e, frame::CAP_ESS), -50, 6).unwrap();
+    assert!(bss.neighbor_reports && bss.bss_transition);
+    assert_eq!(bss.body.len(), 12 + e.len());
+
+    let request = hex("0a07 09 0d 0a00 ff 040a 00000000000000000a00 3410 021122334466 8f000000 51 06 07 0301ff");
+    let parsed = frame::parse_btm_request(&request).unwrap();
+    assert_eq!((parsed.token, parsed.mode & frame::BTM_DISASSOC_IMMINENT != 0), (9, true));
+    let neighbor = frame::Neighbor { bssid: [0x02, 0x11, 0x22, 0x33, 0x44, 0x66], channel: 6, preference: Some(255) };
+    assert_eq!(parsed.candidates, [neighbor]);
+    assert_eq!(frame::btm_response(9, frame::BTM_ACCEPT, Some(AP)), hex("0a08 09 00 00 021122334455"));
+    assert_eq!(frame::btm_query(3, frame::BTM_REASON_LOW_RSSI, &[&bss]), hex("0a06 03 10 3410 021122334455 07000000 51 06 06 0301ff"));
+    assert_eq!(frame::neighbors(&hex("3410 021122334466 8f000000 51 06 07 0301ff")), [neighbor]);
+
+    let body = hex("261e 01 00 05 51 00 0000 6400 01 ffffffffffff 0003 6e6574 020100 3304 51 01 06 0b");
+    let (token, mode, kind, data) = frame::measurement_requests(&body).next().unwrap();
+    assert_eq!((token, mode, kind), (1, 0, frame::MEASUREMENT_BEACON));
+    let beacon_request = frame::parse_beacon_request(data).unwrap();
+    assert_eq!((beacon_request.channel, beacon_request.duration, beacon_request.mode), (0, 100, 1));
+    assert_eq!((beacon_request.ssid.as_deref(), beacon_request.detail), (Some(&b"net"[..]), 0));
+    assert_eq!((beacon_request.channels.as_slice(), beacon_request.ours), (&[1, 6, 11][..], true));
+
+    let report = frame::beacon_report(1, &beacon_request, &bss, 0x0102_0304);
+    assert_eq!((report[0], report[1]), (frame::EID_MEASUREMENT_REPORT, 29));
+    assert_eq!(report[2..7], [1, 0, frame::MEASUREMENT_BEACON, 81, 6]);
+    assert_eq!(report[17..20], [6, 120, 255]);
+    assert_eq!(report[20..26], AP);
+    let full = frame::BeaconRequest { detail: 2, ..beacon_request };
+    let report = frame::beacon_report(1, &full, &bss, 0);
+    assert_eq!(report[31..33], [1, (12 + e.len()) as u8]);
+    assert_eq!(report[45..], e[..]);
+    assert_eq!(frame::empty_report(2, frame::REPORT_INCAPABLE, 9), [frame::EID_MEASUREMENT_REPORT, 3, 2, 2, 9]);
 }

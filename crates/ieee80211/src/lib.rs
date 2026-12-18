@@ -24,8 +24,8 @@ use alloc::vec::Vec;
 use devkit::device::DeviceId;
 use devkit::device::netif::{self, Frames, Medium, TransmitError};
 use devkit::device::wireless::wifi::{
-    Auth, Bands, Bandwidth, BoxFuture, Country, Events, Modes, PowerSave, Result as WifiResult, ScanRecord, Securities,
-    StationConfig,
+    Auth, Bands, Bandwidth, BoxFuture, Country, Events, Modes, PowerSave, Result as WifiResult, Roaming, ScanRecord,
+    Securities, StationConfig,
 };
 use devkit::device::wireless::{self, Info};
 use devkit::hal::wlan::Mac;
@@ -126,6 +126,11 @@ impl<M: Mac> devkit::device::wireless::wifi::Driver for Radio<M> {
 
     fn set_bandwidth(&self, bandwidth: Bandwidth) -> BoxFuture<'_, WifiResult<()>> {
         self.inner.set_bandwidth(bandwidth);
+        boxed(async { Ok(()) })
+    }
+
+    fn set_roaming(&self, roaming: Option<Roaming>) -> BoxFuture<'_, WifiResult<()>> {
+        self.inner.set_roaming(roaming);
         boxed(async { Ok(()) })
     }
 }

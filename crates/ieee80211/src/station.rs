@@ -13,7 +13,7 @@ use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use devkit::device::netif::{Frame, Frames, TransmitError};
 use devkit::device::wireless::wifi::{
-    self, Auth, Bandwidth, Country, DisconnectReason, Events, PowerSave, ScanRecord, StationConfig,
+    self, Auth, Bandwidth, Country, DisconnectReason, Events, PowerSave, Roaming, ScanRecord, StationConfig,
 };
 use devkit::executor::{Spawner, sleep, timeout};
 use devkit::hal::wlan::{
@@ -28,17 +28,22 @@ use crate::block_ack::{self, Reorder, TxBlockAck};
 use crate::frame::{self, Bss};
 use crate::regulatory::{self, Rules};
 use crate::tkip;
+use roaming::{Credentials, Request};
+
+mod roaming;
 
 const CHANNELS: core::ops::RangeInclusive<u8> = 1..=13;
 const DWELL: Duration = Duration::from_millis(120);
 const REPLY_WAIT: Duration = Duration::from_millis(500);
 const TRIES: usize = 3;
+const COMEBACK_MAX: Duration = Duration::from_secs(2);
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 const EAPOL_SENT_WAIT: Duration = Duration::from_secs(1);
 const KEY_INSTALL_WAIT: Duration = Duration::from_millis(100);
 const BEACON_LOSS: Duration = Duration::from_secs(10);
 const WATCH: Duration = Duration::from_secs(1);
 const QUEUE: usize = 16;
+const REQUESTS: usize = 4;
 const THREAD_STACK: usize = devkit_config::ieee80211::STACK_SIZE as usize;
 const TRANSMISSIONS: u8 = 8;
 const TRIES_AT_RATE: u8 = 2;
@@ -172,6 +177,8 @@ struct Link {
     /// A Null frame goes then; without power save, data to the AP that is
     /// acknowledged puts it off.
     keep_alive: Instant,
+    /// We offered radio measurements and BSS transition management.
+    roaming: bool,
 }
 
 /// Of the AP's last beacon: its TSF and when it came, by our clock.
@@ -451,6 +458,16 @@ pub(crate) struct Inner<M> {
     power_save: Mutex<PowerSave>,
     country: Mutex<Country>,
     bandwidth: Mutex<Bandwidth>,
+    roaming: Mutex<Option<Roaming>>,
+    credentials: Mutex<Option<Credentials>>,
+    neighbors: Mutex<Vec<frame::Neighbor>>,
+    neighbor_reply: Signal<()>,
+    requests: Sender<Request>,
+    requests_rx: Mutex<Option<Receiver<Request>>>,
+    /// Of the last scan, while we offer beacon reports from it.
+    last_scan: Mutex<Vec<Bss>>,
+    /// Held by each operation and by roaming, which run one at a time.
+    operation: Mutex<()>,
     scanning: Mutex<()>,
     started: AtomicBool,
     blocked: AtomicBool,
@@ -465,6 +482,7 @@ pub(crate) struct Inner<M> {
 impl<M: Mac> Inner<M> {
     pub fn new(mac: M, random: fn(&mut [u8])) -> Arc<Self> {
         let (queue, queue_rx) = channel(QUEUE);
+        let (requests, requests_rx) = channel(REQUESTS);
         Arc::new(Self {
             mac,
             random,
@@ -485,6 +503,14 @@ impl<M: Mac> Inner<M> {
             power_save: Mutex::new(PowerSave::default()),
             country: Mutex::new(Country::AUTO),
             bandwidth: Mutex::new(Bandwidth::Mhz20),
+            roaming: Mutex::new(None),
+            credentials: Mutex::new(None),
+            neighbors: Mutex::new(Vec::new()),
+            neighbor_reply: Signal::new(),
+            requests,
+            requests_rx: Mutex::new(Some(requests_rx)),
+            last_scan: Mutex::new(Vec::new()),
+            operation: Mutex::new(()),
             scanning: Mutex::new(()),
             started: AtomicBool::new(false),
             blocked: AtomicBool::new(false),
@@ -531,7 +557,7 @@ impl<M: Mac> Inner<M> {
         let worker = match worker {
             Some(worker) => worker,
             None => {
-                let Some(queue_rx) = self.queue_rx.lock().take() else {
+                let (Some(queue_rx), Some(requests_rx)) = (self.queue_rx.lock().take(), self.requests_rx.lock().take()) else {
                     return Err(wifi::Error::Hardware(devkit::hal::Error::Unsupported));
                 };
                 let spawned = thread::Builder::new().name("wifi").stack_size(THREAD_STACK).spawn_local_executor(|_| {});
@@ -543,6 +569,7 @@ impl<M: Mac> Inner<M> {
                 worker.spawn(self.clone().transmit_task(queue_rx));
                 worker.spawn(self.clone().power_task());
                 worker.spawn(self.clone().coexistence_task());
+                worker.spawn(self.clone().roaming_task(requests_rx));
                 *self.worker.lock() = Some(worker.clone());
                 worker
             }
@@ -551,7 +578,12 @@ impl<M: Mac> Inner<M> {
         self.busy.fetch_add(1, Ordering::AcqRel);
         // Made there, not here: the future of a scan or a join is large, and
         // it would be moved through the caller's stack.
-        let result = worker.spawn(async move { Box::pin(work(inner)).await }).await;
+        let result = worker
+            .spawn(async move {
+                let _operation = inner.operation.lock_async().await;
+                Box::pin(work(inner.clone())).await
+            })
+            .await;
         self.busy.fetch_sub(1, Ordering::AcqRel);
         self.power.signal(());
         result
@@ -736,16 +768,7 @@ impl<M: Mac> Inner<M> {
                 let interval = l.bss.obss_scan_interval.unwrap_or(COEXISTENCE_INTERVAL).max(1);
                 l.next_coexistence = now + Duration::from_secs(interval.into());
             }
-            self.busy.fetch_add(1, Ordering::AcqRel);
-            if self.send_null(true).await
-                && let Some(l) = self.link.lock().as_mut()
-            {
-                l.dozing = true;
-            }
-            let found = self.scan_bss(&[]).await;
-            self.busy.fetch_sub(1, Ordering::AcqRel);
-            self.power.signal(());
-            let Ok(found) = found else { continue };
+            let Ok(found) = self.scan_away(&[], &[], true).await else { continue };
             let mut channels: Vec<u8> = found.iter().filter(|b| b.ht.is_none()).map(|b| b.channel).collect();
             channels.sort_unstable();
             channels.dedup();
@@ -776,6 +799,10 @@ impl<M: Mac> Inner<M> {
 
     pub fn set_bandwidth(&self, bandwidth: Bandwidth) {
         *self.bandwidth.lock() = bandwidth;
+    }
+
+    pub fn set_roaming(&self, roaming: Option<Roaming>) {
+        *self.roaming.lock() = roaming;
     }
 
     pub fn rssi(&self) -> wifi::Result<i8> {
@@ -845,7 +872,23 @@ impl<M: Mac> Inner<M> {
         }
     }
 
-    async fn scan_bss(&self, ssid: &[u8]) -> wifi::Result<Vec<Bss>> {
+    /// While joined: tells the AP that we doze first, and keeps the radio
+    /// awake.
+    async fn scan_away(&self, ssid: &[u8], channels: &[u8], probe: bool) -> wifi::Result<Vec<Bss>> {
+        self.busy.fetch_add(1, Ordering::AcqRel);
+        if self.send_null(true).await
+            && let Some(l) = self.link.lock().as_mut()
+        {
+            l.dozing = true;
+        }
+        let found = self.scan_bss(ssid, channels, probe).await;
+        self.busy.fetch_sub(1, Ordering::AcqRel);
+        self.power.signal(());
+        found
+    }
+
+    /// Of `channels`, or of all with none.
+    async fn scan_bss(&self, ssid: &[u8], channels: &[u8], probe: bool) -> wifi::Result<Vec<Bss>> {
         let _scanning = self.scanning.lock_async().await;
         {
             let _radio = self.radio.lock_async().await;
@@ -858,14 +901,14 @@ impl<M: Mac> Inner<M> {
         let fixed = *self.country.lock() != Country::AUTO;
         self.mac.set_max_power(rules.max_dbm);
         let result: wifi::Result<()> = async {
-            for channel in CHANNELS {
+            for channel in CHANNELS.filter(|c| channels.is_empty() || channels.contains(c)) {
                 let active = channel <= rules.last;
                 if !active && fixed {
                     continue;
                 }
                 self.mac.set_channel(channel, Secondary::None).await?;
                 self.mac.set_filter(Filter::Scan);
-                if active {
+                if active && probe {
                     let probe = frame::probe_request(own, ssid, self.next_seq());
                     let _ = self.send(&probe, &once(LegacyRate::Mbps1)).await;
                 }
@@ -876,11 +919,14 @@ impl<M: Mac> Inner<M> {
         .await;
         let found = self.scan.lock().take().unwrap_or_default();
         self.settle().await;
+        if self.link.lock().as_ref().is_some_and(|l| l.roaming) {
+            *self.last_scan.lock() = found.clone();
+        }
         result.map(|()| found)
     }
 
     pub async fn scan(&self) -> wifi::Result<Vec<ScanRecord>> {
-        let found = self.scan_bss(&[]).await?;
+        let found = self.scan_bss(&[], &[], true).await?;
         Ok(found
             .into_iter()
             .filter(|bss| !bss.is_hidden())
@@ -899,8 +945,11 @@ impl<M: Mac> Inner<M> {
             loop {
                 let reply = inbox.recv_async().await?;
                 // Before we are authenticated, these can only end an earlier
-                // session that the AP still holds for us.
-                let ends = matches!(frame::kind(&reply), frame::DEAUTH | frame::DISASSOC) && kind != frame::AUTH;
+                // session that the AP still holds for us, as can protected
+                // ones before we have keys.
+                let ends = matches!(frame::kind(&reply), frame::DEAUTH | frame::DISASSOC)
+                    && kind != frame::AUTH
+                    && frame::flags(&reply) & frame::PROTECTED == 0;
                 if ends || frame::kind(&reply) == kind {
                     return Some(reply);
                 }
@@ -913,7 +962,8 @@ impl<M: Mac> Inner<M> {
 
     pub async fn connect(&self, config: &StationConfig<'_>) -> wifi::Result<()> {
         self.leave(None).await;
-        let found = self.scan_bss(config.ssid).await?;
+        *self.credentials.lock() = Some(Credentials::new(config));
+        let found = self.scan_bss(config.ssid, &[], true).await?;
         let bss = found
             .into_iter()
             .filter(|b| b.ssid == config.ssid)
@@ -939,7 +989,7 @@ impl<M: Mac> Inner<M> {
         } else {
             None
         };
-        match self.join(config, bss, network).await {
+        match self.join(config, bss, network, None).await {
             Ok(()) => Ok(()),
             Err(Joining::Failed(reason)) => {
                 self.abandon().await;
@@ -961,7 +1011,8 @@ impl<M: Mac> Inner<M> {
         self.mac.set_filter(Filter::Off);
     }
 
-    async fn join(&self, config: &StationConfig<'_>, bss: Bss, network: Option<Network>) -> Result<(), Joining> {
+    /// With `current`, moves there from that AP.
+    async fn join(&self, config: &StationConfig<'_>, bss: Bss, network: Option<Network>, current: Option<[u8; 6]>) -> Result<(), Joining> {
         let own = self.own();
         let bssid = bss.bssid;
         let password = match config.auth {
@@ -972,7 +1023,7 @@ impl<M: Mac> Inner<M> {
         if let Some(network) = network
             && network.akm != Akm::Sae
         {
-            pmk = Some(devkit_supplicant::psk(password, &bss.ssid).map_err(|_| Joining::Failed(DisconnectReason::AuthFailed))?);
+            pmk = Some(self.psk(password, &bss.ssid).ok_or(Joining::Failed(DisconnectReason::AuthFailed))?);
         }
         let (rates, basic) = bss.common_rates();
         let own_ht = self.mac.capabilities().ht.filter(|_| network.is_none_or(|n| n.pairwise != Cipher::Tkip));
@@ -986,12 +1037,10 @@ impl<M: Mac> Inner<M> {
             let width = if secondary == Secondary::None { Width::Mhz20 } else { Width::Mhz40 };
             let short_gi = [ap.short_gi(false) && own.short_gi_20, wide && ap.short_gi(true) && own.short_gi_40];
             let link = HtLink { width, secondary, wide, short_gi, mcs: ap.mcs, spacing: ap.spacing(), max_ampdu: ap.max_ampdu() };
-            let mut elements = frame::ht_capabilities(&own, wide);
-            if wide {
-                elements.extend_from_slice(&frame::extended_capabilities(true));
-            }
-            (link, elements)
+            (link, frame::ht_capabilities(&own, wide))
         });
+        let wide = ht.as_ref().is_some_and(|(link, _)| link.wide);
+        let roaming = self.roaming.lock().is_some();
         let secondary = ht.as_ref().map_or(Secondary::None, |(link, _)| link.secondary);
         // HE rates are of 20 MHz: with 40 MHz chosen, HT goes before HE.
         let he = match (self.mac.capabilities().he, bss.he) {
@@ -1018,17 +1067,24 @@ impl<M: Mac> Inner<M> {
         if let Some(rsnxe) = network.and_then(|n| n.rsnxe()) {
             security.extend_from_slice(&rsnxe);
         }
-        let mut capabilities = ht.as_ref().map(|(_, elements)| elements.clone()).unwrap_or_default();
+        let mut capabilities = if roaming { frame::rrm_capabilities() } else { Vec::new() };
+        if let Some((_, elements)) = ht.as_ref() {
+            capabilities.extend_from_slice(elements);
+        }
+        if wide || roaming {
+            capabilities.extend_from_slice(&frame::extended_capabilities(wide, roaming));
+        }
         if let Some((_, elements)) = he.as_ref() {
             capabilities.extend_from_slice(elements);
         }
-        let request = frame::assoc_request(own, &bss, self.next_seq(), &security, &capabilities);
+        let request = frame::assoc_request(own, &bss, self.next_seq(), current, roaming, &security, &capabilities);
+        let response = if current.is_some() { frame::REASSOC_RESPONSE } else { frame::ASSOC_RESPONSE };
         let mut associated = false;
         let mut aid = 0;
         for _ in 0..TRIES {
             self.send(&request, &once(basic)).await.map_err(Joining::Error)?;
-            let Some(reply) = self.reply(&inbox, frame::ASSOC_RESPONSE).await else { continue };
-            if frame::kind(&reply) != frame::ASSOC_RESPONSE {
+            let Some(reply) = self.reply(&inbox, response).await else { continue };
+            if frame::kind(&reply) != response {
                 devkit::warn!("wifi: assoc answered by {:02x} {:?}", frame::kind(&reply), frame::reason(&reply));
                 return Err(Joining::Failed(DisconnectReason::Other(frame::reason(&reply).unwrap_or(0))));
             }
@@ -1037,6 +1093,10 @@ impl<M: Mac> Inner<M> {
                     associated = true;
                     aid = id;
                     break;
+                }
+                Some((frame::STATUS_COMEBACK, _)) => {
+                    let tus = frame::comeback(&reply).unwrap_or(0);
+                    sleep(Duration::from_micros(u64::from(tus) * 1024).min(COMEBACK_MAX)).await;
                 }
                 Some((status, _)) => return Err(Joining::Failed(DisconnectReason::Other(status))),
                 None => {}
@@ -1100,6 +1160,7 @@ impl<M: Mac> Inner<M> {
             qos,
             listen_until: Instant::now(),
             keep_alive: Instant::now() + KEEP_ALIVE,
+            roaming,
         };
         link.set_ladder();
         *self.link.lock() = Some(link);
@@ -1481,6 +1542,8 @@ impl<M: Mac> Inner<M> {
     }
 
     fn forget(&self, l: &Link) {
+        self.last_scan.lock().clear();
+        self.neighbors.lock().clear();
         if l.he.is_some() {
             self.mac.set_he(None);
         }
@@ -1509,7 +1572,7 @@ impl<M: Mac> Inner<M> {
         let f = &received.frame;
         match frame::kind(f) {
             frame::BEACON | frame::PROBE_RESPONSE => return self.on_beacon(&received),
-            frame::AUTH | frame::ASSOC_RESPONSE => self.to_inbox(f),
+            frame::AUTH | frame::ASSOC_RESPONSE | frame::REASSOC_RESPONSE => self.to_inbox(f),
             frame::DEAUTH | frame::DISASSOC => self.on_leave(f, received.decrypted),
             frame::ACTION => self.on_action(f, received.decrypted),
             frame::DATA | frame::QOS_DATA => self.on_data(&received),
@@ -1723,6 +1786,19 @@ impl<M: Mac> Inner<M> {
                     l.tx_block_ack = TxBlockAck::Idle;
                 } else if initiator && l.rx_block_acks.get_mut(usize::from(tid)).and_then(Option::take).is_some() {
                     self.mac.remove_rx_block_ack(l.bss.bssid, tid);
+                }
+            }
+            (Some(frame::ACTION_RADIO_MEASUREMENT), Some(frame::MEASUREMENT_REQUEST)) if l.connected => {
+                let (Some(&dialog), Some(requests)) = (body.get(2), body.get(5..)) else { return };
+                let _ = self.requests.try_send(Request::Measurement { dialog, requests: requests.to_vec() });
+            }
+            (Some(frame::ACTION_RADIO_MEASUREMENT), Some(frame::NEIGHBOR_RESPONSE)) => {
+                *self.neighbors.lock() = frame::neighbors(body.get(3..).unwrap_or_default());
+                self.neighbor_reply.signal(());
+            }
+            (Some(frame::ACTION_WNM), Some(frame::BTM_REQUEST)) if l.connected => {
+                if let Some(request) = frame::parse_btm_request(body) {
+                    let _ = self.requests.try_send(Request::Btm(request));
                 }
             }
             _ => {}

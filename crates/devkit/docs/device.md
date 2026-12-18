@@ -274,7 +274,10 @@ call its operations one at a time, and only `start`, `set_power_save`,
 a driver that cannot returns `Unsupported`. `set_bandwidth` sets the widest
 channel it joins with from the next connection, 20 MHz by default; it joins
 narrower where the network or the rules do not allow it, and a driver that
-cannot set it returns `Unsupported`. `connect` only asks: the driver reports joining and leaving
+cannot set it returns `Unsupported`. `set_roaming` may be called at any time
+and is kept while the radio is stopped; with `None`, the default, the radio
+stays with the access point it joined, and a driver that cannot move returns
+`Unsupported`. `connect` only asks: the driver reports joining and leaving
 through the `Events` that `attach` gets, from a thread, and the device ignores
 them while the radio is stopped.
 
