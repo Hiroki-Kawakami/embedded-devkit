@@ -7,6 +7,7 @@ use std::sync::Mutex as StdMutex;
 use std::vec::Vec;
 
 use super::*;
+use crate::device::{Change, Watch};
 use crate::sync::OnceLock;
 
 struct Fake {
@@ -50,6 +51,8 @@ struct Log {
     frames: StdMutex<Vec<Vec<u8>>>,
     links: StdMutex<Vec<bool>>,
     ready: StdMutex<usize>,
+    reconnected: StdMutex<usize>,
+    removed: StdMutex<usize>,
 }
 
 impl Receiver for Log {
@@ -62,16 +65,24 @@ impl Receiver for Log {
         self.links.lock().unwrap().push(up);
     }
 
+    fn reconnected(&self) {
+        *self.reconnected.lock().unwrap() += 1;
+    }
+
     fn transmit_ready(&self) {
         *self.ready.lock().unwrap() += 1;
+    }
+
+    fn removed(&self) {
+        *self.removed.lock().unwrap() += 1;
     }
 }
 
 #[test]
-fn a_receiver_gets_frames_and_the_link() {
+fn a_session_gets_frames_and_the_link() {
     let netif = fake(1);
     let log = Arc::new(Log::default());
-    let attachment = netif.attach(log.clone()).unwrap();
+    let session = netif.open(log.clone()).unwrap();
     frames(&netif).set_up(true);
     assert!(frames(&netif).deliver(Frame::from(Box::from([1u8, 2, 3].as_slice()))));
     frames(&netif).transmit_ready();
@@ -79,36 +90,128 @@ fn a_receiver_gets_frames_and_the_link() {
     assert_eq!(*log.frames.lock().unwrap(), [vec![1, 2, 3]]);
     assert_eq!(*log.links.lock().unwrap(), [false, true]);
     assert_eq!(*log.ready.lock().unwrap(), 1);
-    drop(attachment);
+    drop(session);
     assert!(!frames(&netif).deliver(Frame::from(Box::from([4u8].as_slice()))));
     assert_eq!(log.frames.lock().unwrap().len(), 1);
 }
 
 #[test]
-fn only_one_receiver_is_attached_at_a_time() {
+fn only_one_session_at_a_time() {
     let netif = fake(2);
-    let first = netif.attach(Arc::new(Log::default())).unwrap();
-    assert_eq!(netif.attach(Arc::new(Log::default())).err(), Some(Error::InUse));
+    assert!(!netif.is_open());
+    let first = netif.open(Arc::new(Log::default())).unwrap();
+    assert!(netif.is_open());
+    assert_eq!(netif.open(Arc::new(Log::default())).err(), Some(Error::InUse));
     drop(first);
-    assert!(netif.attach(Arc::new(Log::default())).is_ok());
+    assert!(!netif.is_open());
+    assert!(netif.open(Arc::new(Log::default())).is_ok());
 }
 
 #[test]
-fn a_late_receiver_hears_that_the_link_is_up() {
+fn a_late_session_hears_that_the_link_is_up() {
     let netif = fake(3);
     frames(&netif).set_up(true);
     frames(&netif).set_up(true);
     let log = Arc::new(Log::default());
-    let _attachment = netif.attach(log.clone()).unwrap();
+    let _session = netif.open(log.clone()).unwrap();
     assert_eq!(*log.links.lock().unwrap(), [true]);
 }
 
 #[test]
-fn handles_reach_the_driver() {
+fn sessions_reach_the_driver() {
     let netif = fake(4);
     assert_eq!(netif.mac(), Some([2, 0, 0, 0, 0, 4]));
-    netif.transmit(&[9, 8]).unwrap();
+    let session = netif.open(Arc::new(Log::default())).unwrap();
+    session.transmit(&[9, 8]).unwrap();
     assert_eq!(*netif.downcast_ref::<Fake>().unwrap().sent.lock().unwrap(), [vec![9, 8]]);
     assert!(netif.downcast_ref::<u32>().is_none());
     assert_eq!(Netif::with_id(netif.id()).map(|n| n.id()), Some(netif.id()));
+    assert_eq!(session.netif().id(), netif.id());
+}
+
+#[test]
+fn reconnections_are_told_while_the_link_is_up() {
+    let netif = fake(5);
+    let log = Arc::new(Log::default());
+    let _session = netif.open(log.clone()).unwrap();
+    frames(&netif).reconnected();
+    assert_eq!(*log.reconnected.lock().unwrap(), 0);
+    frames(&netif).set_up(true);
+    frames(&netif).reconnected();
+    assert_eq!(*log.reconnected.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_session_is_closed_only_after_the_calls_under_way() {
+    struct Slow {
+        entered: crate::sync::Signal<()>,
+        done: AtomicBool,
+    }
+    impl Receiver for Slow {
+        fn receive(&self, _frame: Frame) -> bool {
+            self.entered.signal(());
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            self.done.store(true, Ordering::Release);
+            true
+        }
+        fn link_changed(&self, _up: bool) {}
+        fn reconnected(&self) {}
+        fn transmit_ready(&self) {}
+        fn removed(&self) {}
+    }
+    let netif = fake(6);
+    let slow = Arc::new(Slow { entered: crate::sync::Signal::new(), done: AtomicBool::new(false) });
+    let session = netif.open(slow.clone()).unwrap();
+    let delivering = frames(&netif).clone();
+    let thread = std::thread::spawn(move || delivering.deliver(Frame::from(Box::from([1u8].as_slice()))));
+    slow.entered.wait();
+    drop(session);
+    assert!(slow.done.load(Ordering::Acquire));
+    assert!(thread.join().unwrap());
+}
+
+#[test]
+fn removal_ends_sessions_and_handles() {
+    let netif = fake(7);
+    let log = Arc::new(Log::default());
+    let session = netif.open(log.clone()).unwrap();
+    frames(&netif).set_up(true);
+    let changes = Arc::new(StdMutex::new(Vec::new()));
+    let heard = changes.clone();
+    let id = netif.id();
+    let _watch: Watch = Netif::watch(move |change| {
+        if let Change::Removed(removed) = change
+            && removed.id() == id
+        {
+            heard.lock().unwrap().push(removed.id());
+        }
+    });
+    netif.remove();
+    assert!(netif.is_removed());
+    assert_eq!(*changes.lock().unwrap(), [id]);
+    assert_eq!(*log.links.lock().unwrap(), [false, true, false]);
+    assert_eq!(*log.removed.lock().unwrap(), 1);
+    assert_eq!(session.transmit(&[1]), Err(TransmitError::Removed));
+    assert_eq!(netif.open(Arc::new(Log::default())).err(), Some(Error::Removed));
+    assert!(Netif::with_id(id).is_none());
+    netif.remove();
+    assert_eq!(changes.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn watches_hear_devices_before_and_after_them() {
+    let before = fake(8);
+    let seen = Arc::new(StdMutex::new(Vec::new()));
+    let heard = seen.clone();
+    let watch = Netif::watch(move |change| {
+        if let Change::Added(netif) = change
+            && (8..=9).contains(&netif.info().mtu)
+        {
+            heard.lock().unwrap().push(netif.id());
+        }
+    });
+    let after = fake(9);
+    drop(watch);
+    let _ignored = fake(9);
+    assert_eq!(*seen.lock().unwrap(), [before.id(), after.id()]);
 }

@@ -242,6 +242,13 @@ pub fn random() -> u32 {
     LPPERI.rng_data().read().0
 }
 
+/// As `random`, the source of `devkit::random`.
+pub fn fill_random(buffer: &mut [u8]) {
+    for chunk in buffer.chunks_mut(4) {
+        chunk.copy_from_slice(&random().to_le_bytes()[..chunk.len()]);
+    }
+}
+
 /// The period of the clock of the low-power domain, in microseconds with 19
 /// fractional bits, as the radio's sleep needs it, also kept where the boot
 /// ROM's functions look it up. Takes about 8 ms; 0 if it could not be measured.

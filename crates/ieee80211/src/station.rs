@@ -546,6 +546,12 @@ impl<M: Mac> Inner<M> {
         }
     }
 
+    fn reconnected(&self) {
+        if let Some(frames) = self.frames.get() {
+            frames.reconnected();
+        }
+    }
+
     /// Runs `work` on the radio's own thread, which takes the stack that the
     /// PHY's calibration and SAE need, rather than the caller's.
     pub async fn work<T, F>(self: &Arc<Self>, work: impl FnOnce(Arc<Self>) -> F + Send + 'static) -> wifi::Result<T>

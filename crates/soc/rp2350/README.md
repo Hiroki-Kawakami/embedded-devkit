@@ -30,8 +30,9 @@ bank, the FIFOs between the cores, the PIOs and the USB controller are in
 [`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md), the UARTs are
 PL011s of [`driver_arm`](../../driver/ip/arm/README.md), I2C DW_apb_i2cs of
 [`driver_synopsys`](../../driver/ip/synopsys/README.md). This crate gives them
-addresses, clocks, pins and interrupts. The SPI controllers, PL022s, the TRNG and
-the OTP controller have no registers here, and neither have the Cortex-M33
+addresses, clocks, pins and interrupts. The SPI controllers, PL022s, and the OTP
+controller have no registers here, the TRNG only those its source of random
+numbers uses, and neither have the Cortex-M33
 registers (PPB) or the CSRs of the Hazard3s. Drivers share resets, pins and interrupts through this crate.
 GPIO, I2C and USB implement the traits of [the HAL](../../devkit/README.md#hal); the rest
 of the APIs here are specific to this SoC and may change.
@@ -118,6 +119,10 @@ From then on, clk_peri is `clocks::PERI_CLOCK_HZ`.
 the kernel on core *n*. An alarm is at most 2^31 µs (about 36 minutes) away, as
 it only compares 32 bits. For anything later, the kernel sets it again. TIMER1 is
 free.
+
+`soc::init()` makes the TRNG the source of `devkit::random`. As pico-sdk's
+`pico_rand` does, each 8 bytes come from 192 raw samples of its ring
+oscillator, past its decorrelators and checks, mixed by splitmix64.
 
 ## Cores and locks
 

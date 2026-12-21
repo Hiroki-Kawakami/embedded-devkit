@@ -25,12 +25,21 @@ same for all kinds:
 | `register(driver)` | adds a device; boards call it |
 | `find(cond)` | the devices whose `Info` `cond` is true for, in the order of registration |
 | `first()` | the first one registered |
+| `watch(callback)` | each device there is, as `Change::Added`, then each one added or removed, until the `Watch` is dropped |
+| `remove()` | takes the device out, for drivers of devices that go away |
 | `id()` | a `DeviceId`, not given to another device after |
 | `downcast_ref::<T>()` | the driver, if it is a `T`: for what only that driver has |
 
-Handles are clones of one entry, which holds the driver itself. Registered
-devices stay for good. Errors are `InvalidArgument`, `Unsupported`, `NoMemory`,
-`InUse`, and `Hardware` with the HAL's error.
+Handles are clones of one entry, which holds the driver itself. Errors are
+`InvalidArgument`, `Unsupported`, `NoMemory`, `InUse`, `Removed`, and
+`Hardware` with the HAL's error.
+
+`watch` calls back with the devices there are before it returns, and then
+where a device is registered or removed, so that none is missed or heard of
+twice. The callback has to be short, and must not register, remove, find or
+watch devices, nor drop a `Watch`; once the `Watch` is dropped, it is not
+called any more. A removed device leaves the list and its driver's `run`
+stops; its handles stay, and their calls that return errors return `Removed`.
 
 `start(Config)` starts a thread for the drivers, with priority 5 and the stack
 of the setting `device.stack_size`, 4096 bytes by default; on the host, too. `devkit::entry!` calls it with the defaults
@@ -226,21 +235,30 @@ A network interface sends and receives frames, whose `Medium` is Ethernet or
 IP, of payloads up to the `mtu` of its `Info`. `mac` is the address of an
 Ethernet interface, once the driver knows it.
 
-One `Receiver` at a time, usually a network stack, gets what it receives:
-`attach` returns `InUse` while another is attached, and the `Attachment` it
-returns detaches it when dropped. The receiver hears whether the link is up as
-it attaches, and of each change after. It gets each frame as a `Frame`, in
-memory of the driver until the frame is dropped, on the driver's thread, which
-it must not hold up. `transmit` copies a frame and does not wait: it fails with
-`Busy` while the driver has no room, until the receiver hears
-`transmit_ready`, and with `Down` while the link is down.
+A handle tells what the interface is, whether its link is up, and whether it is
+open. Only one `Receiver` at a time, usually a network stack, has it open:
+`open` returns `InUse` while another has it, and the `Session` it returns sends
+frames and closes the interface when dropped. Once that returns, the receiver
+is not called any more, so it is not dropped from a call of the receiver.
+Others can open the interface while it is closed, and what it receives
+meanwhile is dropped.
+
+The receiver hears whether the link is up as it opens the interface, and of
+each change after; `reconnected` while the link stays up but may have reached
+another network; and `removed` last, when the device is removed. It gets each frame as a `Frame`, in
+memory of the driver until the frame is dropped. It is called on the driver's
+threads, which it must not hold up; calls from two of them may come out of
+order, and `is_up` tells how the link is. `transmit` copies a frame and does
+not wait: it fails with `Busy` while the driver has no room, until the
+receiver hears `transmit_ready`, with `Down` while the link is down, and with
+`Removed` once the device is.
 
 ### Drivers
 
 A driver has `info`, `mac`, `transmit`, and `attach`, which is called once as
-the device is registered with the `Frames` it reports to: `deliver`, `set_up`
-and `transmit_ready`, from any thread. The device forwards them to the receiver,
-so that drivers do not depend on who uses them.
+the device is registered with the `Frames` it reports to: `deliver`, `set_up`,
+`reconnected` and `transmit_ready`, from any thread. The device forwards them
+to the receiver, so that drivers do not depend on who uses them.
 
 ## Wireless
 

@@ -10,7 +10,7 @@ use super::aes::{self, Aes};
 use super::ct::Choice;
 use super::hash::{Hash, Md5, Sha1, Sha256};
 use super::kdf::{Hkdf, pbkdf2_hmac_sha1};
-use super::mac::{Cmac, Hmac};
+use super::mac::{Cmac, Hmac, siphash};
 use super::p256::{self, FieldElement, Point, Scalar};
 use super::rc4::Rc4;
 use super::*;
@@ -420,4 +420,10 @@ fn p256_scalars() {
         want[31] = 1;
         want
     });
+}
+
+#[test]
+fn siphash_matches_the_reference() {
+    let message: [u8; 15] = core::array::from_fn(|i| i as u8);
+    assert_eq!(siphash(0x0706050403020100, 0x0f0e0d0c0b0a0908, &message), 0xa129ca6149be45e5);
 }

@@ -19,7 +19,7 @@ let wrapped = aes::wrap(&kek, &plain)?;
 | module | |
 |---|---|
 | `hash` | the `Hash` trait (streaming `update` and `finalize`, `OUTPUT` and `BLOCK` sizes) and `Sha1`, `Sha256`, `Md5` |
-| `mac` | `Hmac<H>` over any `Hash`, and `Cmac`, AES-CMAC (OMAC1) |
+| `mac` | `Hmac<H>` over any `Hash`, `Cmac`, AES-CMAC (OMAC1), and `siphash`, SipHash-2-4 |
 | `kdf` | `pbkdf2_hmac::<H>` and `pbkdf2_hmac_sha1`, and `Hkdf<H>` (extract and expand) |
 | `aes` | `Aes`, an expanded key of 128, 192 or 256 bits, with block encryption and decryption; CBC; key wrap; CCM; GCM and GMAC |
 | `rc4` | `Rc4`, with `skip` for the bytes a protocol drops |

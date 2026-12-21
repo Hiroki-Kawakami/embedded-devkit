@@ -25,6 +25,7 @@ mod pmp;
 pub mod reboot;
 pub mod regs;
 mod resets;
+mod rng;
 mod sync;
 mod time;
 pub mod uart;
@@ -63,5 +64,6 @@ pub fn init() {
     clocks::init();
     time::init();
     platform::init_heap();
+    rng::init();
     flash::init();
 }

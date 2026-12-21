@@ -62,6 +62,8 @@ pub mod tbman;
 #[rustfmt::skip]
 pub mod ticks;
 #[rustfmt::skip]
+pub mod trng;
+#[rustfmt::skip]
 pub mod watchdog;
 #[rustfmt::skip]
 pub mod xip_aux;
@@ -96,6 +98,7 @@ pub const SYSCFG: syscfg::Syscfg = unsafe { syscfg::Syscfg::new(0x4000_8000) };
 pub const SYSINFO: sysinfo::Sysinfo = unsafe { sysinfo::Sysinfo::new(0x4000_0000) };
 pub const TBMAN: tbman::Tbman = unsafe { tbman::Tbman::new(0x4016_0000) };
 pub const TICKS: ticks::Ticks = unsafe { ticks::Ticks::new(0x4010_8000) };
+pub const TRNG: trng::Trng = unsafe { trng::Trng::new(0x400f_0000) };
 pub const WATCHDOG: watchdog::Watchdog = unsafe { watchdog::Watchdog::new(0x400d_8000) };
 pub const XIP_AUX: xip_aux::XipAux = unsafe { xip_aux::XipAux::new(0x5050_0000) };
 pub const XIP_CTRL: xip_ctrl::XipCtrl = unsafe { xip_ctrl::XipCtrl::new(0x400c_8000) };

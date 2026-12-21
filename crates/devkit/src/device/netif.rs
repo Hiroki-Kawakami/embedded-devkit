@@ -10,11 +10,12 @@ use alloc::sync::Arc;
 use core::any::Any;
 use core::ops::Deref;
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::registry::{self, Cast, Entry, Task};
 use super::{Device, DeviceClass, DeviceId, Error, Result};
 use crate::sync::Spinlock;
+use crate::time::Duration;
 
 /// What a frame is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,6 +37,8 @@ pub enum TransmitError {
     Down,
     /// There is no room until the receiver hears `transmit_ready`.
     Busy,
+    /// The device was removed.
+    Removed,
 }
 
 /// A received frame, in memory of the driver until it is dropped.
@@ -88,16 +91,23 @@ impl Drop for Frame {
     }
 }
 
-/// What uses an interface: a network stack, usually.
+/// What has an interface open: a network stack, usually. It is called from
+/// the driver's threads, which it must not hold up, and from two of them at
+/// once the later call may come first: `Netif::is_up` tells how the link is.
 pub trait Receiver: Send + Sync {
-    /// On the driver's thread, which it must not hold up. `false` if the
-    /// frame was dropped.
+    /// `false` if the frame was dropped.
     fn receive(&self, frame: Frame) -> bool;
 
     fn link_changed(&self, up: bool);
 
+    /// The link came back without going down, maybe to another network.
+    fn reconnected(&self);
+
     /// There is room to transmit again after `Busy`.
     fn transmit_ready(&self);
+
+    /// The device was removed. The last call, after the link went down.
+    fn removed(&self);
 }
 
 pub trait Driver: Any + Send + Sync {
@@ -114,39 +124,53 @@ pub trait Driver: Any + Send + Sync {
 }
 
 /// What a driver reports received frames and its link to, from any thread.
+/// What comes while the interface is not open is dropped.
 #[derive(Clone)]
 pub struct Frames(Arc<Shared>);
 
 struct Shared {
     receiver: Spinlock<Option<Arc<dyn Receiver>>>,
+    /// Calls of the receiver under way.
+    calls: AtomicUsize,
     up: AtomicBool,
+    removed: AtomicBool,
 }
 
 impl Frames {
-    /// `false` if the frame was dropped, as when nothing is attached.
+    /// `false` if the frame was dropped, as when the interface is not open.
     pub fn deliver(&self, frame: Frame) -> bool {
-        match self.receiver() {
-            Some(receiver) => receiver.receive(frame),
-            None => false,
-        }
+        self.call(|receiver| receiver.receive(frame)).unwrap_or(false)
     }
 
     pub fn set_up(&self, up: bool) {
-        if self.0.up.swap(up, Ordering::AcqRel) != up
-            && let Some(receiver) = self.receiver()
-        {
-            receiver.link_changed(up);
+        if self.0.up.swap(up, Ordering::AcqRel) != up {
+            self.call(|receiver| receiver.link_changed(up));
+        }
+    }
+
+    /// While the link is up: it came back, maybe to another network.
+    pub fn reconnected(&self) {
+        if self.0.up.load(Ordering::Acquire) {
+            self.call(|receiver| receiver.reconnected());
         }
     }
 
     pub fn transmit_ready(&self) {
-        if let Some(receiver) = self.receiver() {
-            receiver.transmit_ready();
-        }
+        self.call(|receiver| receiver.transmit_ready());
     }
 
-    fn receiver(&self) -> Option<Arc<dyn Receiver>> {
-        self.0.receiver.with(|receiver| receiver.clone())
+    fn call<R>(&self, f: impl FnOnce(&dyn Receiver) -> R) -> Option<R> {
+        let receiver = self.0.receiver.with(|receiver| {
+            let receiver = receiver.clone();
+            if receiver.is_some() {
+                self.0.calls.fetch_add(1, Ordering::Acquire);
+            }
+            receiver
+        })?;
+        let result = f(&*receiver);
+        drop(receiver);
+        self.0.calls.fetch_sub(1, Ordering::Release);
+        Some(result)
     }
 }
 
@@ -168,6 +192,13 @@ impl DeviceClass for NetifClass {
     fn as_any(interface: &Self::Dyn) -> &dyn Any {
         &interface.driver
     }
+
+    fn removed(interface: &Self::Dyn) {
+        let frames = &interface.frames;
+        frames.0.removed.store(true, Ordering::Release);
+        frames.set_up(false);
+        frames.call(|receiver| receiver.removed());
+    }
 }
 
 impl<T: Driver> Cast<Interface<T>> for NetifClass {
@@ -182,15 +213,21 @@ impl<T: Driver> Cast<Interface<T>> for NetifClass {
 
 pub type Netif = Device<NetifClass>;
 
-/// Detaches the receiver when dropped. A call to it that has begun may still
-/// end after that.
-pub struct Attachment {
+/// An interface open for one receiver, which sends through it. Dropping it
+/// closes the interface: once that returns, the receiver is not called any
+/// more. It must not be dropped from a call of the receiver.
+pub struct Session {
     netif: Netif,
 }
 
 impl Netif {
     pub fn register<T: Driver>(driver: T) -> Self {
-        let frames = Frames(Arc::new(Shared { receiver: Spinlock::new(None), up: AtomicBool::new(false) }));
+        let frames = Frames(Arc::new(Shared {
+            receiver: Spinlock::new(None),
+            calls: AtomicUsize::new(0),
+            up: AtomicBool::new(false),
+            removed: AtomicBool::new(false),
+        }));
         registry::register(Interface { frames, driver }, |netif: &Self| {
             let interface = netif.driver();
             interface.driver.attach(interface.frames.clone());
@@ -210,29 +247,54 @@ impl Netif {
         self.driver().frames.0.up.load(Ordering::Acquire)
     }
 
-    pub fn transmit(&self, frame: &[u8]) -> core::result::Result<(), TransmitError> {
-        self.driver().driver.transmit(frame)
+    /// Whether a `Session` has it.
+    pub fn is_open(&self) -> bool {
+        self.driver().frames.0.receiver.with(|receiver| receiver.is_some())
     }
 
-    /// Makes `receiver` get what the interface receives, and hear of its link,
-    /// first whether it is up. `InUse` while another one is attached.
-    pub fn attach(&self, receiver: Arc<dyn Receiver>) -> Result<Attachment> {
-        let shared = &self.driver().frames.0;
-        shared.receiver.with(|attached| {
-            if attached.is_some() {
+    /// Gives `receiver` what the interface receives, and tells it of the
+    /// link, first whether it is up, until the `Session` is dropped. `InUse`
+    /// while another one has it.
+    pub fn open(&self, receiver: Arc<dyn Receiver>) -> Result<Session> {
+        let frames = &self.live()?.frames;
+        frames.0.receiver.with(|open| {
+            if frames.0.removed.load(Ordering::Acquire) {
+                return Err(Error::Removed);
+            }
+            if open.is_some() {
                 return Err(Error::InUse);
             }
-            *attached = Some(receiver.clone());
+            *open = Some(receiver);
             Ok(())
         })?;
-        receiver.link_changed(shared.up.load(Ordering::Acquire));
-        Ok(Attachment { netif: self.clone() })
+        let up = frames.0.up.load(Ordering::Acquire);
+        frames.call(|receiver| receiver.link_changed(up));
+        Ok(Session { netif: self.clone() })
     }
 }
 
-impl Drop for Attachment {
+impl Session {
+    pub fn netif(&self) -> &Netif {
+        &self.netif
+    }
+
+    /// Copies `frame` and returns without waiting.
+    pub fn transmit(&self, frame: &[u8]) -> core::result::Result<(), TransmitError> {
+        let interface = self.netif.driver();
+        if interface.frames.0.removed.load(Ordering::Acquire) {
+            return Err(TransmitError::Removed);
+        }
+        interface.driver.transmit(frame)
+    }
+}
+
+impl Drop for Session {
     fn drop(&mut self) {
-        let receiver = self.netif.driver().frames.0.receiver.with(|attached| attached.take());
+        let shared = &self.netif.driver().frames.0;
+        let receiver = shared.receiver.with(|open| open.take());
+        while shared.calls.load(Ordering::Acquire) != 0 {
+            crate::thread::sleep(Duration::from_millis(1));
+        }
         drop(receiver);
     }
 }

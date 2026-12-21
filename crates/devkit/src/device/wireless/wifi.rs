@@ -12,10 +12,10 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use super::{Info as WirelessInfo, Wireless};
 use crate::device::netif::Netif;
-use crate::device::{DeviceId, spawn};
+use crate::device::{Change, DeviceId, Watch, spawn};
 use crate::executor::timeout;
 use crate::hal;
-use crate::sync::{Mutex, MutexGuard, OnceLock, Signal, Spinlock};
+use crate::sync::{Mutex, OnceLock, Signal, Spinlock};
 use crate::time::Duration;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -241,6 +241,8 @@ pub enum Error {
     Timeout,
     InvalidArgument,
     Unsupported,
+    /// The device was removed.
+    Removed,
     /// The hardware that drives the radio failed.
     Hardware(hal::Error),
 }
@@ -390,13 +392,7 @@ pub(super) struct Subscriber {
     devices: Mutex<Vec<Wireless>>,
 }
 
-static SUBSCRIBERS: Mutex<Vec<Arc<Subscriber>>> = Mutex::new(Vec::new());
-
-pub(super) fn subscribers() -> MutexGuard<'static, Vec<Arc<Subscriber>>> {
-    SUBSCRIBERS.lock()
-}
-
-pub(super) fn attach(subscriber: &Arc<Subscriber>, wireless: &Wireless) {
+fn attach(subscriber: &Arc<Subscriber>, wireless: &Wireless) {
     let Some(radio) = wireless.radio() else { return };
     if !(subscriber.select)(wireless.info()) {
         return;
@@ -405,21 +401,25 @@ pub(super) fn attach(subscriber: &Arc<Subscriber>, wireless: &Wireless) {
     subscriber.devices.lock().push(wireless.clone());
 }
 
+fn detach(subscriber: &Arc<Subscriber>, wireless: &Wireless) {
+    if let Some(radio) = wireless.radio() {
+        radio.subscribers.lock().retain(|s| !Arc::ptr_eq(s, subscriber));
+    }
+}
+
 /// Stops the callback when dropped. Once that returns, it is not called any
 /// more.
 pub struct Subscription {
     subscriber: Arc<Subscriber>,
+    watch: Option<Watch>,
 }
 
 impl Drop for Subscription {
     fn drop(&mut self) {
-        let mut subscribers = SUBSCRIBERS.lock();
-        subscribers.retain(|s| !Arc::ptr_eq(s, &self.subscriber));
+        drop(self.watch.take());
         let devices = core::mem::take(&mut *self.subscriber.devices.lock());
         for wireless in devices {
-            if let Some(radio) = wireless.radio() {
-                radio.subscribers.lock().retain(|s| !Arc::ptr_eq(s, &self.subscriber));
-            }
+            detach(&self.subscriber, &wireless);
         }
         self.subscriber.active.store(false, Ordering::Release);
         drop(self.subscriber.callback.lock());
@@ -456,12 +456,15 @@ impl Wifi {
             active: AtomicBool::new(true),
             devices: Mutex::new(Vec::new()),
         });
-        let mut subscribers = SUBSCRIBERS.lock();
-        for wireless in Wireless::find(|_| true) {
-            attach(&subscriber, &wireless);
-        }
-        subscribers.push(subscriber.clone());
-        Subscription { subscriber }
+        let watched = subscriber.clone();
+        let watch = Wireless::watch(move |change| match change {
+            Change::Added(wireless) => attach(&watched, &wireless),
+            Change::Removed(wireless) => {
+                watched.devices.lock().retain(|device| device.id() != wireless.id());
+                detach(&watched, &wireless);
+            }
+        });
+        Subscription { subscriber, watch: Some(watch) }
     }
 
     pub fn device(&self) -> &Wireless {
@@ -490,7 +493,7 @@ impl Wifi {
         if self.state() != State::Stopped {
             return Ok(());
         }
-        self.driver().start().await?;
+        self.driver()?.start().await?;
         self.radio().set(State::Disconnected(None));
         Ok(())
     }
@@ -501,7 +504,7 @@ impl Wifi {
         if self.state() == State::Stopped {
             return Ok(());
         }
-        self.driver().stop().await?;
+        self.driver()?.stop().await?;
         self.radio().set(State::Stopped);
         Ok(())
     }
@@ -512,7 +515,7 @@ impl Wifi {
         if self.state() == State::Stopped {
             return Err(Error::Stopped);
         }
-        self.driver().scan().await
+        self.driver()?.scan().await
     }
 
     /// Of the network it joined, in dBm.
@@ -520,7 +523,7 @@ impl Wifi {
         let _operation = self.radio().operations.lock_async().await;
         match self.state() {
             State::Stopped => Err(Error::Stopped),
-            State::Connected { .. } => self.driver().rssi().await,
+            State::Connected { .. } => self.driver()?.rssi().await,
             _ => Err(Error::NotConnected),
         }
     }
@@ -538,6 +541,7 @@ impl Wifi {
             return Err(Error::InvalidArgument);
         }
         let _operation = self.radio().operations.lock_async().await;
+        let driver = self.driver()?;
         match self.state() {
             State::Stopped => return Err(Error::Stopped),
             State::Disconnected(_) => {}
@@ -546,7 +550,7 @@ impl Wifi {
         let radio = self.radio();
         radio.reported.try_take();
         radio.set(State::Connecting);
-        if let Err(error) = self.driver().connect(config).await {
+        if let Err(error) = driver.connect(config).await {
             radio.update(|now| (now == State::Connecting).then_some(State::Disconnected(None)));
             return Err(error);
         }
@@ -570,7 +574,7 @@ impl Wifi {
         match outcome {
             Ok(result) => result,
             Err(_) => {
-                let _ = self.driver().disconnect().await;
+                let _ = driver.disconnect().await;
                 radio.update(|now| (now == State::Connecting).then_some(State::Disconnected(None)));
                 Err(Error::Timeout)
             }
@@ -585,27 +589,27 @@ impl Wifi {
     /// Kept while the radio is stopped.
     pub async fn set_power_save(&self, mode: PowerSave) -> Result<()> {
         let _operation = self.radio().operations.lock_async().await;
-        self.driver().set_power_save(mode).await
+        self.driver()?.set_power_save(mode).await
     }
 
     /// Kept while the radio is stopped, and used from the next scan or
     /// connection.
     pub async fn set_country(&self, country: Country) -> Result<()> {
         let _operation = self.radio().operations.lock_async().await;
-        self.driver().set_country(country).await
+        self.driver()?.set_country(country).await
     }
 
     /// Kept while the radio is stopped, and used from the next connection.
     pub async fn set_bandwidth(&self, bandwidth: Bandwidth) -> Result<()> {
         let _operation = self.radio().operations.lock_async().await;
-        self.driver().set_bandwidth(bandwidth).await
+        self.driver()?.set_bandwidth(bandwidth).await
     }
 
     /// `None`, the default, stays with the AP joined. Once it moves, the state
     /// is `Connected` with the new AP; the network interface stays up.
     pub async fn set_roaming(&self, roaming: Option<Roaming>) -> Result<()> {
         let _operation = self.radio().operations.lock_async().await;
-        self.driver().set_roaming(roaming).await
+        self.driver()?.set_roaming(roaming).await
     }
 
     async fn leave(&self) -> Result<()> {
@@ -614,7 +618,7 @@ impl Wifi {
         }
         let radio = self.radio();
         radio.reported.try_take();
-        self.driver().disconnect().await?;
+        self.driver()?.disconnect().await?;
         let _ = timeout(DISCONNECT_WAIT, async {
             while !matches!(radio.reported.wait_async().await, State::Disconnected(_) | State::Stopped) {}
         })
@@ -633,9 +637,12 @@ impl Wifi {
         }
     }
 
-    fn driver(&self) -> &dyn Driver {
+    fn driver(&self) -> Result<&dyn Driver> {
+        if self.wireless.is_removed() {
+            return Err(Error::Removed);
+        }
         match self.wireless.wifi_driver() {
-            Some(driver) => driver,
+            Some(driver) => Ok(driver),
             None => unreachable!(),
         }
     }

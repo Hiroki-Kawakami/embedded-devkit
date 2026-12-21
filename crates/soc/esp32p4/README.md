@@ -160,6 +160,9 @@ not depend on the cores' clock.
 since the chip started. Comparator n is the alarm of the kernel on core n. The
 SYSTIMER is [`driver_espressif`](../../driver/ip/espressif/README.md#systimer)'s.
 
+`soc::init()` makes the random number generator of the LP system the source of
+`devkit::random`.
+
 ## Interrupts
 
 Each core has an interrupt matrix and a CLIC. The matrix of a core routes every

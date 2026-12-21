@@ -15,7 +15,7 @@ use core::pin::Pin;
 
 use super::display::Size;
 use super::registry::{self, Cast, Entry, Task};
-use super::{Device, DeviceClass, DeviceId, Error, Result};
+use super::{Change, Device, DeviceClass, DeviceId, Error, Result, Watch};
 use crate::sync::{Mutex, Spinlock};
 use crate::time::Instant;
 
@@ -229,12 +229,11 @@ struct Subscriber {
     devices: Mutex<Vec<Touch>>,
 }
 
-static SUBSCRIBERS: Mutex<Vec<Arc<Subscriber>>> = Mutex::new(Vec::new());
-
 /// Stops the callback when dropped. Once that returns, it is not called any
 /// more.
 pub struct Subscription {
     subscriber: Arc<Subscriber>,
+    watch: Option<Watch>,
 }
 
 impl Touch {
@@ -245,12 +244,8 @@ impl Touch {
         let info = driver.info();
         info.check()?;
         let samples = Samples::new(info.max_contacts);
-        let subscribers = SUBSCRIBERS.lock();
         Ok(registry::register(Bound { driver, samples }, |touch: &Self| {
             touch.driver().samples().inner.lock().device = Some(touch.id());
-            for subscriber in subscribers.iter() {
-                attach(subscriber, touch);
-            }
         }))
     }
 
@@ -267,12 +262,15 @@ impl Touch {
             callback: Mutex::new(Box::new(callback)),
             devices: Mutex::new(Vec::new()),
         });
-        let mut subscribers = SUBSCRIBERS.lock();
-        for touch in Self::find(|_| true) {
-            attach(&subscriber, &touch);
-        }
-        subscribers.push(subscriber.clone());
-        Subscription { subscriber }
+        let watched = subscriber.clone();
+        let watch = Self::watch(move |change| match change {
+            Change::Added(touch) => attach(&watched, &touch),
+            Change::Removed(touch) => {
+                watched.devices.lock().retain(|device| device.id() != touch.id());
+                detach(&watched, &touch);
+            }
+        });
+        Subscription { subscriber, watch: Some(watch) }
     }
 
     /// The fingers of the latest sample, as many as `contacts` takes.
@@ -289,13 +287,16 @@ fn attach(subscriber: &Arc<Subscriber>, touch: &Touch) {
     subscriber.devices.lock().push(touch.clone());
 }
 
+fn detach(subscriber: &Arc<Subscriber>, touch: &Touch) {
+    touch.driver().samples().inner.lock().subscribers.retain(|s| !Arc::ptr_eq(s, subscriber));
+}
+
 impl Drop for Subscription {
     fn drop(&mut self) {
-        let mut subscribers = SUBSCRIBERS.lock();
-        subscribers.retain(|s| !Arc::ptr_eq(s, &self.subscriber));
+        drop(self.watch.take());
         let devices = core::mem::take(&mut *self.subscriber.devices.lock());
         for touch in devices {
-            touch.driver().samples().inner.lock().subscribers.retain(|s| !Arc::ptr_eq(s, &self.subscriber));
+            detach(&self.subscriber, &touch);
         }
     }
 }

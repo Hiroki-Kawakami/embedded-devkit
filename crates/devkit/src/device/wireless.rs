@@ -68,15 +68,11 @@ pub type Wireless = Device<WirelessClass>;
 impl Wireless {
     pub fn register<T: Driver>(driver: T) -> Self {
         let wifi = driver.info().wifi.map(|_| wifi::Radio::new());
-        let subscribers = wifi::subscribers();
         registry::register(Module { wifi, driver }, |wireless: &Self| {
             let module = wireless.driver();
             if let (Some(radio), Some(driver)) = (&module.wifi, module.driver.wifi()) {
                 radio.bind(wireless.id());
                 driver.attach(wifi::Events::new(radio.clone()));
-                for subscriber in subscribers.iter() {
-                    wifi::attach(subscriber, wireless);
-                }
             }
         })
     }

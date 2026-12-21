@@ -187,10 +187,10 @@ APs found, strongest first, and leaves the move to the AP's request; after
 
 To move, it authenticates with the new AP, sends a Reassociation Request with
 the address of the AP that it leaves, and does the 4-way handshake again; the
-PMK of a passphrase is derived once per network. The interface stays up, and
-the radio reports `connected` with the new BSSID; renewing the address is for
-the user. If the new AP does not take it, it reassociates with the old one,
-else reports `Lost`.
+PMK of a passphrase is derived once per network. The interface stays up and
+reports `reconnected`, and the radio reports `connected` with the new BSSID.
+If the new AP does not take it, it reassociates with the old one, which is
+`reconnected` too, else reports `Lost`.
 
 While roaming is set at association, the station offers these to any AP:
 

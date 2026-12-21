@@ -310,12 +310,15 @@ impl<M: Mac> Inner<M> {
         let channel = target.channel;
         self.mac.set_max_power(self.rules(Some(&target)).max_dbm);
         if self.join(&config, target, network, Some(old.bss.bssid)).await.is_ok() {
+            self.reconnected();
             return true;
         }
         devkit::warn!("wifi: roaming to channel {channel} failed");
         self.abandon().await;
         self.mac.set_max_power(self.rules(Some(&old.bss)).max_dbm);
-        if self.join(&config, old.bss.clone(), old.network, Some(old.bss.bssid)).await.is_err() {
+        if self.join(&config, old.bss.clone(), old.network, Some(old.bss.bssid)).await.is_ok() {
+            self.reconnected();
+        } else {
             self.abandon().await;
             self.set_up(false);
             self.report(DisconnectReason::Lost);

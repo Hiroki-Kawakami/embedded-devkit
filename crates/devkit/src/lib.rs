@@ -20,6 +20,7 @@ pub mod heap;
 pub mod log;
 pub mod partition;
 pub mod platform;
+pub mod random;
 pub mod reg;
 mod ring_buffer;
 pub mod sync;

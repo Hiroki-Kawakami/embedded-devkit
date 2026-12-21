@@ -19,7 +19,7 @@ pub mod wireless;
 
 pub use error::{Error, Result};
 pub use grid::{Grid, Position};
-pub use registry::{Device, DeviceClass, DeviceId};
+pub use registry::{Change, Device, DeviceClass, DeviceId, Watch};
 pub use service::{Config, spawn, start};
 
 #[cfg(test)]

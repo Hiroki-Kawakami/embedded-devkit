@@ -20,7 +20,7 @@ use core::task::Poll;
 
 pub use crate::__gestures as gestures;
 use crate::device::registry::{self, Cast, Entry, Task};
-use crate::device::{Device, DeviceClass, DeviceId, Error, Grid, Position, Result};
+use crate::device::{Change, Device, DeviceClass, DeviceId, Error, Grid, Position, Result, Watch};
 use crate::sync::Mutex;
 use crate::time::Instant;
 pub use events::Events;
@@ -241,24 +241,19 @@ impl Subscriber {
     }
 }
 
-static SUBSCRIBERS: Mutex<Vec<Arc<Subscriber>>> = Mutex::new(Vec::new());
-
 /// Stops the callback when dropped. Once that returns, it is not called any
 /// more.
 pub struct Subscription {
     subscriber: Arc<Subscriber>,
+    watch: Option<Watch>,
 }
 
 impl Input {
     /// Subscriptions that are there already get it, too.
     pub fn register<T: Driver>(driver: T) -> Self {
         let events = Events::new(driver.info());
-        let subscribers = SUBSCRIBERS.lock();
         registry::register(Bound { driver, events }, |input: &Self| {
             input.driver().events().bind(input.id());
-            for subscriber in subscribers.iter() {
-                attach(subscriber, input);
-            }
             input.driver().configure();
         })
     }
@@ -276,14 +271,19 @@ impl Input {
             callback: Mutex::new(Box::new(callback)),
             devices: Mutex::new(Vec::new()),
         });
-        let mut subscribers = SUBSCRIBERS.lock();
-        for input in Self::find(|_| true) {
-            if attach(&subscriber, &input) {
-                input.driver().configure();
+        let watched = subscriber.clone();
+        let watch = Self::watch(move |change| match change {
+            Change::Added(input) => {
+                if attach(&watched, &input) {
+                    input.driver().configure();
+                }
             }
-        }
-        subscribers.push(subscriber.clone());
-        Subscription { subscriber }
+            Change::Removed(input) => {
+                watched.devices.lock().retain(|device| device.id() != input.id());
+                input.driver().events().detach(&watched);
+            }
+        });
+        Subscription { subscriber, watch: Some(watch) }
     }
 
     /// Whether a key of `usage` is held. `InvalidArgument` if there is none,
@@ -322,8 +322,7 @@ fn attach(subscriber: &Arc<Subscriber>, input: &Input) -> bool {
 
 impl Drop for Subscription {
     fn drop(&mut self) {
-        let mut subscribers = SUBSCRIBERS.lock();
-        subscribers.retain(|s| !Arc::ptr_eq(s, &self.subscriber));
+        drop(self.watch.take());
         let devices = core::mem::take(&mut *self.subscriber.devices.lock());
         for input in devices {
             input.driver().events().detach(&self.subscriber);

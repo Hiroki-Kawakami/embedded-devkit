@@ -59,6 +59,7 @@ pub fn init() {
     clocks::init();
     time::init();
     platform::init_heap();
+    devkit::random::set_source(modem::fill_random);
     // The boot ROM's loader starts it without the bootloader, which sets up the
     // flash.
     #[cfg(devkit_boot_mode = "lrun")]

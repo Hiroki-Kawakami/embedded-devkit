@@ -102,6 +102,10 @@ watchdog divides clk_ref for it. Alarm *n* is for the kernel on core *n*. An
 alarm is at most 2^31 µs (about 36 minutes) away, as it only compares 32 bits. For
 anything later, the kernel sets it again.
 
+`soc::init()` makes the ring oscillator the source of `devkit::random`. As
+pico-sdk's `pico_rand` does, its random bit is sampled every 10 µs; each 8 bytes
+are 64 of them and the time, mixed by splitmix64, and take about 0.7 ms.
+
 ## Cores and locks
 
 Core 1 is started with the boot ROM's protocol. The FIFOs between the cores then

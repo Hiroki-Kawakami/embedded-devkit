@@ -5,7 +5,7 @@
 
 use core::future::Future;
 
-use crate::executor::Spawner;
+use crate::executor::{JoinHandle, Spawner};
 use crate::sync::OnceLock;
 use crate::thread::{self, SpawnError};
 
@@ -38,5 +38,9 @@ pub fn start(config: Config) -> Result<(), SpawnError> {
 
 /// Runs `future` on the thread of the drivers. Panics before `start`.
 pub fn spawn(future: impl Future<Output = ()> + Send + 'static) {
-    SPAWNER.get().expect("the device thread is not started").spawn(future);
+    drop(spawn_task(future));
+}
+
+pub(crate) fn spawn_task(future: impl Future<Output = ()> + Send + 'static) -> JoinHandle<()> {
+    SPAWNER.get().expect("the device thread is not started").spawn(future)
 }

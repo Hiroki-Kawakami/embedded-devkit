@@ -27,6 +27,7 @@ mod platform;
 mod psram;
 mod regi2c;
 pub mod regs;
+mod rng;
 mod rom;
 pub mod sdmmc;
 mod sync;
@@ -64,6 +65,7 @@ pub fn init() {
     time::init();
     clocks::init();
     platform::init_heap();
+    rng::init();
     // The boot ROM's loader starts the bootloader without setting up the flash.
     #[cfg(devkit_boot_mode = "lrun")]
     unsafe {

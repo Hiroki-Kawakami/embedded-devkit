@@ -62,10 +62,10 @@ async fn run() {
         return;
     };
     let log = Arc::new(Log::default());
-    let _attachment = match station.attach(log.clone()) {
-        Ok(attachment) => attachment,
+    let session = match station.open(log.clone()) {
+        Ok(session) => session,
         Err(error) => {
-            error!("attach: {error:?}");
+            error!("open: {error:?}");
             return;
         }
     };
@@ -79,7 +79,7 @@ async fn run() {
         return;
     };
     for _ in 0..3 {
-        if let Err(error) = station.transmit(&discover(mac)) {
+        if let Err(error) = session.transmit(&discover(mac)) {
             error!("transmit: {error:?}");
         }
         if let Ok(offer) = devkit::executor::timeout(Duration::from_secs(3), log.offer.wait_async()).await {
@@ -115,7 +115,13 @@ impl Receiver for Log {
         info!("link {}", if up { "up" } else { "down" });
     }
 
+    fn reconnected(&self) {
+        info!("link reconnected");
+    }
+
     fn transmit_ready(&self) {}
+
+    fn removed(&self) {}
 }
 
 /// A DHCPDISCOVER, broadcast.

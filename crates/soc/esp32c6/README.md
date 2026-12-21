@@ -152,7 +152,7 @@ since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
 | `set_wifi_initialized` | once set, the MAC and baseband of Wi-Fi keep their clocks when disabled |
 | `clock_bits`, `reset_wifi_mac` | the clocks that are on, and a reset of the MAC |
 | `mac_address(index)` | from eFuse: the station's, the access point's and Bluetooth's |
-| `random()` | random only while the radio is on |
+| `random()`, `fill_random` | random only while the radio is on; `fill_random` is the source of `devkit::random` |
 | `slow_clock_period()` | the low-power clock's period, measured against the crystal in about 8 ms, also stored for the boot ROM's functions |
 
 ## Wi-Fi
