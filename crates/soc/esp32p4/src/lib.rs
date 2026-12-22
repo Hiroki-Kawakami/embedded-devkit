@@ -12,17 +12,20 @@ extern crate alloc;
 mod cache;
 mod clocks;
 mod cores;
+mod dma2d;
 mod dw_gdma;
 pub mod flash;
 pub mod gpio;
 pub mod i2c;
 pub mod interrupt;
+pub mod jpeg;
 pub mod ldo;
 pub mod ledc;
 pub mod mipi_dsi;
 #[cfg(esp32p4_psram_type = "ap-hex")]
 mod mpll;
 mod platform;
+pub mod ppa;
 #[cfg(esp32p4_psram_type = "ap-hex")]
 mod psram;
 mod regi2c;

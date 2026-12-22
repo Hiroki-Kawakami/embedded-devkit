@@ -36,6 +36,8 @@ impl Jpeg {
     pub const fn status4(self) -> Reg<Status4, R> { unsafe { Reg::new(self.address + 0x54) } }
     pub const fn dht_totlen_dc(self, n: usize) -> Reg<DhtTotlenDc, R> { assert!(n < 2); unsafe { Reg::new(self.address + 0x58 + n * 0x10) } }
     pub const fn dht_totlen_ac(self, n: usize) -> Reg<DhtTotlenAc, R> { assert!(n < 2); unsafe { Reg::new(self.address + 0x60 + n * 0x10) } }
+    pub const fn dht_val_dc(self, n: usize) -> Reg<DhtValDc, R> { assert!(n < 2); unsafe { Reg::new(self.address + 0x5c + n * 0x10) } }
+    pub const fn dht_val_ac(self, n: usize) -> Reg<DhtValAc, R> { assert!(n < 2); unsafe { Reg::new(self.address + 0x64 + n * 0x10) } }
     pub const fn dht_codemin_dc(self, n: usize) -> Reg<DhtCodeminDc, R> { assert!(n < 2); unsafe { Reg::new(self.address + 0x78 + n * 0x8) } }
     pub const fn dht_codemin_ac(self, n: usize) -> Reg<DhtCodeminAc, R> { assert!(n < 2); unsafe { Reg::new(self.address + 0x7c + n * 0x8) } }
     pub const fn decoder_status0(self) -> Reg<DecoderStatus0, R> { unsafe { Reg::new(self.address + 0x88) } }
@@ -445,6 +447,22 @@ pub struct DhtTotlenAc(pub u32);
 
 impl DhtTotlenAc {
     pub const fn dht_totlen_ac(self) -> u32 { get(self.0, 0, 32) }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct DhtValDc(pub u32);
+
+impl DhtValDc {
+    pub const fn dht_val_dc(self) -> u32 { get(self.0, 0, 32) }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct DhtValAc(pub u32);
+
+impl DhtValAc {
+    pub const fn dht_val_ac(self) -> u32 { get(self.0, 0, 32) }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

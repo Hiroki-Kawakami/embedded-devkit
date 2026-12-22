@@ -3,11 +3,11 @@
 ESP32-P4: two RISC-V cores (RV32IMAFC) at 360 MHz, 768 KB of L2MEM, part of
 which is the L2 cache, 8 KB of TCM, and flash that the cache maps. Revisions
 before 3 differ from later ones in many registers, and need programs of their
-own; only those before 3 are supported so far. The LP core and the multimedia
-peripherals are not used yet. The bootloader, the boot flash and the runners are
-those of [`soc_esp`](../esp/README.md). Peripherals that other Espressif SoCs
-share are in [`driver_espressif`](../../driver/ip/espressif/README.md), and those
-that Espressif licenses from Synopsys in
+own; only those before 3 are supported so far. The LP core is not used yet. The
+bootloader, the boot flash and the runners are those of
+[`soc_esp`](../esp/README.md). Peripherals that other Espressif SoCs share are in
+[`driver_espressif`](../../driver/ip/espressif/README.md), and those that
+Espressif licenses from Synopsys in
 [`driver_synopsys`](../../driver/ip/synopsys/README.md); this crate gives them
 addresses, clocks, pins and interrupts.
 
@@ -32,8 +32,10 @@ addresses, clocks, pins and interrupts.
 | LEDC | partly | see [LEDC](#ledc); PWM outputs from the crystal, without fades |
 | MIPI DSI | partly | see [MIPI DSI](#mipi-dsi); video from memory in burst mode, and DCS commands |
 | SD/MMC | partly | see [SD/MMC](#sdmmc); two slots of one or four data lines, up to 40 MHz |
+| PPA | yes | see [PPA](#ppa); scaling, rotating, mirroring, blending and filling, without color keys |
+| JPEG | partly | see [JPEG](#jpeg); decoding only |
 | LP core, LP memory | no | |
-| DMA of other peripherals, SPI, MIPI CSI, PPA, JPEG, H.264 and others | no | |
+| DMA of other peripherals, SPI, MIPI CSI, H.264 and others | no | |
 | Low-power modes | no | an idle core waits for interrupts (WFI) |
 
 `regs` defines the registers of the peripherals that this crate controls itself
@@ -340,6 +342,52 @@ On the Tab5, video streamed at 61 frames per second with the ILI9881C at 75 MHz,
 56 with the ST7121 at 77 MHz and 60 with the ST7123 at 74 MHz, in RGB565 and
 RGB888, after power-on and after resets, with panels that reported their power
 mode back over the link as on and out of sleep.
+
+## 2D-DMA
+
+The PPA and the JPEG codec reach memory through the 2D-DMA, which has 3 channels
+that read and 2 that write. A transfer gets all the channels it needs at once,
+and waits in line until they are free; one that waits for its engine lets those
+of other engines pass. Only channel 0 can write what the JPEG codec decodes, so
+the PPA takes channel 1 if it is free. Transfers start each other in the
+interrupt of the channel that writes, and all of its code runs from flash.
+
+## PPA
+
+[`media_engine`](../../media_engine/README.md) is the API for applications.
+`ppa` takes the addresses and layouts of pictures: `submit` queues an operation
+and returns a `Job` to await, and `chain` does so in interrupt context, with a
+hook at its end. One engine scales, rotates and mirrors, the other blends and
+fills, and both run at the same time.
+
+- **Formats.** Before revision 3, the first engine reads and writes `Argb8888`,
+  `Bgr888`, `Rgb565` and `Yuv420`. It reads `Rgb888` by exchanging red and blue,
+  and `Yuv444` through the color converter of the 2D-DMA. Blending also takes a
+  foreground in `A8`. No engine writes `Rgb888`.
+- **Small last blocks.** If the last block of a picture is smaller than the FIFO
+  of the 2D-DMA, a transfer in the order of the blocks never ends. The driver has
+  the engine bypass the order for these, as ESP-IDF does.
+
+On the Tab5, in PSRAM and in RGB565, filling 720x1280 took 8.2 ms, rotating
+1280x720 by 90 degrees 35 ms, and blending 720x1280 of `A8` 21 ms. The smallest
+fill took 64 us from `submit` to the end of `wait`.
+
+## JPEG
+
+[`media_engine`](../../media_engine/README.md) is the API for applications, and
+reads the headers of files. `jpeg::Decoding` decodes one frame at a time, as a
+whole or in strips, into memory aligned to 64 bytes. `release_strip` gives the
+buffer of a strip back, also in interrupt context, and links it to what the
+2D-DMA writes next.
+
+The codec does not notice when a file ends too early, so that only the timeout
+ends such a frame. The end of the last strip may come without the interrupt of
+its descriptor, only with that of the transfer.
+
+On the Tab5, decoding 1280x720 in 4:2:0 to RGB565 in PSRAM took 18 ms, and 28 ms
+while each strip of 16 rows in internal memory was rotated by 90 degrees into
+PSRAM. 500 of the latter ran in a row while another thread used both engines of
+the PPA, with 1 KB of the interrupt stack left.
 
 ## SD/MMC
 
