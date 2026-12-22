@@ -185,6 +185,11 @@ stack overflows, on both cores.
 On revisions before 3, the threshold of the CLIC is a register of its own rather
 than a CSR, which `hold_interrupts` sets.
 
+The cores' `EXT_ILL` CSR, which tells what an illegal instruction was for, does
+not report FLW and FSW as instructions of the FPU, so an FPU that is off cannot
+be turned on lazily from that trap. The arch saves the FPU's registers when they
+are Dirty instead.
+
 ## Stack guards
 
 Instead of making the first 32 bytes of a stack inaccessible, the Assist Debug
@@ -257,12 +262,16 @@ and SRAM for small ones; see [the heap](../../devkit/docs/heap.md#regions).
 
 The PSRAM and the MPLL are powered by LDO VO2, which is off after power-on and is
 turned on at 1.8 V first, with the calibration in the eFuse if it has one, or
-else 0.9 V × 2. Other resets leave it on. `ldo` keeps it for good.
+else 0.9 V × 2. Other resets leave it on. `ldo` keeps it for good. The
+reference and multiplier that `Ldo::new` would choose for 1.8 V, 0.8 V × 2.25,
+kept the chip from starting after power-on.
 
 The PSRAM has a controller of its own: MSPI2, which the L2 cache reads and writes
 through, and MSPI3, for commands. Both are clocked from the MPLL, which is started
-at 400 MHz and divided. Setting it up sets the latencies of the chip for the
-clock, checks that a word written to it reads back, and reads its size, 4 to
+at 400 MHz and divided. Their clocks are on after a reset, but reading their
+registers before the MPLL runs stops the CPU. Setting it up sets the latencies
+of the chip for the clock, checks that a word written to it reads back, and
+reads its size, 4 to
 64 MB, from its mode registers. The MMU maps it from `0x48000000`, in pages of
 64 KB. To change the clock, the latencies are set at the old one, which the new
 ones may be too short for, and the rest as when it is set up.
@@ -371,3 +380,23 @@ this crate clocks it, routes its pins and gives it its descriptors.
 starts from 0, not from the reset value. A header without the address of its
 peripheral in ESP-IDF has no module, and neither has one of a peripheral of
 Synopsys.
+
+## Revisions
+
+What differs between revisions before 3 and from 3 on, in ESP-IDF v6.1:
+
+- **Registers**: `hw_ver1` and `hw_ver3` have 48 headers alike and 139 that
+  differ. Those of I2C, UART, GPIO, I2S, RMT and the MIPI host are the same or
+  nearly; USB Serial/JTAG mostly has new names. The interrupt matrices, clocks
+  and resets, PMU, caches, DMA, crypto and eFuse differ widely.
+- **Boot ROM**: its functions are at other addresses (before 3,
+  `esp32p4.rom.eco0_4*.ld`). What the boot ROM uses of L2MEM while it starts is
+  `0x80000` higher from 3 on.
+- **Memory**: the L2 cache is at the end of L2MEM before 3, at its start from 3
+  on.
+- **CLIC**: before 3, the threshold is memory-mapped and `mintstatus` is the
+  non-standard CSR `0x346`; from 3 on, both are standard CSRs.
+- **ISA**: Zcb, Zcmp and Zcmt are only there from 3 on.
+- **Clocks**: the cores run at up to 360 MHz before 3, 400 MHz from 3 on.
+- **Images**: the chip revisions that the image header allows are 0 to 199
+  before 3, 300 to 399 from 3 on.

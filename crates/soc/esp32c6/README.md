@@ -195,7 +195,8 @@ since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
   and PHY capabilities that ESP-IDF v6.1 offers, with HE-MCS up to 9.
 - **HE**: HE SU and ER SU, MCS 0 to 9, one stream at 20 MHz, BCC, with DCM at
   MCS 0 and 1, and any guard interval and HE-LTF. Every HE PPDU is an A-MPDU:
-  a single MPDU goes as an S-MPDU, which asks for an Ack; an A-MPDU holds what
+  a single MPDU goes as an S-MPDU, which asks for an Ack with a bit of the
+  buffer's prefix, without which APs do not answer it; an A-MPDU holds what
   fits in the longest PPDU at its rate, with zero-length delimiters for the
   receiver's spacing at that rate. `set_he` writes the AID, the BSS Color
   (which the PPDUs carry, and which lets the receiver doze through other
@@ -248,12 +249,13 @@ alarm, and `AssistDebug` for stack overflows.
 ## Stack guards
 
 Instead of making the first 32 bytes of a stack inaccessible, the Assist Debug
-module interrupts when the stack pointer goes below them. That also finds frames
-that skip the guard. Traps switch to the stack for interrupts before they save
-anything, so a thread's registers only go on its own stack when it is switched
-away from. The arch checks that there is room for them then. The arch turns the
-monitor off while it moves the stack pointer between stacks, with
-`__devkit_stack_monitor_off` and `_on` of this crate.
+module interrupts when the stack pointer goes below them; its interrupt needs
+the `RLS` bit as well as the `ENA` one, which alone only records. That also
+finds frames that skip the guard. Traps switch to the stack for interrupts
+before they save anything, so a thread's registers only go on its own stack
+when it is switched away from. The arch checks that there is room for them
+then. The arch turns the monitor off while it moves the stack pointer between
+stacks, with `__devkit_stack_monitor_off` and `_on` of this crate.
 
 ## GPIO
 

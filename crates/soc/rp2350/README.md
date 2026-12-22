@@ -101,6 +101,21 @@ writes back the registers it used while it was halted there, not into the
 program that the reset starts. After the reset, the runner points OpenOCD's
 flash driver at the cores of `arch`.
 
+## Debugging
+
+- A chip that no core answers on comes back with a rescue reset: OpenOCD
+  started with `-c "set RESCUE 1"`, then `reset init`. The flash (from
+  `0x10000020`) is only readable after `reset init`, whose script sets it up
+  with the boot ROM. If the access port still waits, only cutting the power
+  helps.
+- While all cores are unavailable, memory read through the access port of the
+  Cortex-M33s reads 0, whatever is there. The debug module of the Hazard3s can
+  still be read with `riscv dmi_read`, also while examining them fails.
+- `PSM.WDSEL` for a watchdog reset of all but the oscillators is `0x01fffff3`.
+  The RP2040's value, `0x0001fffc`, resets only the oscillators and stops the
+  cores.
+- The triggers of the Hazard3s cannot be watchpoints for writes.
+
 ## Clocks and time
 
 clk_ref is the crystal. clk_sys is PLL_SYS, with those of the possible settings
@@ -189,6 +204,10 @@ implement `OutputPin`, `SyncOutputPin`, `InputPin` and `WaitPin`, and `Reader`,
 which waits too. The first `Input`, or the first wait of a `Reader`, takes
 `IoBank0` on the calling core for good. Pins from 32 on, of
 `qfn80`, use the upper registers of SIO.
+
+To make edges on a pin without wiring it, drive it with its output enable in
+SIO. The pulls do not work for that: after a change to the pull-down, the pin
+reads high (erratum RP2350-E9). The pad's `INOVER` does not reach interrupts.
 
 ## I2C
 

@@ -112,7 +112,9 @@ lists its settings.
 
 Nickel's records are recursive: inside `options = { devkit.x = ... }`, `devkit`
 is that field, not the library. Such a namespace is declared with the full path,
-`options.devkit.x = devkit.bool { ... }`.
+`options.devkit.x = devkit.bool { ... }`. For the same reason, `{ value = value }`
+refers to itself. `default` and `priority` are keywords of Nickel, and cannot
+name arguments or bindings.
 
 ## The target
 

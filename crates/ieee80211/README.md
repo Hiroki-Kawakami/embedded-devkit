@@ -88,7 +88,9 @@ keys: it drops what is protected before that.
 
 Frames to the AP go with To DS and LLC/SNAP before the ethertype: as QoS Data
 of best effort (TID 0) on a network joined with WMM, with sequence numbers of
-their own, else as Data. They come back from Data or QoS Data with From DS,
+their own, else as Data. Sequence numbers and PNs are given as frames leave the
+queue, so that frames dropped from a full one leave no gap, which the AP's
+reordering would wait for. They come back from Data or QoS Data with From DS,
 and the MSDUs of an A-MSDU each as a frame. Group frames that the AP sends
 back from us are dropped. CCMP and TKIP protect them with the pairwise key,
 with a PN or TSC that grows from 1; received ones are checked with the
