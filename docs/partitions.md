@@ -1,8 +1,8 @@
 # Partitions
 
 The flash holds the bootloader, a table of partitions and the partitions. One of
-them is the application's, the others are data, such as storage or resources,
-or keys and values of [`devkit_nvs`](../crates/nvs/README.md).
+them is the application's, the others are data, such as storage, keys and values
+of [`devkit_nvs`](../crates/nvs/README.md) or [resources](resources.md).
 
 ```
 start of the flash   the bootloader          bootloader.flash of the SoC
@@ -26,7 +26,7 @@ fun devkit => devkit.app {
     { name = "kvs", type = "data", size = 0x6000 },
     { name = "nvs", type = "nvs", size = 0x6000 },
     { name = "app", type = "app", size = 0x100000 },
-    { name = "assets", type = "data", image = "assets.bin" },
+    { name = "files", type = "data", image = "files.bin" },
   ],
   targets = {
     pico = { board = "raspberrypi_pico" },
@@ -42,15 +42,16 @@ of the flash after the bootloader.
 | key | |
 |---|---|
 | `name` | 1 to 16 bytes, unique (required) |
-| `type` | `app`, `data`, or `nvs` for data in the format of `devkit_nvs` (required) |
+| `type` | `app`, `data`, `nvs` for data in the format of `devkit_nvs`, or `resources` for the [resources](resources.md#in-a-partition) of the crates, which are in the application without it (required) |
 | `offset` | from the start of the flash; by default right after the one before |
 | `size` | only the last one may leave it out, to take the rest of the flash |
 | `image` | for data and nvs partitions: a file to write there, from the directory of the project |
 
-There is exactly one `app`. Partitions are in the order of their offsets, and
-`partition_align` of the SoC aligns them by their type, `nvs` as `data`. The
-offsets that are left out are rounded up to it. Sizes are multiples of the alignment of `data`,
-which is what the flash erases at once.
+There is exactly one `app`, and at most one `resources`. Partitions are in the
+order of their offsets, and `partition_align` of the SoC aligns them by their
+type, `nvs` and `resources` as `data`. The offsets that are left out are rounded
+up to it. Sizes are multiples of the alignment of `data`, which is what the flash
+erases at once.
 
 ## Writing them
 
@@ -106,5 +107,5 @@ All numbers are little-endian:
 | 0 | the name in UTF-8, padded with zeros to 16 bytes |
 | 16 | the offset from the start of the flash |
 | 20 | the size |
-| 24 | the type: 0 for `app`, 1 for `data`, 2 for `nvs` |
+| 24 | the type: 0 for `app`, 1 for `data`, 2 for `nvs`, 3 for `resources` |
 | 25 | reserved, 0 |

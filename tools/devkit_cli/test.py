@@ -34,7 +34,7 @@ def run(index, work, names, only_target, args, lint=False):
                 raise Error(f"{label}: test targets with a board are not supported yet")
             source = dir / "devkit_config.rs"
             generate.write_if_changed(source, generate.devkit_config(evaluation, evaluation.closure(name), None))
-            plan = Plan(evaluation, index, "debug", dir, source, checks=target_checks(index, None))
+            plan = Plan(evaluation, index, "debug", dir, source, checks=target_checks(index, None), work=work)
             ran += 1
             if lint:
                 try:

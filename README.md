@@ -26,6 +26,7 @@ inputs.embedded-devkit.url = "github:<owner>/embedded-devkit";
 devShells.default = embedded-devkit.lib.mkShell {
   inherit system;
   socs = [ "rp2040" ];
+  resources = false;   # whether crates have fonts or images: docs/resources.md
   packages = [ ];   # extra packages
 };
 ```
@@ -92,10 +93,12 @@ devkit clippy pico devkit soc_rp2040 board_raspberrypi_pico
 devkit clippy --tests
 ```
 
-The rules of the evaluation of `devkit.ncl` have tests of their own:
+The rules of the evaluation of `devkit.ncl`, and what the CLI does for resources,
+have tests of their own:
 
 ```sh
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_evaluate.py
+PYTHONPATH=tools python3 tools/devkit_cli/tests/test_resources.py
 ```
 
 ## Crates
@@ -107,6 +110,8 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_evaluate.py
 | [`devkit_boot`](crates/boot/README.md) | the part of bootloaders that is the same for all SoCs |
 | [`devkit_nvs`](crates/nvs/README.md) | keys and values kept in a partition of the flash |
 | [`devkit_net`](crates/net/README.md) | an IPv4 network stack over the network interfaces of the devices, with sockets, DHCP and DNS |
+| [`devkit_gfx`](crates/gfx/README.md) | 2D rendering into memory: shapes, text and images |
+| [`unicode`](crates/unicode/README.md) | properties of Unicode characters |
 | [`usb_device`](crates/usb_device/README.md) | a USB device stack on the controllers of the HAL, with CDC ACM |
 | [`arch_armv6m`](crates/arch/armv6m/README.md) | ARMv6-M: startup, interrupts, thread switching, atomics |
 | [`arch_armv8m`](crates/arch/armv8m/README.md) | ARMv8-M Mainline with the FPU: startup, interrupts, thread switching, stack limits |
@@ -148,6 +153,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_evaluate.py
   the memory layout.
 - [Partitions](docs/partitions.md) — the partitions of the flash, in
   `devkit.ncl` and in code.
+- [Resources](docs/resources.md) — fonts, icons and images made at build time.
 - [Code placement](docs/code-placement.md) — running functions from RAM with
   `#[code]`.
 - [Toolchain](docs/toolchain.md) — the pinned Rust nightly, custom targets and

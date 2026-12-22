@@ -19,7 +19,8 @@ class Evaluation:
     config: dict
     # The crate that declares each setting, by namespace.
     declared: dict
-    # Each crate: kind, dependencies ([{crate, name}]), options and rustc.
+    # Each crate: kind, dependencies ([{crate, name}]), resources, options and
+    # rustc.
     crates: dict
     layers: dict
 

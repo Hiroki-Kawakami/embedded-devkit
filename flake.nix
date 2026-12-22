@@ -22,6 +22,7 @@
         devShells.default = devkitLib.mkShell {
           inherit system;
           socs = devkitLib.allSocs;
+          resources = true;
           packages = [ pkgs.python3 pkgs.git ];
           # Inside this repository, crates come from the working tree rather than the flake's store copy.
           shellHook = ''

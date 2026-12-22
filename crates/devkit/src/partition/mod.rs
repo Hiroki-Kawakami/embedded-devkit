@@ -26,6 +26,8 @@ pub enum Kind {
     Data,
     /// Data in the format of `devkit_nvs`.
     Nvs,
+    /// Resources made at build time.
+    Resources,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -168,6 +170,7 @@ impl<'a> Table<'a> {
             0 => Kind::App,
             1 => Kind::Data,
             2 => Kind::Nvs,
+            3 => Kind::Resources,
             _ => return None,
         };
         Some(Partition { name, kind, offset: word(16), size: word(20) })

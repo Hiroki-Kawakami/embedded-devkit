@@ -64,14 +64,15 @@ and `devkit.target` are those of the whole build, after the merge.
 | `extends` | of a board: the board it is based on, by the name after `board_` |
 | `options` | its settings, by namespace |
 | `config` | values of settings, by namespace |
+| `resources` | the definition of its [fonts and images](resources.md) |
 | `rustc` | how rustc builds it |
 | `targets`, `default_target` | of an app: its targets, by name |
 | `test_targets` | the targets of its tests, by name |
 | anything else | a field of the target |
 
 A target's name, and that of a setting, is in `snake_case`. A crate's `options`,
-`rustc` and `dependencies` are its own; those in an entry of `targets` or
-`test_targets` belong to the crate that has it.
+`resources`, `rustc` and `dependencies` are its own; those in an entry of
+`targets` or `test_targets` belong to the crate that has it.
 
 ## Settings
 

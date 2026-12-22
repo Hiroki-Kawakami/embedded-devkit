@@ -11,9 +11,9 @@ TABLE_SIZE = 0x1000
 NAME_SIZE = 16
 MAGIC = b"DKPT"
 MAX_ENTRIES = (TABLE_SIZE - 16) // 32
-KINDS = {"app": 0, "data": 1, "nvs": 2}
+KINDS = {"app": 0, "data": 1, "nvs": 2, "resources": 3}
 # The kinds that `partition_align` has, by which each kind is aligned.
-ALIGNED_AS = {"app": "app", "data": "data", "nvs": "data"}
+ALIGNED_AS = {"app": "app", "data": "data", "nvs": "data", "resources": "data"}
 DEFAULT = [{"name": "app", "type": "app"}]
 
 
@@ -51,7 +51,7 @@ def resolve(entries, start, flash_size, align):
             raise Error(f"{where}: there are two of that name")
         if kind not in KINDS:
             raise Error(f"{where}: type `{kind}`; expected one of {', '.join(KINDS)}")
-        if "image" in entry and kind == "app":
+        if "image" in entry and kind not in ("data", "nvs"):
             raise Error(f"{where}: only data and nvs partitions have an `image`")
 
         alignment = align[ALIGNED_AS[kind]]
@@ -77,7 +77,14 @@ def resolve(entries, start, flash_size, align):
     apps = [p for p in partitions if p.kind == "app"]
     if len(apps) != 1:
         raise Error(f"partitions: {len(apps)} of type `app`; there has to be one")
+    if len(for_resources(partitions)) > 1:
+        raise Error("partitions: there can be only one of type `resources`")
     return partitions
+
+
+def for_resources(partitions):
+    """The one of type `resources`, or none."""
+    return [p for p in partitions if p.kind == "resources"]
 
 
 def table(partitions):

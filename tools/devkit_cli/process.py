@@ -16,12 +16,13 @@ def run(args, cwd=None, env=None):
         raise Error(f"{Path(args[0]).name} failed ({code})")
 
 
-def tool(name):
-    """The path of the host tool `name` of the devShell."""
+def tool(name, how="add a soc that needs it to the socs of mkShell"):
+    """The path of the host tool `name` of the devShell. `how` is what adds it
+    there."""
     path = os.environ.get("DEVKIT_HOST_TOOLS")
     if not path:
         raise Error("DEVKIT_HOST_TOOLS is not set; run inside the devShell")
     tools = tomllib.loads(Path(path).read_text())
     if name not in tools:
-        raise Error(f"host tool `{name}` is not in this devShell; add a soc that needs it to the socs of mkShell")
+        raise Error(f"host tool `{name}` is not in this devShell; {how}")
     return tools[name]

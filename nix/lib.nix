@@ -24,8 +24,9 @@ rec {
     '';
 
   # `archs`, if given, limits the toolchains to those of the SoCs' archs that
-  # the project builds for.
-  mkShell = { system, socs, archs ? null, packages ? [ ], shellHook ? "" }:
+  # the project builds for. `resources` adds the tool that makes the resources
+  # of crates.
+  mkShell = { system, socs, archs ? null, resources ? false, packages ? [ ], shellHook ? "" }:
     let
       pkgs = import nixpkgs { inherit system; };
       lib = pkgs.lib;
@@ -56,11 +57,12 @@ rec {
 
       # By path rather than on PATH, as some have the same name: several OpenOCDs.
       hostTools = {
+        "devkit-resgen" = "${import ./resgen.nix { inherit pkgs; }}/bin/devkit-resgen";
         "esptool" = "${pkgs.esptool}/bin/esptool";
         "openocd-raspberrypi" = "${import ./openocd-raspberrypi.nix { inherit pkgs; }}/libexec/openocd/openocd";
         "picotool" = "${pkgs.picotool}/bin/picotool";
       };
-      toolNames = lib.unique (lib.concatMap (s: (socInfo s).tools) socs);
+      toolNames = lib.unique (lib.concatMap (s: (socInfo s).tools) socs ++ lib.optional resources "devkit-resgen");
       tools = (pkgs.formats.toml { }).generate "devkit-host-tools.toml"
         (lib.genAttrs toolNames (t: hostTools.${t} or (throw "host tool `${t}` is not known")));
     in

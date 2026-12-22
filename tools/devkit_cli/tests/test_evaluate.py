@@ -142,6 +142,13 @@ class Evaluate(unittest.TestCase):
         self.assertEqual(r["crates"]["app"]["rustc"]["cfg"]["t_only"], {"value": True})
         self.assertIn({"crate": "driver_d", "name": "driver_d"}, r["crates"]["app"]["dependencies"])
 
+    def test_resources_belong_to_their_crate_and_follow_the_target(self):
+        r = self.build('t = { board = "b" }', 'resources = "a.ncl",')
+        self.assertEqual(r["crates"]["app"]["resources"], "a.ncl")
+        self.assertIsNone(r["crates"]["driver_d"]["resources"])
+        r = self.build('t = { board = "b", resources = "b.ncl" }', 'resources = "a.ncl",')
+        self.assertEqual(r["crates"]["app"]["resources"], "b.ncl")
+
     def test_a_file_has_its_crate_name(self):
         files = {**FILES, "driver_d": DRIVER.replace('"driver_d"', '"driver_x"'), "app": app('t = { board = "b" }')}
         with self.assertRaisesRegex(Error, "has the name `driver_x`"):

@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import resources
 from .build import OPT_LEVELS, Unit
 from .error import Error, check_keys
 
@@ -29,11 +30,17 @@ class Plan:
     target_cfgs: list = field(default_factory=list)
     checks: list = field(default_factory=list)
     link_dirs: list = field(default_factory=list)
+    # Where the resources of crates go.
+    work: Path | None = None
+    # Whether a partition holds them, rather than the application.
+    resources_apart: bool = False
 
     def __post_init__(self):
         self.units = {}
         self.visible = {}
         self.config = None
+        # The resources of the crates that have a unit, by crate.
+        self.resources = {}
 
     def common(self, host, opt_level=None):
         flags = ["-C", "debuginfo=2"]
@@ -53,6 +60,26 @@ class Plan:
             out = self.out / "host" if host and self.triple is not None else self.out
             self.units[key] = Unit("devkit_config", "lib", self.config_source, host, out, self.common(host))
         return self.units[key]
+
+    def resources_unit(self, name, host):
+        """The crate of the resources of `name`, made first."""
+        key = (f"{name}_resources", host)
+        if key in self.units:
+            return self.units[key]
+        if name not in self.resources:
+            definition = self.evaluation.crates[name]["resources"]
+            self.resources[name] = resources.generate(name, self.index.get(name).dir, definition, self.work,
+                                                      self.resources_apart)
+        made = self.resources[name]
+        out = self.out / "host" if host and self.triple is not None else self.out
+        unit = Unit(key[0], "lib", made.source, host, out, self.common(host))
+        below = self.evaluation.closure(name)[1:]
+        for crate in made.crates:
+            if crate not in below:
+                raise Error(f"crate `{name}`: its resources need `{crate}` in its dependencies")
+            unit.deps.append((self.unit(crate, host), crate))
+        self.units[key] = unit
+        return unit
 
     def cfgs(self, name):
         """The cfgs that `name` sees: its own and those of the crates below it,
@@ -130,6 +157,8 @@ class Plan:
             unit.deps.append((self.unit(dep["crate"], host), dep["name"]))
         if kind != "proc-macro":
             unit.deps.append((self.config_unit(host), "devkit_config"))
+        if info["resources"] is not None:
+            unit.deps.append((self.resources_unit(name, host), "resources"))
         if kind in ("bin", "test"):
             unit.link, unit.link_dirs = self.link_flags(name, rustc, host)
         return unit

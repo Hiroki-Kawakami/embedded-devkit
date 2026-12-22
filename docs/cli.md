@@ -152,5 +152,6 @@ All are in the project, and none belong in git.
 | `target/devkit/<target>/<profile>/` | the build directory, with `devkit_config.rs`, and `clippy/` for what clippy checks |
 | `target/devkit/<target>/generated/` | [linker scripts](configuration.md#generated-files), of the application and the bootloader |
 | `target/devkit/test/<crate>/<test target>/` | the build directories of tests |
+| `target/devkit/resources/<crate>/` | the [resources](resources.md) of crates |
 | `target/devkit/index.json`, `switched` | the crates that the CLI found, and the switched target |
 | `target/image/<target>/` | what is stored in flash: `bootloader.bin`, `partitions.bin`, `app.bin` and `data/<name>.bin` |

@@ -4,9 +4,10 @@ import os
 import tomllib
 from pathlib import Path
 
-from . import build, generate
+from . import build, generate, resources
 from .error import Error
 from .evaluate import evaluate
+from .partitions import for_resources
 from .plan import Plan
 from .target import resolve
 
@@ -53,6 +54,8 @@ class Target:
         self.dir = project.work / name
         self.evaluation = evaluate(project.index, self.dir, project.app.name, name)
         self.resolved = resolve(self.evaluation, project.root)
+        # Without the images of resources, which `build_app` adds.
+        self.partitions = self.resolved.partitions
         self.rustc = toolchain(self.resolved.toolchain)["rustc"]
         self.image_dir = project.root / "target" / "image" / name
 
@@ -64,19 +67,23 @@ class Target:
             names += [c for c in self.evaluation.closure(root) if c not in names]
         return names
 
-    def plan(self, profile, generated):
+    def plan(self, profile, generated, app=True):
         out = self.dir / profile
         source = out / "devkit_config.rs"
         generate.write_if_changed(source, generate.devkit_config(self.evaluation, self.crates, self.resolved))
         return Plan(self.evaluation, self.project.index, profile, out, source, self.resolved.triple,
                     self.resolved.custom_target, target_cfgs(self.resolved),
-                    target_checks(self.project.index, self.resolved), [generated])
+                    target_checks(self.project.index, self.resolved), [generated], self.project.work,
+                    app and bool(for_resources(self.partitions)))
 
     def build_app(self, profile):
         generated = self.dir / "generated" / "app"
         generate.write_linker_files(generated, self.resolved, generate.app_memory(self.resolved),
                                     self.resolved.ram_groups)
-        root = self.plan(profile, generated).unit(self.project.app.name)
+        plan = self.plan(profile, generated)
+        root = plan.unit(self.project.app.name)
+        self.resolved.partitions = resources.place(plan.resources.values(), self.partitions,
+                                                   self.dir / "resources.partition")
         return build.build(self.rustc, root)
 
     def lint(self, profile, crates, args):
@@ -95,5 +102,5 @@ class Target:
         crate = self.resolved.bootloader_crate
         if self.evaluation.crates.get(crate, {}).get("kind") != "bin":
             raise Error(f"bootloader `{crate}` is not a crate of kind bin")
-        root = self.plan("release", generated).unit(crate)
+        root = self.plan("release", generated, app=False).unit(crate)
         return build.build(self.rustc, root)

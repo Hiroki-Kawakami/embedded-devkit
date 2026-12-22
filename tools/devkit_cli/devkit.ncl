@@ -13,7 +13,7 @@ let join = fun path => std.string.join "." path in
 # Fields of a file that describe the crate rather than being merged.
 let META = ["name", "extends", "targets", "test_targets", "default_target"] in
 # Fields of a file that belong to its own crate.
-let OWN = ["kind", "options", "dependencies", "rustc"] in
+let OWN = ["kind", "options", "dependencies", "resources", "rustc"] in
 let RESERVED = ["arch", "soc", "board"] in
 
 let unwrap = fun value =>
@@ -346,6 +346,7 @@ let functions = library in
             {
               kind = get_or "kind" (default_kind result.layers."%{name}".layer) own,
               dependencies = resolve_dependencies result.target (get_or "dependencies" [] own),
+              resources = get_or "resources" null own,
               options =
                 std.record.map
                   (fun _space items =>
