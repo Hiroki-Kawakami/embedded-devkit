@@ -15,6 +15,7 @@ use crate::*;
 const SOLID: char = 'A';
 const HOLLOW: char = 'B';
 const WIDE: char = '漢';
+const MASKS: usize = 64 * 1024;
 
 fn build_font(glyphs: &[(char, u8, u8, u16)], compress: bool) -> &'static Font {
     let mut sorted = glyphs.to_vec();
@@ -80,7 +81,8 @@ fn render<P: Pixel>(list: &DisplayList<'_>, cache: &mut GlyphCache, width: i16, 
     let stride = width as usize * P::BYTES;
     let mut out = vec![0u8; stride * height as usize];
     let mut prepared = Prepared::new();
-    prepared.prepare(list, parts, cache);
+    let mut masks = MaskCache::new(MASKS);
+    prepared.prepare(list, parts, cache, &mut masks);
     for part in parts {
         let part_stride = part.w as usize * P::BYTES;
         let mut pixels = vec![0u16; (part_stride * part.h as usize).div_ceil(2)];
@@ -103,8 +105,6 @@ fn px565(buffer: &[u8], width: usize, x: usize, y: usize) -> u16 {
 struct Scene {
     list_runs: (TextRun, TextRun),
     thumb: Vec<u8>,
-    corner: CornerMask,
-    shadow: ShadowMask,
 }
 
 impl Scene {
@@ -113,8 +113,6 @@ impl Scene {
         Self {
             list_runs: (layout(chain, "AB AB AB BA AB", options), layout(chain, "BBBB", TextOptions::default())),
             thumb: (0..20 * 12 * 2).map(|i| (i * 7) as u8).collect(),
-            corner: CornerMask::new_in(6, Global),
-            shadow: ShadowMask::new_in(4, 6, Global),
         }
     }
 
@@ -126,8 +124,8 @@ impl Scene {
         list.text(6, 6, &self.list_runs.0, Color::hex(0x1d2126));
         list.pop_clip();
         list.text(50, 60, &self.list_runs.1, Color::rgba(200, 0, 0, 160));
-        list.shadow(Rect::new(30, 30, 40, 30), self.shadow, Color::rgba(17, 20, 24, 56));
-        list.round_rect(Rect::new(30, 30, 40, 30), self.corner, Color::hex(0xffffff));
+        list.shadow(Rect::new(30, 30, 40, 30), Shadow::new(4, 6), Color::rgba(17, 20, 24, 56));
+        list.round_rect(Rect::new(30, 30, 40, 30), 6, Color::hex(0xffffff));
         list.image(36, 40, Image::from_pixels(ImageFormat::Rgb565, 20, 12, 20, &self.thumb), Color::rgb(0, 0, 0));
         list
     }
@@ -153,7 +151,8 @@ fn render_half<P: Pixel>(list: &DisplayList<'_>, cache: &mut GlyphCache, area: R
     let (width, stride) = (area.w as usize / 2, area.w as usize / 2 * P::BYTES);
     let mut out = vec![0u8; stride * (area.h as usize / 2)];
     let mut prepared = Prepared::new();
-    prepared.prepare(list, &[area], cache);
+    let mut masks = MaskCache::new(MASKS);
+    prepared.prepare(list, &[area], cache, &mut masks);
     let mut store = ClipStore::new();
     let mut y = 0;
     while y < area.h {
@@ -173,14 +172,15 @@ fn half_size_draws_the_pixels_at_odd_offsets() {
         let chain = test_chain();
         let scene = Scene::new(&chain);
         let alpha: Vec<u8> = (0..10 * 9).map(|i| (i * 29) as u8).collect();
-        let ring = CornerMask::new_in(5, Global);
         let mut list = scene.list();
-        list.border(Rect::new(3, 50, 25, 23), Some(ring), 2, Sides::ALL, Color::rgb(20, 120, 40));
-        list.gradient(Rect::new(70, 5, 27, 31), Some(scene.corner), Color::rgba(255, 0, 0, 40), Color::rgb(0, 0, 255), true);
-        list.arc(72, 50, ArcMask::new_in(12, 3, Global), 30.0, 250.0, Color::rgb(0, 200, 0), Color::rgb(200, 0, 200));
+        list.border(Rect::new(3, 50, 25, 23), 5, 2, Sides::ALL, Color::rgb(20, 120, 40));
+        list.gradient(Rect::new(70, 5, 27, 31), 6, Color::rgba(255, 0, 0, 40), Color::rgb(0, 0, 255), true);
+        list.gradient(Rect::new(1, 26, 27, 23), 7, Color::rgba(255, 0, 0, 40), Color::rgb(0, 0, 255), false);
+        list.gradient(Rect::new(29, 62, 39, 17), 7, Color::rgb(255, 0, 0), Color::rgb(0, 0, 255), false);
+        list.arc(72, 50, Ring { radius: 12, stroke: 3 }, 30.0, 250.0, Color::rgb(0, 200, 0), Color::rgb(200, 0, 200));
         list.image(5, 30, Image::from_pixels(ImageFormat::A8, 10, 9, 10, &alpha), Color::rgb(90, 0, 0));
         list.polyline((10, 4), &HALF_LINE, 2.5, Color::rgba(0, 40, 200, 200));
-        list.push_round_clip(Rect::new(41, 3, 27, 25), scene.corner);
+        list.push_round_clip(Rect::new(41, 3, 27, 25), 6);
         list.fill(Rect::new(0, 0, 100, 80), Color::rgba(255, 200, 0, 180));
         list.raster(Rect::new(40, 10, 30, 13), (40, 10), &Stripes);
         list.pop_round_clip();
@@ -266,10 +266,9 @@ fn opaque_cover_skips_earlier_ops() {
 
 #[test]
 fn corners_are_symmetric() {
-    let corner = CornerMask::new_in(8, Global);
     let mut list = DisplayList::new();
     list.fill(Rect::new(0, 0, 24, 24), Color::rgb(0, 0, 0));
-    list.round_rect(Rect::new(0, 0, 24, 24), corner, Color::rgb(255, 255, 255));
+    list.round_rect(Rect::new(0, 0, 24, 24), 8, Color::rgb(255, 255, 255));
     let out = render::<Bgr888>(&list, &mut GlyphCache::new(64), 24, 24, &[Rect::new(0, 0, 24, 24)]);
     let at = |x: usize, y: usize| out[(y * 24 + x) * 3];
     assert_eq!(at(0, 0), 0);
@@ -286,10 +285,9 @@ fn corners_are_symmetric() {
 
 #[test]
 fn rounded_border_is_hollow_and_symmetric() {
-    let ring = CornerMask::ring_in(8, 2, Global);
     let mut list = DisplayList::new();
     list.fill(Rect::new(0, 0, 24, 24), Color::rgb(0, 0, 0));
-    list.border(Rect::new(0, 0, 24, 24), Some(ring), 2, Sides::ALL, Color::rgb(255, 255, 255));
+    list.border(Rect::new(0, 0, 24, 24), 8, 2, Sides::ALL, Color::rgb(255, 255, 255));
     let out = render::<Bgr888>(&list, &mut GlyphCache::new(64), 24, 24, &[Rect::new(0, 0, 24, 24)]);
     let at = |x: usize, y: usize| out[(y * 24 + x) * 3];
     assert_eq!(at(0, 0), 0);
@@ -308,10 +306,9 @@ fn rounded_border_is_hollow_and_symmetric() {
 
 #[test]
 fn only_the_chosen_corners_are_round() {
-    let corner = CornerMask::new_in(8, Global).only(Corners::TOP);
     let mut list = DisplayList::new();
     list.fill(Rect::new(0, 0, 24, 24), Color::rgb(0, 0, 0));
-    list.round_rect(Rect::new(0, 0, 24, 24), corner, Color::rgb(255, 255, 255));
+    list.round_rect(Rect::new(0, 0, 24, 24), Radius::new(8).only(Corners::TOP), Color::rgb(255, 255, 255));
     let out = render::<Bgr888>(&list, &mut GlyphCache::new(64), 24, 24, &[Rect::new(0, 0, 24, 24)]);
     let at = |x: usize, y: usize| out[(y * 24 + x) * 3];
     assert_eq!(at(0, 0), 0);
@@ -325,8 +322,8 @@ fn only_the_chosen_corners_are_round() {
 fn a_border_runs_only_along_its_sides() {
     let mut list = DisplayList::new();
     list.fill(Rect::new(0, 0, 24, 24), Color::rgb(0, 0, 0));
-    list.border(Rect::new(0, 0, 24, 24), None, 4, Sides::LEFT, Color::rgb(255, 255, 255));
-    list.border(Rect::new(0, 0, 24, 24), None, 1, Sides::BOTTOM, Color::rgba(255, 255, 255, 128));
+    list.border(Rect::new(0, 0, 24, 24), 0, 4, Sides::LEFT, Color::rgb(255, 255, 255));
+    list.border(Rect::new(0, 0, 24, 24), 0, 1, Sides::BOTTOM, Color::rgba(255, 255, 255, 128));
     let out = render::<Bgr888>(&list, &mut GlyphCache::new(64), 24, 24, &[Rect::new(0, 0, 24, 24)]);
     let at = |x: usize, y: usize| out[(y * 24 + x) * 3];
     assert_eq!(at(0, 0), 255);
@@ -340,19 +337,18 @@ fn a_border_runs_only_along_its_sides() {
 
 #[test]
 fn a_rounded_border_with_one_side_stops_before_the_arc() {
-    let ring = CornerMask::ring_in(8, 2, Global);
-    let draw = |ring: CornerMask, sides: Sides| {
+    let draw = |radius: Radius, sides: Sides| {
         let mut list = DisplayList::new();
         list.fill(Rect::new(0, 0, 24, 24), Color::rgb(0, 0, 0));
-        list.border(Rect::new(0, 0, 24, 24), Some(ring), 2, sides, Color::rgb(255, 255, 255));
+        list.border(Rect::new(0, 0, 24, 24), radius, 2, sides, Color::rgb(255, 255, 255));
         render::<Bgr888>(&list, &mut GlyphCache::new(64), 24, 24, &[Rect::new(0, 0, 24, 24)])
     };
-    let out = draw(ring, Sides::TOP);
+    let out = draw(Radius::new(8), Sides::TOP);
     let at = |x: usize, y: usize| out[(y * 24 + x) * 3];
     assert_eq!(at(8, 0), 255);
     assert_eq!(at(7, 0), 0);
     assert_eq!(at(0, 12), 0);
-    let out = draw(ring.only(Corners::BOTTOM), Sides::TOP | Sides::LEFT);
+    let out = draw(Radius::new(8).only(Corners::BOTTOM), Sides::TOP | Sides::LEFT);
     let at = |x: usize, y: usize| out[(y * 24 + x) * 3];
     assert_eq!(at(0, 0), 255, "a square corner meets both sides");
     assert_eq!(at(1, 1), 255);
@@ -366,16 +362,16 @@ fn a_rounded_border_with_one_side_stops_before_the_arc() {
 #[test]
 fn a_shadow_keeps_square_corners_square() {
     let rect = Rect::new(24, 24, 60, 50);
-    let draw = |shadow: ShadowMask| {
+    let draw = |shadow: Shadow| {
         let mut list = DisplayList::new();
         list.fill(Rect::new(0, 0, 108, 98), Color::rgb(255, 255, 255));
         list.shadow(rect, shadow, Color::rgba(0, 0, 0, 255));
         list.fill(rect, Color::rgb(255, 255, 255));
         render::<Bgr888>(&list, &mut GlyphCache::new(64), 108, 98, &[Rect::new(0, 0, 108, 98)])
     };
-    let round = draw(ShadowMask::new_in(8, 12, Global));
-    let square = draw(ShadowMask::new_in(8, 0, Global));
-    let mixed = draw(ShadowMask::new_in(8, 12, Global).only(Corners::TOP, ShadowMask::new_in(8, 0, Global)));
+    let round = draw(Shadow::new(8, 12));
+    let square = draw(Shadow::new(8, 0));
+    let mixed = draw(Shadow::new(8, Radius::new(12).only(Corners::TOP)));
     let at = |out: &[u8], x: usize, y: usize| out[(y * 108 + x) * 3];
     for y in 0..98 {
         for x in 0..108 {
@@ -441,11 +437,10 @@ fn a_dense_polyline_paints_its_start_the_same() {
 
 #[test]
 fn shadow_fades_outwards_and_stays_symmetric() {
-    let shadow = ShadowMask::new_in(8, 4, Global);
     let rect = Rect::new(24, 24, 40, 30);
     let mut list = DisplayList::new();
     list.fill(Rect::new(0, 0, 88, 78), Color::rgb(255, 255, 255));
-    list.shadow(rect, shadow, Color::rgba(0, 0, 0, 255));
+    list.shadow(rect, Shadow::new(8, 4), Color::rgba(0, 0, 0, 255));
     let out = render::<Bgr888>(&list, &mut GlyphCache::new(64), 88, 78, &[Rect::new(0, 0, 88, 78)]);
     let at = |x: usize, y: usize| out[(y * 88 + x) * 3];
     assert_eq!(at(2, 39), 255);
@@ -556,13 +551,65 @@ fn prepare_reports_what_does_not_fit() {
     let mut list = DisplayList::new();
     list.text(0, 0, &run, Color::rgb(0, 0, 0));
     let mut cache = GlyphCache::new(100);
+    let mut masks = MaskCache::new(0);
     let mut prepared = Prepared::new();
-    prepared.prepare(&list, &[Rect::new(0, 0, 200, 40)], &mut cache);
+    prepared.prepare(&list, &[Rect::new(0, 0, 200, 40)], &mut cache, &mut masks);
     assert_eq!(prepared.missing(), 4);
     let mut big = GlyphCache::new(1024);
-    prepared.prepare(&list, &[Rect::new(0, 0, 200, 40)], &mut big);
+    prepared.prepare(&list, &[Rect::new(0, 0, 200, 40)], &mut big, &mut masks);
     assert_eq!(prepared.missing(), 0);
     assert_eq!(big.decoded(), 2);
+}
+
+const CORNER_8: usize = 8 * 16;
+
+#[test]
+fn masks_are_shared_and_the_oldest_is_freed() {
+    let area = [Rect::new(0, 0, 40, 40)];
+    let mut glyphs = GlyphCache::new(64);
+    let mut masks = MaskCache::new(CORNER_8 * 2);
+    let mut frame = |radii: &[u16]| {
+        let mut list = DisplayList::new();
+        for &radius in radii {
+            list.round_rect(area[0], radius, Color::rgb(0, 0, 0));
+        }
+        list.round_rect(Rect::new(100, 0, 40, 40), 20, Color::rgb(0, 0, 0));
+        let mut prepared = Prepared::new();
+        prepared.prepare(&list, &area, &mut glyphs, &mut masks);
+        assert!(masks.used() <= CORNER_8 * 2);
+        (prepared.missing(), masks.made())
+    };
+    assert_eq!(frame(&[8, 8, 7]), (0, 2), "one mask for each radius, none outside the regions");
+    assert_eq!(frame(&[8]), (0, 2));
+    assert_eq!(frame(&[6, 8]), (0, 3), "7 goes");
+    assert_eq!(frame(&[7, 8]), (0, 4), "6 goes");
+    assert_eq!(frame(&[8, 7, 6]), (1, 4), "this frame's masks stay");
+}
+
+#[test]
+fn what_misses_its_mask_is_not_drawn() {
+    let area = Rect::new(0, 0, 32, 32);
+    let (white, black) = (Color::rgb(255, 255, 255), Color::rgb(0, 0, 0));
+    let mut list = DisplayList::new();
+    list.fill(area, white);
+    list.round_rect(area, 8, black);
+    list.border(area, 8, 2, Sides::ALL, black);
+    list.shadow(area, Shadow::new(4, 8), black);
+    list.gradient(area, 8, black, black, false);
+    list.arc(0, 0, Ring { radius: 16, stroke: 4 }, 0.0, 360.0, black, black);
+    list.push_round_clip(Rect::new(0, 0, 32, 16), 8);
+    list.fill(Rect::new(0, 0, 4, 4), black);
+    list.pop_round_clip();
+    let mut prepared = Prepared::new();
+    prepared.prepare(&list, &[area], &mut GlyphCache::new(64), &mut MaskCache::new(0));
+    assert_eq!(prepared.missing(), 7);
+    let mut out = vec![0u8; 32 * 32 * 3];
+    let surface = unsafe { Surface::new(out.as_mut_ptr(), 32 * 3, area) };
+    draw::<Bgr888, _, _, _>(&list, &prepared, &mut ClipStore::new(), &surface);
+    for (i, pixel) in out.chunks_exact(3).enumerate() {
+        let clipped = i % 32 < 4 && i / 32 < 4;
+        assert_eq!(pixel, if clipped { [0; 3] } else { [255; 3] }, "{i}");
+    }
 }
 
 #[test]
@@ -868,11 +915,11 @@ fn damage_merges_and_promotes() {
     assert!(damage.is_empty());
 }
 
-fn round_clip_list(corner: CornerMask) -> DisplayList<'static> {
+fn round_clip_list(radius: Radius) -> DisplayList<'static> {
     let mut list = DisplayList::new();
     list.fill(Rect::new(0, 0, 32, 32), Color::rgb(255, 0, 0));
     list.fill(Rect::new(0, 0, 32, 6), Color::rgb(0, 255, 0));
-    list.push_round_clip(Rect::new(4, 4, 24, 24), corner);
+    list.push_round_clip(Rect::new(4, 4, 24, 24), radius);
     list.fill(Rect::new(0, 0, 32, 32), Color::rgb(0, 0, 255));
     list.pop_round_clip();
     list
@@ -881,16 +928,19 @@ fn round_clip_list(corner: CornerMask) -> DisplayList<'static> {
 fn draw_rows(list: &DisplayList<'_>, rows: &[(i16, i16)]) -> Vec<u8> {
     let mut out = vec![0u8; 32 * 32 * 3];
     let mut store = ClipStore::new();
+    let mut masks = MaskCache::new(MASKS);
+    let mut prepared = Prepared::new();
+    prepared.prepare(list, &[Rect::new(0, 0, 32, 32)], &mut GlyphCache::new(64), &mut masks);
     for &(y, h) in rows {
         let surface = unsafe { Surface::new(out.as_mut_ptr().add(y as usize * 32 * 3), 32 * 3, Rect::new(0, y, 32, h)) };
-        draw::<Bgr888, _, _, _>(list, &Prepared::new(), &mut store, &surface);
+        draw::<Bgr888, _, _, _>(list, &prepared, &mut store, &surface);
     }
     out
 }
 
 #[test]
 fn a_round_clip_leaves_what_is_under_its_corners() {
-    let out = draw_rows(&round_clip_list(CornerMask::new_in(8, Global)), &[(0, 32)]);
+    let out = draw_rows(&round_clip_list(Radius::new(8)), &[(0, 32)]);
     let pixel = |x: usize, y: usize| [out[(y * 32 + x) * 3], out[(y * 32 + x) * 3 + 1], out[(y * 32 + x) * 3 + 2]];
     assert_eq!(pixel(4, 4), [0, 255, 0], "the row above stays in the corner");
     assert_eq!(pixel(27, 27), [0, 0, 255], "the fill under the clip stays in the corner");
@@ -901,7 +951,7 @@ fn a_round_clip_leaves_what_is_under_its_corners() {
 
 #[test]
 fn a_round_clip_cuts_only_its_round_corners() {
-    let out = draw_rows(&round_clip_list(CornerMask::new_in(8, Global).only(Corners::TOP)), &[(0, 32)]);
+    let out = draw_rows(&round_clip_list(Radius::new(8).only(Corners::TOP)), &[(0, 32)]);
     let pixel = |x: usize, y: usize| [out[(y * 32 + x) * 3], out[(y * 32 + x) * 3 + 1], out[(y * 32 + x) * 3 + 2]];
     assert_eq!(pixel(4, 4), [0, 255, 0], "a round corner keeps what is under it");
     assert_eq!(pixel(27, 27), [255, 0, 0], "a square corner is clipped like the rest");
@@ -910,7 +960,7 @@ fn a_round_clip_cuts_only_its_round_corners() {
 
 #[test]
 fn a_round_clip_matches_across_strips_cutting_its_corner() {
-    let list = round_clip_list(CornerMask::new_in(8, Global));
+    let list = round_clip_list(Radius::new(8));
     assert_eq!(draw_rows(&list, &[(0, 32)]), draw_rows(&list, &[(0, 7), (7, 18), (25, 7)]));
 }
 
@@ -919,7 +969,7 @@ fn a_round_clip_open_at_the_mark_stays_square() {
     let mut pixels = [0u8; 16 * 16 * 4];
     let surface = unsafe { Surface::new(pixels.as_mut_ptr(), 16 * 4, Rect::new(0, 0, 16, 16)) };
     let mut list = DisplayList::new();
-    list.push_round_clip(Rect::new(0, 0, 16, 16), CornerMask::new_in(4, Global));
+    list.push_round_clip(Rect::new(0, 0, 16, 16), 4);
     let first = list.ops().len();
     list.fill(Rect::new(0, 0, 16, 16), Color::rgb(0, 255, 0));
     list.pop_round_clip();
@@ -929,10 +979,9 @@ fn a_round_clip_open_at_the_mark_stays_square() {
 
 #[test]
 fn a_gradient_goes_from_one_end_to_the_other_inside_its_corners() {
-    let corner = CornerMask::new_in(4, Global);
     let mut list = DisplayList::new();
     list.fill(Rect::new(0, 0, 40, 8), Color::rgb(0, 0, 0));
-    list.gradient(Rect::new(0, 0, 40, 8), Some(corner), Color::rgba(255, 255, 255, 0), Color::rgb(255, 255, 255), false);
+    list.gradient(Rect::new(0, 0, 40, 8), 4, Color::rgba(255, 255, 255, 0), Color::rgb(255, 255, 255), false);
     let out = render::<Bgr888>(&list, &mut GlyphCache::new(64), 40, 8, &[Rect::new(0, 0, 40, 4), Rect::new(0, 4, 40, 4)]);
     let at = |x: usize, y: usize| out[(y * 40 + x) * 3];
     assert!(at(1, 4) < 10, "{}", at(1, 4));
@@ -944,7 +993,7 @@ fn a_gradient_goes_from_one_end_to_the_other_inside_its_corners() {
     }
     let vertical = {
         let mut list = DisplayList::new();
-        list.gradient(Rect::new(0, 0, 8, 40), None, Color::rgb(255, 255, 255), Color::rgb(0, 0, 0), true);
+        list.gradient(Rect::new(0, 0, 8, 40), 0, Color::rgb(255, 255, 255), Color::rgb(0, 0, 0), true);
         render::<Bgr888>(&list, &mut GlyphCache::new(64), 8, 40, &[Rect::new(0, 0, 8, 40)])
     };
     assert!(vertical[0] > vertical[(39 * 8) * 3]);
@@ -952,11 +1001,11 @@ fn a_gradient_goes_from_one_end_to_the_other_inside_its_corners() {
 
 #[test]
 fn an_arc_covers_its_angles_with_round_ends() {
-    let mask = ArcMask::new_in(12, 4, Global);
+    let ring = Ring { radius: 12, stroke: 4 };
     let draw = |start: f32, sweep: f32| {
         let mut list = DisplayList::new();
         list.fill(Rect::new(0, 0, 24, 24), Color::rgb(0, 0, 0));
-        list.arc(0, 0, mask, start, sweep, Color::rgb(255, 255, 255), Color::rgb(255, 255, 255));
+        list.arc(0, 0, ring, start, sweep, Color::rgb(255, 255, 255), Color::rgb(255, 255, 255));
         render::<Bgr888>(&list, &mut GlyphCache::new(64), 24, 24, &[Rect::new(0, 0, 24, 12), Rect::new(0, 12, 24, 12)])
     };
     let quarter = draw(0.0, 90.0);
@@ -980,10 +1029,10 @@ fn an_arc_covers_its_angles_with_round_ends() {
 
 #[test]
 fn an_arc_shades_from_its_start_to_its_end() {
-    let mask = ArcMask::new_in(12, 4, Global);
+    let ring = Ring { radius: 12, stroke: 4 };
     let mut list = DisplayList::new();
     list.fill(Rect::new(0, 0, 24, 24), Color::rgb(0, 0, 0));
-    list.arc(0, 0, mask, 0.0, 270.0, Color::rgba(255, 255, 255, 0), Color::rgb(255, 255, 255));
+    list.arc(0, 0, ring, 0.0, 270.0, Color::rgba(255, 255, 255, 0), Color::rgb(255, 255, 255));
     let out = render::<Rgb565>(&list, &mut GlyphCache::new(64), 24, 24, &[Rect::new(0, 0, 24, 24)]);
     let green = |x: usize, y: usize| (px565(&out, 24, x, y) >> 5) & 0x3f;
     let (right, bottom, left) = (green(22, 12), green(12, 22), green(1, 12));

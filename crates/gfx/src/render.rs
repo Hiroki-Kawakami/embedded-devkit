@@ -9,11 +9,11 @@ use core::alloc::Allocator;
 use core::ptr;
 
 use crate::color::{Color, mul8};
-use crate::effect::{ArcMask, CornerMask, ShadowMask, corner_at};
-use crate::geom::{Corners, Sides};
-use crate::geom::Rect;
+use crate::effect::{CornerMask, Radius, RingMask, Shadow, ShadowTile, Shape, corner_at};
+use crate::geom::{Corners, Rect, Sides};
 use crate::glyph_cache::GlyphCache;
 use crate::list::{DisplayList, MAX_CLIPS, Op};
+use crate::mask_cache::MaskCache;
 use crate::math::{direction, sqrt};
 use crate::pixel::Pixel;
 use crate::raster::{Raster, RasterTarget};
@@ -57,27 +57,16 @@ struct RoundClip {
 impl RoundClip {
     /// Each corner within `area`: the part, and its mask at the part's top left.
     fn corners(&self) -> [(Rect, *const u8, isize); 4] {
-        let r = self.corner.radius() as i16;
-        let stride = isize::from(r) * 2;
-        let data = self.corner.data();
-        let last_row = unsafe { data.offset(isize::from(r - 1) * stride) };
-        let (rect, right, low) = (self.rect, self.rect.right() - r, self.rect.bottom() - r);
-        let corners = self.corner.corners();
-        let place = |x: i16, y: i16, mask: *const u8, mask_stride: isize| {
-            let tile = Rect::new(x, y, r, r);
-            if !corners.contains(corner_at(x != rect.x, y != rect.y)) {
+        let r = self.corner.radius();
+        let rect = self.rect;
+        corner_tiles(&rect, &self.corner).map(|(x, y, mask, mask_stride)| {
+            let part = Rect::new(x, y, r, r).intersect(&self.area);
+            if part.is_empty() || !self.corner.corners().contains(corner_at(x != rect.x, y != rect.y)) {
                 return (Rect::default(), mask, mask_stride);
             }
-            let part = tile.intersect(&self.area);
             let skip = isize::from(part.y - y) * mask_stride + isize::from(part.x - x);
             (part, unsafe { mask.offset(skip) }, mask_stride)
-        };
-        [
-            place(rect.x, rect.y, data, stride),
-            place(right, rect.y, unsafe { data.add(r as usize) }, stride),
-            place(rect.x, low, last_row, -stride),
-            place(right, low, unsafe { last_row.add(r as usize) }, -stride),
-        ]
+        })
     }
 }
 
@@ -106,11 +95,13 @@ fn close_round_clip<P: Pixel, A: Allocator>(surface: &Surface, clip: &RoundClip,
     store.saved.truncate(clip.start);
 }
 
-/// The glyph masks of a frame, resolved by one thread so that any number of
-/// threads can then `draw` without locks.
+/// The masks of a frame, resolved by one thread so that any number of threads
+/// can then `draw` without locks.
 pub struct Prepared<A: Allocator = Global> {
-    masks: Vec<*const u8, A>,
+    glyphs: Vec<*const u8, A>,
     starts: Vec<u32, A>,
+    /// By the slots of the operations; null if not needed or missing.
+    shapes: Vec<*const u8, A>,
     missing: u32,
 }
 
@@ -131,46 +122,96 @@ impl Default for Prepared<Global> {
 
 impl<A: Allocator + Clone> Prepared<A> {
     pub fn new_in(alloc: A) -> Self {
-        Self { masks: Vec::new_in(alloc.clone()), starts: Vec::new_in(alloc), missing: 0 }
+        Self { glyphs: Vec::new_in(alloc.clone()), starts: Vec::new_in(alloc.clone()), shapes: Vec::new_in(alloc), missing: 0 }
     }
 
-    /// Glyphs that did not fit the cache and will not be drawn.
+    /// Glyphs and other masks that did not fit their cache. What needs one is
+    /// not drawn, and a round clip stays square.
     pub fn missing(&self) -> u32 {
         self.missing
     }
 
-    /// Resolves the glyphs inside `regions`. Masks stay valid until the next
-    /// `prepare` on `cache`, and only `regions` may then be drawn.
-    pub fn prepare<C: Allocator + Clone, L: Allocator>(
+    /// Resolves the masks inside `regions`. They stay valid until the next
+    /// `prepare` on `glyphs` or `masks`, and only `regions` may then be drawn.
+    pub fn prepare<G: Allocator + Clone, M: Allocator + Clone, L: Allocator>(
         &mut self,
         list: &DisplayList<'_, L>,
         regions: &[Rect],
-        cache: &mut GlyphCache<C>,
+        glyphs: &mut GlyphCache<G>,
+        masks: &mut MaskCache<M>,
     ) {
-        cache.begin_frame();
-        self.masks.clear();
+        glyphs.begin_frame();
+        masks.begin_frame();
+        self.glyphs.clear();
         self.starts.clear();
         self.starts.resize(list.text_ops() as usize, NOT_VISIBLE);
+        self.shapes.clear();
+        self.shapes.resize(list.masks() as usize, ptr::null());
         self.missing = 0;
         for op in list.ops() {
-            let Op::Text { x, y, glyphs, bounds, slot, .. } = *op else { continue };
-            if !regions.iter().any(|r| r.intersects(&bounds)) {
+            if !regions.iter().any(|r| r.intersects(&op.bounds())) {
                 continue;
             }
-            self.starts[slot as usize] = self.masks.len() as u32;
-            for g in glyphs {
-                let rect = Rect::new(g.x + x, g.y + y, i16::from(g.w), i16::from(g.h));
-                let mask = if regions.iter().any(|r| r.intersects(&rect)) {
-                    let mask = cache.get(g.font, g.glyph);
-                    self.missing += u32::from(mask.is_none());
-                    mask.unwrap_or(ptr::null())
-                } else {
-                    ptr::null()
-                };
-                self.masks.push(mask);
+            let mut shape = |slot: u32, shape: Shape| {
+                let mask = masks.get(shape);
+                self.missing += u32::from(mask.is_none());
+                self.shapes[slot as usize] = mask.unwrap_or(ptr::null());
+            };
+            match *op {
+                Op::RoundRect { radius, slot, .. } | Op::Gradient { radius, slot, .. } | Op::PushRoundClip { radius, slot, .. } if radius.px() > 0 => {
+                    shape(slot, Shape::Corner { radius: radius.px(), stroke: radius.px() });
+                }
+                Op::Border { radius, stroke, slot, .. } if radius.px() > 0 => {
+                    shape(slot, Shape::Corner { radius: radius.px(), stroke: (stroke.max(0) as u16).min(radius.px()) });
+                }
+                Op::Shadow { shadow: Shadow { blur, radius }, slot, .. } => {
+                    shape(slot, Shape::Shadow { blur, radius: radius.px() });
+                    shape(slot + 1, Shape::Shadow { blur, radius: if radius.corners() == Corners::ALL { radius.px() } else { 0 } });
+                }
+                Op::Arc { ring, slot, .. } => shape(slot, Shape::Ring(ring)),
+                Op::Text { x, y, glyphs: run, slot, .. } => {
+                    self.starts[slot as usize] = self.glyphs.len() as u32;
+                    for g in run {
+                        let rect = Rect::new(g.x + x, g.y + y, i16::from(g.w), i16::from(g.h));
+                        let mask = if regions.iter().any(|r| r.intersects(&rect)) {
+                            let mask = glyphs.get(g.font, g.glyph);
+                            self.missing += u32::from(mask.is_none());
+                            mask.unwrap_or(ptr::null())
+                        } else {
+                            ptr::null()
+                        };
+                        self.glyphs.push(mask);
+                    }
+                }
+                _ => {}
             }
         }
     }
+}
+
+impl<A: Allocator> Prepared<A> {
+    fn shape(&self, slot: u32) -> Option<*const u8> {
+        Some(self.shapes[slot as usize]).filter(|mask| !mask.is_null())
+    }
+
+    fn corner(&self, radius: Radius, slot: u32) -> Option<CornerMask> {
+        let data = if radius.px() == 0 { ptr::null() } else { self.shape(slot)? };
+        Some(unsafe { CornerMask::new(radius, data) })
+    }
+
+    fn shadow(&self, shadow: Shadow, slot: u32) -> Option<ShadowMask> {
+        let Shadow { blur, radius } = shadow;
+        let square = if radius.corners() == Corners::ALL { radius.px() } else { 0 };
+        let (round, square) = unsafe { (ShadowTile::new(blur, radius.px(), self.shape(slot)?), ShadowTile::new(blur, square, self.shape(slot + 1)?)) };
+        Some(ShadowMask { shadow, round, square })
+    }
+}
+
+struct ShadowMask {
+    shadow: Shadow,
+    round: ShadowTile,
+    /// For the corners that are not round.
+    square: ShadowTile,
 }
 
 fn start_op(ops: &[Op<'_>], area: &Rect) -> usize {
@@ -188,7 +229,7 @@ fn start_op(ops: &[Op<'_>], area: &Rect) -> usize {
 }
 
 fn draw_round_rect<P: Pixel>(s: &Surface, rect: &Rect, corner: &CornerMask, clip: &Rect, color: Color) {
-    let r = corner.radius() as i16;
+    let r = corner.radius();
     let right = rect.right() - r;
     let low = rect.bottom() - r;
     for (x, y, mask, stride) in corner_tiles(rect, corner) {
@@ -205,10 +246,10 @@ fn draw_round_rect<P: Pixel>(s: &Surface, rect: &Rect, corner: &CornerMask, clip
 }
 
 fn corner_tiles(rect: &Rect, corner: &CornerMask) -> [(i16, i16, *const u8, isize); 4] {
-    let r = corner.radius() as i16;
+    let r = corner.radius();
     let stride = isize::from(r) * 2;
     let data = corner.data();
-    let last_row = unsafe { data.offset(isize::from(r - 1) * stride) };
+    let last_row = unsafe { data.offset(isize::from((r - 1).max(0)) * stride) };
     let (right, low) = (rect.right() - r, rect.bottom() - r);
     [
         (rect.x, rect.y, data, stride),
@@ -220,17 +261,17 @@ fn corner_tiles(rect: &Rect, corner: &CornerMask) -> [(i16, i16, *const u8, isiz
 
 /// A rounded corner draws its arc only where both sides meeting there are on;
 /// with one, that side stops where the arc would start.
-fn draw_border<P: Pixel>(s: &Surface, rect: &Rect, ring: Option<&CornerMask>, stroke: i16, sides: Sides, clip: &Rect, color: Color) {
+fn draw_border<P: Pixel>(s: &Surface, rect: &Rect, corner: &CornerMask, stroke: i16, sides: Sides, clip: &Rect, color: Color) {
     let (left, top) = (sides.contains(Sides::LEFT), sides.contains(Sides::TOP));
     let (right, bottom) = (sides.contains(Sides::RIGHT), sides.contains(Sides::BOTTOM));
-    let r = ring.map_or(0, |ring| ring.radius() as i16);
-    if let Some(ring) = ring {
+    let r = corner.radius();
+    if r > 0 {
         let band = stroke.min(r);
-        for (x, y, mask, mask_stride) in corner_tiles(rect, ring) {
+        for (x, y, mask, mask_stride) in corner_tiles(rect, corner) {
             let (east, south) = (x != rect.x, y != rect.y);
             let across = if south { bottom } else { top };
             let along = if east { right } else { left };
-            if ring.corners().contains(corner_at(east, south)) {
+            if corner.corners().contains(corner_at(east, south)) {
                 if across && along {
                     s.mask::<P>(&Rect::new(x, y, r, r), clip, mask, mask_stride, color);
                 }
@@ -265,33 +306,34 @@ fn draw_border<P: Pixel>(s: &Surface, rect: &Rect, ring: Option<&CornerMask>, st
 }
 
 fn draw_shadow<P: Pixel>(s: &Surface, rect: &Rect, mask: &ShadowMask, clip: &Rect, color: Color) {
-    let outer = rect.expand(mask.blur() as i16);
-    let m = mask.margin() as i16;
-    let side = mask.side() as isize;
-    let data = mask.data();
-    let far = isize::from(m) + 1;
-    let at = |x: isize, y: isize| unsafe { data.offset(y * side + x) };
+    let outer = rect.expand(mask.shadow.blur as i16);
+    let m = mask.round.margin as i16;
+    let center = usize::from(mask.round.margin);
     let corner = |which: Corners, east: bool, south: bool| {
-        let tile = mask.tile(which);
+        let tile = if mask.shadow.radius.corners().contains(which) { &mask.round } else { &mask.square };
         let tm = tile.margin as i16;
-        let ts = tile.side() as isize;
-        let (x, mx) = if east { (outer.right() - tm, isize::from(tm) + 1) } else { (outer.x, 0) };
-        let (y, my) = if south { (outer.bottom() - tm, isize::from(tm) + 1) } else { (outer.y, 0) };
-        s.mask::<P>(&Rect::new(x, y, tm, tm), clip, unsafe { tile.data.as_ptr().offset(my * ts + mx) }, ts, color);
+        let far = usize::from(tile.margin) + 1;
+        let (x, mx) = if east { (outer.right() - tm, far) } else { (outer.x, 0) };
+        let (y, my) = if south { (outer.bottom() - tm, far) } else { (outer.y, 0) };
+        if tm > 0 {
+            s.mask::<P>(&Rect::new(x, y, tm, tm), clip, tile.at(mx, my), tile.side() as isize, color);
+        }
         tm
     };
     let top_left = corner(Corners::TOP_LEFT, false, false);
     let top_right = corner(Corners::TOP_RIGHT, true, false);
     let bottom_left = corner(Corners::BOTTOM_LEFT, false, true);
     let bottom_right = corner(Corners::BOTTOM_RIGHT, true, true);
+    if m == 0 {
+        return;
+    }
     let low = outer.bottom() - m;
-    s.mask::<P>(&Rect::new(outer.x, outer.y + top_left, m, outer.h - top_left - bottom_left), clip, at(0, isize::from(m)), 0, color);
-    s.mask::<P>(&Rect::new(outer.right() - m, outer.y + top_right, m, outer.h - top_right - bottom_right), clip, at(far, isize::from(m)), 0, color);
+    s.mask::<P>(&Rect::new(outer.x, outer.y + top_left, m, outer.h - top_left - bottom_left), clip, mask.round.at(0, center), 0, color);
+    s.mask::<P>(&Rect::new(outer.right() - m, outer.y + top_right, m, outer.h - top_right - bottom_right), clip, mask.round.at(center + 1, center), 0, color);
     for i in 0..m {
         let u = i as usize;
-        let center = mask.margin() as usize;
-        let above = color.with_opacity(mask.at(center, u));
-        let under = color.with_opacity(mask.at(center, center + 1 + u));
+        let above = color.with_opacity(unsafe { *mask.round.at(center, u) });
+        let under = color.with_opacity(unsafe { *mask.round.at(center, center + 1 + u) });
         s.fill::<P>(&Rect::new(outer.x + top_left, outer.y + i, outer.w - top_left - top_right, 1), clip, above);
         s.fill::<P>(&Rect::new(outer.x + bottom_left, low + i, outer.w - bottom_left - bottom_right, 1), clip, under);
     }
@@ -331,18 +373,70 @@ fn same_rgb(a: Color, b: Color) -> bool {
     (a.r, a.g, a.b) == (b.r, b.g, b.b)
 }
 
-fn draw_gradient<P: Pixel>(s: &Surface, rect: &Rect, corner: Option<&CornerMask>, from: Color, to: Color, vertical: bool, clip: &Rect) {
+/// The color `at` px into a gradient `length` px long.
+fn shade(from: Color, to: Color, at: i16, length: i16) -> Color {
+    from.mix(to, ((i32::from(at) * 2 + 1) * 255 / (i32::from(length) * 2)) as u8)
+}
+
+fn draw_gradient<P: Pixel>(s: &Surface, rect: &Rect, corner: &CornerMask, from: Color, to: Color, vertical: bool, clip: &Rect) {
     let r = rect.intersect(clip);
-    if r.is_empty() {
-        return;
+    if vertical {
+        for y in r.y..r.bottom() {
+            draw_round_rect::<P>(s, rect, corner, &Rect::new(r.x, y, r.w, 1), shade(from, to, y - rect.y, rect.h));
+        }
+    } else {
+        draw_columns::<P>(s, rect, corner, from, to, &r);
     }
-    let length = i32::from(if vertical { rect.h } else { rect.w });
-    let start = if vertical { rect.y } else { rect.x };
-    draw_pixels::<P>(s, &r, same_rgb(from, to), from, |x, y| {
-        let at = i32::from(if vertical { y } else { x } - start);
-        let color = from.mix(to, ((at * 2 + 1) * 255 / (length * 2)) as u8);
-        (color, corner.map_or(255, |corner| corner.coverage(rect, x, y)))
-    });
+}
+
+const COLUMNS: usize = 256;
+
+/// The rows of a horizontal gradient are the same but for the corners, so the
+/// pixels of one are made once.
+fn draw_columns<P: Pixel>(s: &Surface, rect: &Rect, corner: &CornerMask, from: Color, to: Color, r: &Rect) {
+    let mut pixels = [0u32; COLUMNS];
+    let pixels = pixels.as_mut_ptr().cast::<u8>();
+    let mut alphas = [0u8; COLUMNS];
+    let cells = s.cells(r);
+    let radius = corner.radius();
+    let mut start = cells.x;
+    while start < cells.right() {
+        let n = (cells.right() - start).min(COLUMNS as i16) as usize;
+        for (i, alpha) in alphas[..n].iter_mut().enumerate() {
+            let color = shade(from, to, s.logical_x(start + i as i16) - rect.x, rect.w);
+            unsafe { P::fill(pixels.add(i * P::BYTES), 1, P::pack(color)) };
+            *alpha = color.a;
+        }
+        let opaque = alphas[..n].iter().all(|&a| a == 255);
+        for v in cells.y..cells.bottom() {
+            let y = s.logical_y(v);
+            let row = s.at::<P>(start, v);
+            let blend = |i: usize, alpha: u8| unsafe {
+                P::blend_mask(row.add(i * P::BYTES), &alpha, 1, P::load(pixels.add(i * P::BYTES)));
+            };
+            let (mut first, mut last) = (0, n);
+            if y < rect.y + radius || y >= rect.bottom() - radius {
+                let covered = |i: usize| corner.coverage(rect, s.logical_x(start + i as i16), y);
+                let within = |i: usize| (rect.x + radius..rect.right() - radius).contains(&s.logical_x(start + i as i16));
+                while first < last && !within(first) {
+                    blend(first, mul8(alphas[first], covered(first)));
+                    first += 1;
+                }
+                while first < last && !within(last - 1) {
+                    last -= 1;
+                    blend(last, mul8(alphas[last], covered(last)));
+                }
+            }
+            if opaque {
+                unsafe { ptr::copy_nonoverlapping(pixels.add(first * P::BYTES), row.add(first * P::BYTES), (last - first) * P::BYTES) };
+            } else {
+                for i in first..last {
+                    blend(i, alphas[i]);
+                }
+            }
+        }
+        start += n as i16;
+    }
 }
 
 const STROKE_ROW: usize = 1024;
@@ -447,7 +541,7 @@ fn draw_polyline<P: Pixel>(s: &Surface, origin: (i16, i16), points: &[(f32, f32)
     }
 }
 
-fn draw_arc<P: Pixel>(s: &Surface, rect: &Rect, mask: &ArcMask, start: f32, sweep: f32, from: Color, to: Color, clip: &Rect) {
+fn draw_arc<P: Pixel>(s: &Surface, rect: &Rect, mask: &RingMask, start: f32, sweep: f32, from: Color, to: Color, clip: &Rect) {
     let r = rect.intersect(clip);
     if r.is_empty() {
         return;
@@ -456,8 +550,8 @@ fn draw_arc<P: Pixel>(s: &Surface, rect: &Rect, mask: &ArcMask, start: f32, swee
     let first = start / 360.0;
     let span = (sweep.clamp(0.0, 360.0) / 360.0 * 65536.0) as u32;
     let base = ((first - first as i32 as f32 + 1.0) * 65536.0) as u32 & 0xffff;
-    let radius = f32::from(mask.radius());
-    let half = f32::from(mask.stroke()) / 2.0;
+    let radius = f32::from(mask.ring.radius);
+    let half = f32::from(mask.ring.stroke) / 2.0;
     let center = radius - half;
     let cap = |t: f32| {
         let (dx, dy) = direction(t);
@@ -565,10 +659,12 @@ fn draw_ops<P: Pixel, A: Allocator, L: Allocator, S: Allocator>(list: &DisplayLi
                 depth -= 1;
                 continue;
             }
-            Op::PushRoundClip { rect, corner } => {
+            Op::PushRoundClip { rect, radius, slot } => {
                 depth += 1;
                 clips[depth] = clip.intersect(&rect);
-                rounds[depth] = open_round_clip::<P, S>(surface, RoundClip { rect, corner, area: clips[depth], start: store.saved.len() }, store);
+                rounds[depth] = prepared.corner(radius, slot).and_then(|corner| {
+                    open_round_clip::<P, S>(surface, RoundClip { rect, corner, area: clips[depth], start: store.saved.len() }, store)
+                });
                 continue;
             }
             Op::PopRoundClip => {
@@ -585,18 +681,38 @@ fn draw_ops<P: Pixel, A: Allocator, L: Allocator, S: Allocator>(list: &DisplayLi
         }
         match *op {
             Op::Fill { rect, color } => surface.fill::<P>(&rect, &clip, color),
-            Op::RoundRect { rect, corner, color } => draw_round_rect::<P>(surface, &rect, &corner, &clip, color),
-            Op::Border { rect, ring, stroke, sides, color } => draw_border::<P>(surface, &rect, ring.as_ref(), stroke, sides, &clip, color),
-            Op::Shadow { rect, mask, color } => draw_shadow::<P>(surface, &rect, &mask, &clip, color),
-            Op::Gradient { rect, corner, from, to, vertical } => draw_gradient::<P>(surface, &rect, corner.as_ref(), from, to, vertical, &clip),
-            Op::Arc { rect, mask, start, sweep, from, to } => draw_arc::<P>(surface, &rect, &mask, start, sweep, from, to, &clip),
+            Op::RoundRect { rect, radius, color, slot } => {
+                if let Some(corner) = prepared.corner(radius, slot) {
+                    draw_round_rect::<P>(surface, &rect, &corner, &clip, color);
+                }
+            }
+            Op::Border { rect, radius, stroke, sides, color, slot } => {
+                if let Some(corner) = prepared.corner(radius, slot) {
+                    draw_border::<P>(surface, &rect, &corner, stroke, sides, &clip, color);
+                }
+            }
+            Op::Shadow { rect, shadow, color, slot } => {
+                if let Some(mask) = prepared.shadow(shadow, slot) {
+                    draw_shadow::<P>(surface, &rect, &mask, &clip, color);
+                }
+            }
+            Op::Gradient { rect, radius, from, to, vertical, slot } => {
+                if let Some(corner) = prepared.corner(radius, slot) {
+                    draw_gradient::<P>(surface, &rect, &corner, from, to, vertical, &clip);
+                }
+            }
+            Op::Arc { rect, ring, start, sweep, from, to, slot } => {
+                if let Some(data) = prepared.shape(slot) {
+                    draw_arc::<P>(surface, &rect, &unsafe { RingMask::new(ring, data) }, start, sweep, from, to, &clip);
+                }
+            }
             Op::Line { from, to, width, color, bounds } => draw_polyline::<P>(surface, (0, 0), &[from, to], width, color, &bounds, &clip),
             Op::Polyline { origin, points, width, color, bounds } => draw_polyline::<P>(surface, origin, points, width, color, &bounds, &clip),
             Op::Image { x, y, image, tint } => surface.image::<P>(x, y, &image, &clip, tint),
             Op::Text { x, y, glyphs, color, slot, .. } => {
                 let start = prepared.starts[slot as usize];
                 if start != NOT_VISIBLE {
-                    let masks = &prepared.masks[start as usize..start as usize + glyphs.len()];
+                    let masks = &prepared.glyphs[start as usize..start as usize + glyphs.len()];
                     draw_text::<P>(surface, glyphs, masks, x, y, &clip, color);
                 }
             }

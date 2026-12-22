@@ -7,41 +7,45 @@ images are [resources](../../docs/resources.md) made at build time.
 ```rust
 static BODY: FontChain = FontChain::new(&[&resources::BODY_24, &resources::JP_24]);
 
-let corner = CornerMask::new_in(12, Caps::INTERNAL);
-let mut cache = GlyphCache::new_in(128 * 1024, Caps::EXTERNAL);
+let mut glyphs = GlyphCache::new_in(128 * 1024, Caps::EXTERNAL);
+let mut masks = MaskCache::new_in(64 * 1024, Caps::EXTERNAL);
 let mut run = TextRun::new();
 run.layout(&BODY, "Download", &TextOptions::default());
 
 let mut list = DisplayList::new();
 list.fill(screen, Color::hex(0xffffff));
-list.round_rect(button, corner, Color::hex(0x2196f3));
+list.round_rect(button, 12, Color::hex(0x2196f3));
 list.text(24, 20, &run, Color::hex(0x1d2126));
 
 let mut prepared = Prepared::new();
-prepared.prepare(&list, damage.regions(), &mut cache);
+prepared.prepare(&list, damage.regions(), &mut glyphs, &mut masks);
 let surface = unsafe { Surface::new(strip_ptr, stride, strip) };
 draw::<Rgb565, _, _, _>(&list, &prepared, &mut ClipStore::new(), &surface);
 ```
 
-- `prepare` resolves the glyphs of a frame and runs on one thread. `draw` only
-  reads those, so several threads can draw disjoint surfaces at once, each with
-  a `ClipStore` of its own. It must stay inside the regions given to `prepare`.
-- A mask stays valid until the next `prepare`. The glyphs of one frame must fit
-  the cache; `Prepared::missing` counts those that did not, which are not drawn.
+- `prepare` resolves the glyphs and masks of a frame and runs on one thread.
+  `draw` only reads those, so several threads can draw disjoint surfaces at
+  once, each with a `ClipStore` of its own. It must stay inside the regions
+  given to `prepare`.
+- They stay valid until the next `prepare`, and those of one frame must fit
+  their cache. `Prepared::missing` counts what did not: such a glyph or shape is
+  not drawn, and such a round clip stays square.
+- `MaskCache` holds one mask for each radius (and stroke, for `border`), shadow
+  and `Ring`, and frees the one unused for longest when over its limit. A mask
+  takes 2r² bytes for a radius r, (2(2b + r) + 1)² for a shadow of blur b and
+  12r² for a ring.
 - A character no font of the chain has is a box as wide as the chain's `0`
   (half the size without one). Control characters and default-ignorable ones
   (zero-width joiners, variation selectors, ...) take no space. A kana followed
   by U+3099/U+309A is drawn composed.
 - `TextRun::layout_cells` puts characters on a grid of fixed columns, each
   centered in the columns it spans, whatever its own advance.
-- `CornerMask` and `ShadowMask` are generated once and never freed; keep them
-  with the theme. `Op::Shadow` leaves the middle of its rectangle unpainted, so
-  something opaque must cover it.
-- `CornerMask::only(Corners)` rounds some corners and leaves the others square,
-  for every operation taking the mask. A `ShadowMask` takes the square corners
-  from a mask of the same blur without radius. `border` runs along `Sides`; a
-  rounded corner between an enabled and a disabled side ends the enabled one
-  where the curve starts.
+- `Op::Shadow` leaves the middle of its rectangle unpainted, so something opaque
+  must cover it.
+- `Radius::only(Corners)` rounds some corners and leaves the others square, for
+  every operation taking a radius; a shadow then needs a second mask, for the
+  square ones. `border` runs along `Sides`; a rounded corner between an enabled
+  and a disabled side ends the enabled one where the curve starts.
 - Damage merges into at most `N` rectangles, and several rectangles covering
   75% promote to the full area.
 - `Pixel` implements a pixel format: `Rgb565`, `Bgr888` (B, G, R in memory) and

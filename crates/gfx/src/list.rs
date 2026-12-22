@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use core::alloc::Allocator;
 
 use crate::color::Color;
-use crate::effect::{ArcMask, CornerMask, ShadowMask};
+use crate::effect::{Radius, Ring, Shadow};
 use crate::format::ImageFormat;
 use crate::geom::{Rect, Sides};
 use crate::image::Image;
@@ -17,14 +17,16 @@ use crate::text::{PlacedGlyph, TextRun};
 
 pub(crate) const MAX_CLIPS: usize = 8;
 
+/// `slot` numbers what `prepare` resolves for the operation: texts, or masks. A
+/// shadow has two masks.
 #[derive(Clone, Copy)]
 pub enum Op<'a> {
     Fill { rect: Rect, color: Color },
-    RoundRect { rect: Rect, corner: CornerMask, color: Color },
-    Border { rect: Rect, ring: Option<CornerMask>, stroke: i16, sides: Sides, color: Color },
-    Shadow { rect: Rect, mask: ShadowMask, color: Color },
-    Gradient { rect: Rect, corner: Option<CornerMask>, from: Color, to: Color, vertical: bool },
-    Arc { rect: Rect, mask: ArcMask, start: f32, sweep: f32, from: Color, to: Color },
+    RoundRect { rect: Rect, radius: Radius, color: Color, slot: u32 },
+    Border { rect: Rect, radius: Radius, stroke: i16, sides: Sides, color: Color, slot: u32 },
+    Shadow { rect: Rect, shadow: Shadow, color: Color, slot: u32 },
+    Gradient { rect: Rect, radius: Radius, from: Color, to: Color, vertical: bool, slot: u32 },
+    Arc { rect: Rect, ring: Ring, start: f32, sweep: f32, from: Color, to: Color, slot: u32 },
     Line { from: (f32, f32), to: (f32, f32), width: f32, color: Color, bounds: Rect },
     Polyline { origin: (i16, i16), points: &'a [(f32, f32)], width: f32, color: Color, bounds: Rect },
     Image { x: i16, y: i16, image: Image<'a>, tint: Color },
@@ -32,7 +34,7 @@ pub enum Op<'a> {
     Raster { rect: Rect, origin: (i16, i16), raster: &'a dyn Raster },
     PushClip(Rect),
     PopClip,
-    PushRoundClip { rect: Rect, corner: CornerMask },
+    PushRoundClip { rect: Rect, radius: Radius, slot: u32 },
     PopRoundClip,
 }
 
@@ -40,7 +42,7 @@ impl Op<'_> {
     pub(crate) fn bounds(&self) -> Rect {
         match *self {
             Self::Fill { rect, .. } | Self::RoundRect { rect, .. } | Self::Border { rect, .. } | Self::Gradient { rect, .. } | Self::Arc { rect, .. } | Self::Raster { rect, .. } => rect,
-            Self::Shadow { rect, mask, .. } => rect.expand(mask.blur() as i16),
+            Self::Shadow { rect, shadow, .. } => rect.expand(shadow.blur as i16),
             Self::Image { x, y, image, .. } => Rect::new(x, y, image.width() as i16, image.height() as i16),
             Self::Text { bounds, .. } | Self::Line { bounds, .. } | Self::Polyline { bounds, .. } => bounds,
             Self::PushClip(rect) | Self::PushRoundClip { rect, .. } => rect,
@@ -87,6 +89,7 @@ pub fn overlap(ops: &[Op<'_>], first: usize, rect: &Rect) -> Option<Rect> {
 pub struct DisplayList<'a, A: Allocator = Global> {
     ops: Vec<Op<'a>, A>,
     text_ops: u32,
+    masks: u32,
     clips: usize,
     skipped: u32,
 }
@@ -105,7 +108,7 @@ impl Default for DisplayList<'_, Global> {
 
 impl<'a, A: Allocator> DisplayList<'a, A> {
     pub fn new_in(alloc: A) -> Self {
-        Self { ops: Vec::new_in(alloc), text_ops: 0, clips: 0, skipped: 0 }
+        Self { ops: Vec::new_in(alloc), text_ops: 0, masks: 0, clips: 0, skipped: 0 }
     }
 
     pub fn reserve(&mut self, additional: usize) {
@@ -115,6 +118,7 @@ impl<'a, A: Allocator> DisplayList<'a, A> {
     pub fn clear(&mut self) {
         self.ops.clear();
         self.text_ops = 0;
+        self.masks = 0;
         self.clips = 0;
         self.skipped = 0;
     }
@@ -132,39 +136,52 @@ impl<'a, A: Allocator> DisplayList<'a, A> {
         self.text_ops
     }
 
+    pub(crate) fn masks(&self) -> u32 {
+        self.masks
+    }
+
+    fn mask_slots(&mut self, count: u32) -> u32 {
+        self.masks += count;
+        self.masks - count
+    }
+
     pub fn fill(&mut self, rect: Rect, color: Color) {
         self.ops.push(Op::Fill { rect, color });
     }
 
-    /// `rect` must be at least twice the corner radius on each side.
-    pub fn round_rect(&mut self, rect: Rect, corner: CornerMask, color: Color) {
-        self.ops.push(Op::RoundRect { rect, corner, color });
+    /// `rect` must be at least twice the radius on each side.
+    pub fn round_rect(&mut self, rect: Rect, radius: impl Into<Radius>, color: Color) {
+        let slot = self.mask_slots(1);
+        self.ops.push(Op::RoundRect { rect, radius: radius.into(), color, slot });
     }
 
-    /// An outline `stroke` px wide inside `rect` along `sides`; `ring` rounds
-    /// its corners and must have been made for the same stroke.
-    pub fn border(&mut self, rect: Rect, ring: Option<CornerMask>, stroke: i16, sides: Sides, color: Color) {
-        self.ops.push(Op::Border { rect, ring, stroke, sides, color });
+    /// An outline `stroke` px wide inside `rect` along `sides`.
+    pub fn border(&mut self, rect: Rect, radius: impl Into<Radius>, stroke: i16, sides: Sides, color: Color) {
+        let slot = self.mask_slots(1);
+        self.ops.push(Op::Border { rect, radius: radius.into(), stroke, sides, color, slot });
     }
 
     /// Paints only around the middle of `rect`, which something opaque must
     /// cover afterwards.
-    pub fn shadow(&mut self, rect: Rect, mask: ShadowMask, color: Color) {
-        self.ops.push(Op::Shadow { rect, mask, color });
+    pub fn shadow(&mut self, rect: Rect, shadow: Shadow, color: Color) {
+        let slot = self.mask_slots(2);
+        self.ops.push(Op::Shadow { rect, shadow, color, slot });
     }
 
     /// `from` at the left, or the top when `vertical`, to `to` at the other
-    /// end. `corner` rounds it as `round_rect` does.
-    pub fn gradient(&mut self, rect: Rect, corner: Option<CornerMask>, from: Color, to: Color, vertical: bool) {
-        self.ops.push(Op::Gradient { rect, corner, from, to, vertical });
+    /// end. `radius` rounds it as `round_rect` does.
+    pub fn gradient(&mut self, rect: Rect, radius: impl Into<Radius>, from: Color, to: Color, vertical: bool) {
+        let slot = self.mask_slots(1);
+        self.ops.push(Op::Gradient { rect, radius: radius.into(), from, to, vertical, slot });
     }
 
-    /// Part of `mask`'s ring with round ends, its top left at `(x, y)`: `sweep`
+    /// Part of `ring` with round ends, its top left at `(x, y)`: `sweep`
     /// degrees clockwise from `start`, 0 being straight up, going from `from`
     /// to `to`. 360 or more is the whole ring.
-    pub fn arc(&mut self, x: i16, y: i16, mask: ArcMask, start: f32, sweep: f32, from: Color, to: Color) {
-        let side = mask.radius() as i16 * 2;
-        self.ops.push(Op::Arc { rect: Rect::new(x, y, side, side), mask, start, sweep, from, to });
+    pub fn arc(&mut self, x: i16, y: i16, ring: Ring, start: f32, sweep: f32, from: Color, to: Color) {
+        let side = ring.radius as i16 * 2;
+        let slot = self.mask_slots(1);
+        self.ops.push(Op::Arc { rect: Rect::new(x, y, side, side), ring, start, sweep, from, to, slot });
     }
 
     /// A line `width` px wide with round ends. Pixel `(0, 0)` has its center
@@ -216,12 +233,13 @@ impl<'a, A: Allocator> DisplayList<'a, A> {
         self.ops.push(Op::PopClip);
     }
 
-    /// Clips what follows to `rect` with `corner`'s corners. `rect` must be at
-    /// least twice the corner radius on each side.
-    pub fn push_round_clip(&mut self, rect: Rect, corner: CornerMask) {
+    /// Clips what follows to `rect` with round corners. `rect` must be at least
+    /// twice the radius on each side.
+    pub fn push_round_clip(&mut self, rect: Rect, radius: impl Into<Radius>) {
         assert!(self.clips < MAX_CLIPS);
         self.clips += 1;
-        self.ops.push(Op::PushRoundClip { rect, corner });
+        let slot = self.mask_slots(1);
+        self.ops.push(Op::PushRoundClip { rect, radius: radius.into(), slot });
     }
 
     pub fn pop_round_clip(&mut self) {
