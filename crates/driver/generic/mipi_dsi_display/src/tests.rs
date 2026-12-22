@@ -26,7 +26,11 @@ type Calls = Arc<StdMutex<Vec<Call>>>;
 struct FakeHost(Calls);
 
 #[derive(Clone)]
-struct FakeScanout(Calls);
+struct FakeScanout {
+    calls: Calls,
+    next: Arc<StdMutex<usize>>,
+    address: Arc<StdMutex<usize>>,
+}
 
 impl Host for FakeHost {
     type Scanout = FakeScanout;
@@ -47,7 +51,8 @@ impl Host for FakeHost {
 
     async fn start_video(&mut self, video: &Video, address: usize) -> hal::Result<FakeScanout> {
         self.0.lock().unwrap().push(Call::Video(video.format, video.timing.width, address));
-        Ok(FakeScanout(self.0.clone()))
+        let at = || Arc::new(StdMutex::new(address));
+        Ok(FakeScanout { calls: self.0.clone(), next: at(), address: at() })
     }
 
     fn close(&mut self) {
@@ -57,11 +62,17 @@ impl Host for FakeHost {
 
 impl mipi_dsi::Scanout for FakeScanout {
     fn set_address(&self, address: usize) {
-        self.0.lock().unwrap().push(Call::Address(address));
+        self.calls.lock().unwrap().push(Call::Address(address));
+        *self.next.lock().unwrap() = address;
+    }
+
+    fn address(&self) -> usize {
+        *self.address.lock().unwrap()
     }
 
     async fn wait_frame(&self) -> hal::Result<()> {
-        self.0.lock().unwrap().push(Call::Frame);
+        self.calls.lock().unwrap().push(Call::Frame);
+        *self.address.lock().unwrap() = *self.next.lock().unwrap();
         Ok(())
     }
 }
@@ -144,9 +155,12 @@ fn the_panel_starts_with_the_format_of_the_buffer() {
         assert_eq!(display.start().await, Err(Error::InvalidArgument));
         display.configure(0, &LayerConfig::default(), &scanout(Format::Rgb565, 0x100)).await.unwrap();
         assert!(taken(&calls).is_empty());
+        assert_eq!(display.scanning(0), None);
         display.start().await.unwrap();
         display.present(0, &scanout(Format::Rgb565, 0x200)).await.unwrap();
+        assert_eq!(display.scanning(0), Some(0x100));
         display.wait_frame().await.unwrap();
+        assert_eq!(display.scanning(0), Some(0x200));
     });
     assert_eq!(taken(&calls), [
         Call::Open(800),

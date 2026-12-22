@@ -57,8 +57,7 @@ async fn show(display: &Display, format: Format) -> devkit::device::Result<()> {
     info!("{format:?}: buffers at {:p} and {:p}, {} bytes", front.pixels().as_ptr(), back.pixels().as_ptr(), layout.len);
 
     let start = Instant::now();
-    let replaced = display.configure(&LayerConfig::default(), front).await?;
-    drop(replaced);
+    display.configure(&LayerConfig::default(), front).await?;
     display.start().await?;
     info!("{format:?}: shown in {} ms", start.elapsed().as_millis());
 

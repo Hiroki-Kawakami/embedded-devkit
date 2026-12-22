@@ -13,7 +13,7 @@ use devkit::claim::{Claim, Claims};
 use devkit::executor;
 use devkit::hal::mipi_dsi::{self, Format, Link, Timing, Video};
 use devkit::hal::{self, Error};
-use devkit::sync::Signal;
+use devkit::sync::{Mutex, Signal, Spinlock};
 use devkit::time::Duration;
 use driver_synopsys::dw_mipi_dsi::Host;
 
@@ -35,10 +35,25 @@ const BURST_LEN: u32 = 256;
 const BRIDGE_FIFO_DEPTH: u32 = 1024;
 
 static CLAIMS: Claims = Claims::new();
-static PENDING: AtomicUsize = AtomicUsize::new(0);
+static FRAMES: Spinlock<Frames> = Spinlock::new(Frames { next: 0, address: 0, count: 0 });
 static FRAME: Signal<()> = Signal::new();
+static WAITERS: Mutex<()> = Mutex::new(());
 static FRAME_TIMEOUT_US: AtomicU32 = AtomicU32::new(0);
 static TRANSFER_LEN: AtomicUsize = AtomicUsize::new(0);
+
+struct Frames {
+    next: usize,
+    address: usize,
+    count: u32,
+}
+
+impl Frames {
+    fn advance(&mut self) -> usize {
+        self.address = self.next;
+        self.count = self.count.wrapping_add(1);
+        self.address
+    }
+}
 
 /// The host, its PHY, and the supply of the PHY if the chip gives it.
 pub struct Dsi {
@@ -171,8 +186,10 @@ impl mipi_dsi::Host for Dsi {
         FRAME_TIMEOUT_US.store(timeout.as_micros() as u32, Ordering::Relaxed);
         let transfer = Transfer { destination: BRIDGE_FIFO, handshake: HANDSHAKE_DSI, len: frame_bits / 8 };
         TRANSFER_LEN.store(transfer.len, Ordering::Relaxed);
-        PENDING.store(address, Ordering::Relaxed);
-        FRAME.try_take();
+        FRAMES.with(|frames| {
+            frames.next = address;
+            frames.advance();
+        });
         dw_gdma::init();
         dw_gdma::configure(&transfer);
         let frames = unsafe { Interrupt::new(Source::DwGdma, None, frame_done, null_mut()) }?;
@@ -224,13 +241,25 @@ pub struct Scanout(());
 
 impl mipi_dsi::Scanout for Scanout {
     fn set_address(&self, address: usize) {
-        PENDING.store(address, Ordering::Relaxed);
+        FRAMES.with(|frames| frames.next = address);
+    }
+
+    fn address(&self) -> usize {
+        FRAMES.with(|frames| frames.address)
     }
 
     async fn wait_frame(&self) -> hal::Result<()> {
-        FRAME.try_take();
+        let count = || FRAMES.with(|frames| frames.count);
+        let last = count();
         let timeout = Duration::from_micros(u64::from(FRAME_TIMEOUT_US.load(Ordering::Relaxed)));
-        executor::timeout(timeout, FRAME.wait_async()).await.map_err(|_| Error::Timeout)
+        let started = async {
+            // `FRAME` wakes one waiter, which lets the next one look.
+            let _waiting = WAITERS.lock_async().await;
+            while count() == last {
+                FRAME.wait_async().await;
+            }
+        };
+        executor::timeout(timeout, started).await.map_err(|_| Error::Timeout)
     }
 }
 
@@ -242,7 +271,7 @@ unsafe fn frame_done(_: *mut ()) {
     }
     let len = TRANSFER_LEN.load(Ordering::Relaxed);
     let transfer = Transfer { destination: BRIDGE_FIFO, handshake: HANDSHAKE_DSI, len };
-    dw_gdma::start(&transfer, PENDING.load(Ordering::Relaxed));
+    dw_gdma::start(&transfer, FRAMES.with(Frames::advance));
     FRAME.signal(());
 }
 

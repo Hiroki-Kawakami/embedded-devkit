@@ -86,7 +86,7 @@ async fn show<P: Pixel>(display: &Display, format: Format, scene: &Scene, caches
     let start = Instant::now();
     scene.draw::<P>(&mut front, caches,0.0);
     info!("{format:?}: first frame in {} us", start.elapsed().as_micros());
-    drop(display.configure(&LayerConfig::default(), front).await?);
+    display.configure(&LayerConfig::default(), front).await?;
     display.start().await?;
     display.set_brightness(60).await?;
 

@@ -161,17 +161,50 @@ loop {
   with more `Caps` if it wants, as `INTERNAL`, and decides how many. A `Buffer`
   shares no cache line with other memory. What the CPU drew is written back with
   `writeback(rect)` or `writeback_all`, and what hardware drew is read after
-  `invalidate(rect)`. `present` does neither, since only what drew knows what
+  `invalidate(rect)`. `submit` does neither, since only what drew knows what
   changed.
-- **Ownership.** `configure` and `present` hand a buffer to the display, which
-  returns the one it replaces once a frame has started without it. While the
-  display shows a buffer, nothing else has it. `stop` returns all of them; to
-  start again, layer 0 needs a buffer.
+- **Ownership.** `configure` and `submit` hand a buffer to the display. Once a
+  frame has started without the one it replaced, `reclaim` returns that; after
+  `configure`, `configure` itself does, with all that were not reclaimed yet. So
+  a `Buffer` that the application has is not on the screen. `stop` returns all
+  that the display has; to start again, layer 0 needs a buffer.
+- **Frames.** `submit(buffer)` replaces the buffer with one of the same layout
+  from the next frame on. It returns at once, unless the one submitted before is
+  not shown yet, which it waits for. `present` is `submit`, then `reclaim`. With
+  three buffers, drawing does not wait for the screen:
+
+  ```rust
+  let mut back = match free.pop() {
+      Some(buffer) => buffer,
+      None => display.reclaim().await?,
+  };
+  draw(&mut back);
+  back.writeback_all();
+  display.submit(back).await?;
+  ```
+
+  If a call is dropped or fails while it waits, the display keeps what it may
+  still read, for `reclaim` or `stop` to return.
+- **Views.** `buffer.view()` is a pointer to the pixels that can be cloned, for
+  several to draw in a buffer at a time, and `shown()` is one of the buffer given
+  last, to draw in what is on the screen. The memory stays allocated as long as
+  there is a view. Drawing through one is `unsafe`: those who draw have to stay
+  out of each other's cache lines. What is drawn on the screen may show in part.
 - **Layers.** `layer(i).configure(config, buffer)` shows a buffer placed and
-  blended by `LayerConfig`, of any format the layer shows; `present(buffer)`
-  replaces the buffer with one of the same layout, as for each frame.
-  `Display::configure` and `present` are those of layer 0. A display that cannot
-  change formats as it runs sets itself up again in `configure`.
+  blended by `LayerConfig`, of any format the layer shows. The operations of
+  `Display` are those of layer 0. A display that cannot change formats as it runs
+  sets itself up again in `configure`.
+- **Other formats.** `buffer.relayout(layout)` uses the memory of a buffer for
+  another layout that fits in it, so that formats change without new memory:
+
+  ```rust
+  for old in display.configure(&LayerConfig::default(), next).await? {
+      free.push(old.relayout(layout)?);
+  }
+  ```
+
+  If `configure` is dropped or fails while it waits, `reclaim` returns the
+  buffers of the old layout, which `submit` refuses.
 - **Brightness.** `set_brightness` takes 0, off, to 100, the brightest, by how
   bright it looks; the driver passes it to a `Brightness`, which maps it to what
   its hardware takes.
@@ -183,8 +216,10 @@ loop {
 A driver has `info`, `layout` and the operations above, which handles call one
 at a time once they checked them against `info` and `layout`. It gets buffers as
 `Scanout`s, with an address, a format, a size and a pitch, and does not own
-them. `wait_frame` has to return only once the display reads what `configure`
-and `present` gave before, and no longer what they replaced. `set_brightness`
+them. `scanning` gives the address of the buffer that a layer reads: the handle
+returns a buffer once it is another. `wait_frame` has to return only once the
+display reads what `configure` and `present` gave before, and no longer what they
+replaced. Both are also called while others wait or run. `set_brightness`
 is `Unsupported` unless the driver has a way.
 
 ## Touch

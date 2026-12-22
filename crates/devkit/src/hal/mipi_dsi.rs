@@ -70,8 +70,11 @@ pub trait Scanout: Clone + Send + Sync + 'static {
     /// Frames come from `address` from one that starts after this on.
     fn set_address(&self, address: usize);
 
+    /// Where the frame that is being read comes from. Nothing else is read.
+    fn address(&self) -> usize;
+
     /// Returns once a frame has started after the call. It comes from the
     /// address set before that, and the memory of the one before is no
-    /// longer read. `Timeout` if frames stopped.
+    /// longer read. `Timeout` if frames stopped. Several may wait at a time.
     fn wait_frame(&self) -> impl Future<Output = Result<()>> + Send;
 }

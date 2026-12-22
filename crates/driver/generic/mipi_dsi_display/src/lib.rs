@@ -197,6 +197,10 @@ impl<H: Host, P: Panel, B: Brightness> Driver for MipiDsiDisplay<H, P, B> {
         self.configure(layer, &LayerConfig::default(), scanout).await
     }
 
+    fn scanning(&self, _layer: usize) -> Option<usize> {
+        self.scanout.with(|video| video.as_ref().map(|video| video.address()))
+    }
+
     async fn wait_frame(&self) -> Result<()> {
         let video = self.scanout.with(|video| video.clone()).ok_or(Error::InvalidArgument)?;
         Ok(video.wait_frame().await?)

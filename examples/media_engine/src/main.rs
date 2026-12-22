@@ -65,7 +65,7 @@ async fn show(display: &Display, scene: &mut Scene) -> devkit::device::Result<()
     let mut front = layout.allocate(Caps::empty())?;
     let mut back = layout.allocate(Caps::empty())?;
     draw(scene, &mut front, 0, &mut Times::default()).await;
-    drop(display.configure(&LayerConfig::default(), front).await?);
+    display.configure(&LayerConfig::default(), front).await?;
     display.start().await?;
     display.set_brightness(60).await?;
     loop {

@@ -332,9 +332,10 @@ the LDO that powers the PHY, if the board gives it one.
   makes up for the difference in the bridge's front porch, so that frames come at
   the rate asked for. The DW_GDMA copies each frame from memory to the bridge as
   one block; its interrupt starts the next from the address that `set_address`
-  gave last, and wakes `wait_frame`. The block is described in internal memory,
-  written through its address without the cache. Revisions before 3 send pixels
-  in the format they are stored in: the bridge cannot convert them.
+  gave last, which `address` returns from then on, and wakes `wait_frame`. The
+  block is described in internal memory, written through its address without the
+  cache. Revisions before 3 send pixels in the format they are stored in: the
+  bridge cannot convert them.
 - **Underruns.** If the bridge runs out of pixels, which shows as wrong colors,
   it logs an error once for each video.
 
