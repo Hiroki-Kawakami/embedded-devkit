@@ -9,6 +9,7 @@ its `devkit.ncl` ([configuration](../../../docs/configuration.md)):
 | setting | default | cfg | |
 |---|---|---|---|
 | `riscv.clic` | `false` | `riscv_clic` | traps in the mode of the CLIC rather than of the core's own interrupts |
+| `riscv.extra_registers` | `false` | `riscv_extra_registers` | threads have [registers beyond the ISA's](#extra-registers), which the SoC saves |
 
 Nothing here is specific to a vendor. Registers are saved with the width of the
 target's, so that 64-bit cores can use the same code.
@@ -27,6 +28,7 @@ target's, so that 64-bit cores can use the same code.
 | `__devkit_interrupt(irq)` | handles CPU interrupt `irq`: the interrupt's number in `mcause`. It may turn `mstatus.MIE` on to be preempted, and has to turn it off before it returns |
 | `__devkit_stack_limit(limit)` | from now on, makes the stack pointer going below `limit` interrupt |
 | `__devkit_stack_monitor_off`, `__devkit_stack_monitor_on` | stop and start watching the stack pointer, while traps move it; in assembly, called with `jal t1`, changing only t0 and t2. `_on` takes the limit in t2 |
+| `__devkit_extra_off`, `__devkit_extra_on`, `__devkit_extra_save`, `__devkit_extra_restore` | with `riscv.extra_registers`; see [below](#extra-registers) |
 
 It calls `thread::init` on each hart when it starts, and the rest of `thread` to
 implement [`Platform`](../../devkit/README.md#platform). The interrupt controller is
@@ -89,6 +91,20 @@ bytes. A switch saves them there only if the thread changed them (`FS` is Dirty)
 and restores those of the next thread if it ever used the FPU (`FS` is Clean). A
 thread that never used it costs nothing. The main thread keeps them in a static,
 and the idle loops have none, as they do not use the FPU.
+
+## Extra registers
+
+With `riscv.extra_registers`, threads also keep registers that the ISA does not
+have, such as those of a vector unit, in the same way as those of the FPU: off in
+handlers, and saved only for threads that changed them, in 224 more bytes at the
+end of each stack. The SoC's crate defines, with the C ABI and in the `kernel`
+group:
+
+| | |
+|---|---|
+| `__devkit_extra_off() -> usize` | turns the registers off, so that using them faults, and returns the state they had: 0 Off, 1 Initial, 2 Clean or 3 Dirty, as `mstatus.FS` |
+| `__devkit_extra_on(state)` | sets that state |
+| `__devkit_extra_save(area)`, `__devkit_extra_restore(area)` | write them to 224 bytes aligned to 16, and read them back; called with them off, and leave them off |
 
 ## Harts
 

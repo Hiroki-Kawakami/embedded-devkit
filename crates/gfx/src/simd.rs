@@ -2,8 +2,13 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * Pixel loops that a vector unit can take over.
+ * Pixel loops, on the vector unit of the chip where it has one. The rest of
+ * the pixels and other chips take the loops here, which give the same ones.
  */
+
+#[cfg_attr(devkit_soc = "esp32p4", path = "simd/esp32p4.rs")]
+#[cfg_attr(not(devkit_soc = "esp32p4"), path = "simd/none.rs")]
+mod unit;
 
 pub(crate) const SPREAD: u32 = 0x07E0_F81F;
 // Half of a 5 bit alpha step in each field; without it layers darken by a level
@@ -30,7 +35,8 @@ pub fn mix565(back: u16, front: u16, a5: u32) -> u16 {
 /// # Safety
 /// All three have to be valid for `n` pixels.
 pub unsafe fn blend565(out: *mut u16, back: *const u16, front: *const u16, n: usize, a5: u32) {
-    for i in 0..n {
+    let done = unsafe { unit::blend565(out, back, front, n, a5) };
+    for i in done..n {
         unsafe { out.add(i).write(mix565(back.add(i).read(), front.add(i).read(), a5)) };
     }
 }
@@ -42,7 +48,8 @@ pub unsafe fn blend565(out: *mut u16, back: *const u16, front: *const u16, n: us
 /// `out` has to be valid for `n` pixels.
 pub unsafe fn tint888(out: *mut u8, n: usize, color: [u8; 3], alpha: u8) {
     let a = u32::from(alpha) + (u32::from(alpha) >> 7);
-    for i in 0..n {
+    let done = unsafe { unit::tint888(out, n, color, a) };
+    for i in done..n {
         for (ch, &s) in color.iter().enumerate() {
             let p = unsafe { out.add(i * 3 + ch) };
             let v = u32::from(unsafe { p.read() });
@@ -56,7 +63,8 @@ pub unsafe fn tint888(out: *mut u8, n: usize, color: [u8; 3], alpha: u8) {
 /// # Safety
 /// `out` has to be valid for `n` pixels.
 pub unsafe fn tint565(out: *mut u16, n: usize, color: u16, a5: u32) {
-    for i in 0..n {
+    let done = unsafe { unit::tint565(out, n, color, a5) };
+    for i in done..n {
         unsafe { out.add(i).write(mix565(out.add(i).read(), color, a5)) };
     }
 }

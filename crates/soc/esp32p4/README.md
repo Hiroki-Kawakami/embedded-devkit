@@ -17,6 +17,7 @@ addresses, clocks, pins and interrupts.
 |---|---|---|
 | Clocks | partly | the cores at 360 MHz from the CPLL; see [Clocks and time](#clocks-and-time) |
 | Threads | yes | two cores |
+| PIE | yes | see [PIE](#pie); in threads, for assembly |
 | Time | yes | `Instant`; there is no API for the comparators that the kernel does not use |
 | Interrupts | yes | `interrupt::Interrupt`, on either core |
 | Stack guards | yes | by the stack pointer monitor of the Assist Debug module |
@@ -65,7 +66,7 @@ Boards and applications choose them in their `devkit.ncl`
 | `soc.psram_type` | `none`, `ap-hex` | `none` | the PSRAM in the package: `ap-hex` is AP Memory's, or compatible, with 16 data lines; cfg `esp32p4_psram_type` |
 | `soc.psram_clock_hz` | 20000000, 200000000 | 200000000 | the clock of the PSRAM |
 
-It fixes `riscv.clic` to `true`.
+It fixes `riscv.clic` and `riscv.extra_registers` to `true`.
 
 | `code` | default | |
 |---|---|---|
@@ -150,6 +151,25 @@ ROM's trap handler, which reports an illegal instruction before the reset.
 
 A critical section turns the interrupts of its core off and takes a lock in
 SRAM, with the atomics of the cores.
+
+## PIE
+
+Threads may use PIE, the vector unit of each core, whose registers are the
+[extra ones](../../arch/riscv/README.md#extra-registers) of the arch: q0 to q7,
+QACC, XACC, UA_STATE, SAR, SAR_BYTES, FFT_BIT_WIDTH and CFG. An interrupt handler
+that uses it faults. Any instruction of PIE makes its state Dirty, also those
+that only read.
+
+The assembler of Rust does not know its instructions.
+`soc::pie_instructions!()`, as the first string of a `global_asm!`, defines those
+that are used so far as macros with the names and operands of the manual:
+
+```rust
+core::arch::global_asm!(soc::pie_instructions!(), include_str!("loops.S"));
+```
+
+CFG and SAR keep what the thread last set, so code that depends on them, or on
+memory that is not aligned, sets them first.
 
 ## Core supply
 

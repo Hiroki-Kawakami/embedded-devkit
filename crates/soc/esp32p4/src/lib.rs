@@ -24,6 +24,7 @@ pub mod ledc;
 pub mod mipi_dsi;
 #[cfg(esp32p4_psram_type = "ap-hex")]
 mod mpll;
+mod pie;
 mod platform;
 pub mod ppa;
 #[cfg(esp32p4_psram_type = "ap-hex")]

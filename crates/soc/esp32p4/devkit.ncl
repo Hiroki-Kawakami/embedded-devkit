@@ -37,7 +37,10 @@ fun devkit => devkit.soc {
     psram_clock_hz = devkit.choice [20000000, 200000000] { default = 200000000 },
   },
   config = {
-    riscv.clic = devkit.fixed true,
+    riscv = {
+      clic = devkit.fixed true,
+      extra_registers = devkit.fixed true,
+    },
     espressif = {
       gpio = devkit.fixed "v2",
       ledc = devkit.fixed "v2",

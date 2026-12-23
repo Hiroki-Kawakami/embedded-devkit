@@ -83,7 +83,8 @@ draw::<Rgb565, _, _, _>(&list, &prepared, &mut ClipStore::new(), &surface);
 - `draw_from` draws from an operation on, in the clips open there. `overlap`
   finds what those operations paint inside a rectangle.
 - `simd` has the pixel loops of translucent fills and of blending whole
-  pictures, for other code that blends to give the same pixels.
+  pictures, for other code that blends to give the same pixels. They run on the
+  vector unit of chips that have one, so call them from threads only.
 
 ## Testing
 

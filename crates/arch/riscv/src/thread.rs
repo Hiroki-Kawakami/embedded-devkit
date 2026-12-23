@@ -20,20 +20,28 @@ const REGBYTES: usize = size_of::<usize>();
 /// Whether threads have the registers of the F extension.
 pub const HAS_FPU: bool = cfg!(target_feature = "f");
 
+/// Whether threads have registers beyond the ISA's, which the soc saves.
+const HAS_EXTRA: bool = cfg!(riscv_extra_registers);
+/// The room for what `__devkit_extra_save` saves.
+pub const EXTRA_AREA_SIZE: usize = if HAS_EXTRA { 224 } else { 0 };
+
 /// mepc, then x1 to x31, of which x2 is the stack pointer before the trap.
-/// With an FPU, then the thread's mstatus.FS and where its FPU registers are
-/// kept, and room to keep the stack aligned.
-const FRAME_WORDS: usize = if HAS_FPU { 36 } else { 32 };
+/// With registers beyond those, then the thread's mstatus.FS, where they are
+/// kept, and the state of the extra ones, and room to keep the stack aligned.
+const FRAME_WORDS: usize = if AREA_SIZE > 0 { 36 } else { 32 };
 const FRAME: usize = FRAME_WORDS * REGBYTES;
 const SP: usize = 2;
 const A0: usize = 10;
 const FS: usize = 32;
-const FP_AREA: usize = 33;
+const AREA: usize = 33;
+const EXTRA: usize = 34;
 /// f0 to f31 and fcsr, rounded up to keep the stack aligned.
 const FP_AREA_SIZE: usize = if HAS_FPU { 144 } else { 0 };
+/// The FPU's registers, then the extra ones.
+const AREA_SIZE: usize = FP_AREA_SIZE + EXTRA_AREA_SIZE;
 /// What a switch saves on a thread's stack, and what `init_context` keeps at
-/// the end of each for its FPU registers.
-pub const SWITCH_FRAME: usize = FRAME + FP_AREA_SIZE;
+/// the end of each for its FPU and extra registers.
+pub const SWITCH_FRAME: usize = FRAME + AREA_SIZE;
 const MCAUSE_INTERRUPT: usize = 1 << (usize::BITS - 1);
 /// The interrupt's number: the exception code of the CLIC's mcause, or all the
 /// rest of the core's own.
@@ -47,6 +55,10 @@ const FS_MASK: usize = 3 << 13;
 pub(crate) const FS_INITIAL: usize = 1 << 13;
 const FS_CLEAN: usize = 2 << 13;
 const FS_DIRTY: usize = 3 << 13;
+/// The states of the extra registers, as those of mstatus.FS.
+const EXTRA_INITIAL: usize = 1;
+const EXTRA_CLEAN: usize = 2;
+const EXTRA_DIRTY: usize = 3;
 const STACK_ALIGN: usize = 16;
 
 type Frame = [usize; FRAME_WORDS];
@@ -77,14 +89,17 @@ static INTERRUPT_LIMIT: [AtomicUsize; HARTS] = [const { AtomicUsize::new(0) }; H
 /// The stack pointer of the thread that the trap being handled interrupted.
 static INTERRUPTED_SP: [AtomicUsize; HARTS] = [const { AtomicUsize::new(0) }; HARTS];
 
-/// Where the FPU registers of the main thread are kept, which does not start
-/// with `init_context`.
-static mut MAIN_FP_AREA: [u32; FP_AREA_SIZE / 4] = [0; FP_AREA_SIZE / 4];
+#[repr(C, align(16))]
+struct Area([u32; AREA_SIZE / 4]);
+
+/// Where the FPU and extra registers of the main thread are kept, which does
+/// not start with `init_context`.
+static mut MAIN_AREA: Area = Area([0; AREA_SIZE / 4]);
 /// Where those of the thread that runs on each hart are kept; null if it may
-/// not use the FPU.
-static FP_AREA_OF: [AtomicPtr<u32>; HARTS] = {
+/// not use them.
+static AREA_OF: [AtomicPtr<u32>; HARTS] = {
     let mut harts = [const { AtomicPtr::new(null_mut()) }; HARTS];
-    harts[0] = AtomicPtr::new(&raw mut MAIN_FP_AREA as *mut u32);
+    harts[0] = AtomicPtr::new(&raw mut MAIN_AREA as *mut u32);
     harts
 };
 
@@ -94,6 +109,14 @@ unsafe extern "Rust" {
     /// Defined by the soc crate: from now on, makes the stack pointer going
     /// below `limit` interrupt.
     fn __devkit_stack_limit(limit: usize);
+}
+
+// Defined by the soc crate with `riscv.extra_registers`. See the README.
+unsafe extern "C" {
+    fn __devkit_extra_off() -> usize;
+    fn __devkit_extra_on(state: usize);
+    fn __devkit_extra_save(area: *mut u32);
+    fn __devkit_extra_restore(area: *const u32);
 }
 
 #[inline(always)]
@@ -112,7 +135,7 @@ fn state() -> &'static Hart {
 }
 
 /// Sends the calling hart's traps to this crate, and guards the start of its
-/// stack for them. Threads may use the FPU from now on.
+/// stack for them. Threads may use the FPU and the extra registers from now on.
 ///
 /// # Safety
 /// Called once on each hart, with interrupts off.
@@ -134,6 +157,9 @@ pub unsafe fn init(interrupt_stack: Range<usize>) {
         );
         if HAS_FPU {
             asm!("csrs mstatus, {}", in(reg) FS_INITIAL, options(nostack, preserves_flags));
+        }
+        if HAS_EXTRA {
+            __devkit_extra_on(EXTRA_INITIAL);
         }
     }
 }
@@ -186,20 +212,25 @@ pub fn request_switch() {
 }
 
 /// See `Platform::init_context`. The end of the stack keeps the thread's FPU
-/// registers, if there is an FPU.
+/// and extra registers, if there are any.
 ///
 /// # Safety
 /// As for that.
 pub unsafe fn init_context(stack_end: usize, entry: extern "C" fn(*mut ()) -> !, arg: *mut ()) -> usize {
-    let fp_area = (stack_end - FP_AREA_SIZE) & !(STACK_ALIGN - 1);
-    let end = fp_area;
+    let area = (stack_end - AREA_SIZE) & !(STACK_ALIGN - 1);
+    let end = area;
     let mut frame: Frame = [0; FRAME_WORDS];
     frame[0] = entry as *const () as usize;
     frame[SP] = end;
     frame[A0] = arg.expose_provenance();
+    if AREA_SIZE > 0 {
+        frame[AREA] = area;
+    }
     if HAS_FPU {
         frame[FS] = FS_INITIAL;
-        frame[FP_AREA] = fp_area;
+    }
+    if HAS_EXTRA {
+        frame[EXTRA] = EXTRA_INITIAL;
     }
     let sp = end - FRAME;
     unsafe { with_exposed_provenance_mut::<Frame>(sp).write(frame) };
@@ -428,17 +459,25 @@ unsafe extern "C" fn handle(frame: *mut Frame, in_handler: bool) {
     unsafe {
         if !in_handler {
             INTERRUPTED_SP[hart].store((*frame)[SP], Ordering::Relaxed);
+            if HAS_EXTRA {
+                (*frame)[EXTRA] = __devkit_extra_off();
+            }
         }
         __devkit_stack_limit(INTERRUPT_LIMIT[hart].load(Ordering::Relaxed));
         __devkit_interrupt(mcause & MCAUSE_CODE);
-        if !in_handler && SWITCH[hart].swap(false, Ordering::Relaxed) {
-            switch(frame, hart);
+        if !in_handler {
+            if SWITCH[hart].swap(false, Ordering::Relaxed) {
+                switch(frame, hart);
+            }
+            if HAS_EXTRA {
+                __devkit_extra_on((*frame)[EXTRA]);
+            }
         }
     }
 }
 
 /// Moves the frame of the thread that was interrupted to its stack, and that
-/// of the thread to continue from its stack. With an FPU, the registers of the
+/// of the thread to continue from its stack. The FPU and extra registers of the
 /// one that was interrupted are kept if it changed them, and those of the next
 /// restored if it has any.
 #[code(kernel)]
@@ -453,25 +492,35 @@ unsafe fn switch(frame: *mut Frame, hart: usize) {
         if sp < state().0[THREAD_LIMIT].load(Ordering::Relaxed) {
             devkit::platform::fault(sp, false, format_args!("no room on the stack to switch threads\n"));
         }
-        if HAS_FPU {
-            let area = FP_AREA_OF[hart].load(Ordering::Relaxed);
-            if (*frame)[FS] == FS_DIRTY {
-                if area.is_null() {
-                    devkit::platform::fault(sp, false, format_args!("a thread that has no room for them used the FPU\n"));
-                }
+        if AREA_SIZE > 0 {
+            let area = AREA_OF[hart].load(Ordering::Relaxed);
+            let fp_dirty = HAS_FPU && (*frame)[FS] == FS_DIRTY;
+            let extra_dirty = HAS_EXTRA && (*frame)[EXTRA] == EXTRA_DIRTY;
+            if (fp_dirty || extra_dirty) && area.is_null() {
+                let what = if fp_dirty { "the FPU" } else { "the extra registers" };
+                devkit::platform::fault(sp, false, format_args!("a thread that has no room for them used {what}\n"));
+            }
+            if fp_dirty {
                 __devkit_fp_save(area);
                 (*frame)[FS] = FS_CLEAN;
             }
-            (*frame)[FP_AREA] = area.expose_provenance();
+            if extra_dirty {
+                __devkit_extra_save(area.byte_add(FP_AREA_SIZE));
+                (*frame)[EXTRA] = EXTRA_CLEAN;
+            }
+            (*frame)[AREA] = area.expose_provenance();
         }
         with_exposed_provenance_mut::<Frame>(sp).write(frame.read());
         let next = switch(sp);
         frame.write(with_exposed_provenance::<Frame>(next).read());
-        if HAS_FPU {
-            let area = with_exposed_provenance_mut::<u32>((*frame)[FP_AREA]);
-            FP_AREA_OF[hart].store(area, Ordering::Relaxed);
-            if (*frame)[FS] == FS_CLEAN {
+        if AREA_SIZE > 0 {
+            let area = with_exposed_provenance_mut::<u32>((*frame)[AREA]);
+            AREA_OF[hart].store(area, Ordering::Relaxed);
+            if HAS_FPU && (*frame)[FS] == FS_CLEAN {
                 __devkit_fp_restore(area);
+            }
+            if HAS_EXTRA && (*frame)[EXTRA] == EXTRA_CLEAN {
+                __devkit_extra_restore(area.byte_add(FP_AREA_SIZE));
             }
         }
     }

@@ -1,5 +1,5 @@
 fun devkit => devkit.crate {
   name = "devkit_gfx",
-  dependencies = ["devkit", "unicode"],
+  dependencies = ["devkit", "soc", "unicode"],
   test_targets = { host = {} },
 }
