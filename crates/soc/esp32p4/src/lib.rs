@@ -29,6 +29,7 @@ mod platform;
 pub mod ppa;
 #[cfg(esp32p4_psram_type = "ap-hex")]
 mod psram;
+mod pvt;
 mod regi2c;
 pub mod regs;
 mod rng;
@@ -73,6 +74,7 @@ pub fn init() {
     time::init();
     supply::init();
     clocks::init();
+    pvt::init();
     platform::init_heap();
     rng::init();
     // The boot ROM's loader starts the bootloader without setting up the flash.

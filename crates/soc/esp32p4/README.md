@@ -182,8 +182,11 @@ the voltage that the eFuse has for the chip, and so has that of the LP system,
 which stays on. `soc::init()` does the same if the registers have something
 else. The PMU keeps this over resets, until the chip loses power.
 
-ESP-IDF also adjusts the voltage to the temperature and the load, with the PVT
-monitor, which this does not.
+From `soc::init()` on, the PVT monitor adjusts that voltage: it measures how fast
+the logic of the chip is, which depends on the chip, its temperature and the load
+on its supply, and has the PMU raise or lower the DCDC converter's voltage, and
+that of the LP system along with it. The thresholds are those of ESP-IDF. Chips
+whose eFuse is not calibrated for it stay at 1.25 V.
 
 ## Clocks and time
 
