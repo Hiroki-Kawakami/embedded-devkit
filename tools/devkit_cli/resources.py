@@ -64,31 +64,31 @@ def generate(crate, dir, definition, work, apart):
     if not path.is_file():
         raise Error(f"crate `{crate}`: resources: {path} not found")
     resgen = tool("devkit-resgen", "set `resources = true` in mkShell")
-    fonts = devkit_src() / "tools" / "devkit_resgen" / "fonts"
+    bundled = devkit_src() / "tools" / "devkit_resgen"
     out = work / "resources" / crate / Path(definition).as_posix().replace("/", "_")
     out.mkdir(parents=True, exist_ok=True)
 
     def step(action, name, inputs, outputs):
-        command = [resgen, action, str(path), str(fonts), str(out), *([name] if name else [])]
+        command = [resgen, action, str(path), str(bundled), str(out), *([name] if name else [])]
         # The value of the definition rather than its source, which may import
         # other files.
         return Step(command, [out / "definition.json", *inputs], outputs,
                     out / "stamps" / "-".join(command[1:2] + command[5:]))
 
-    if subprocess.run([resgen, "inputs", str(path), str(fonts), str(out)]).returncode != 0:
+    if subprocess.run([resgen, "inputs", str(path), str(bundled), str(out)]).returncode != 0:
         raise Error(f"crate `{crate}`: devkit-resgen failed for {path}")
     made = json.loads((out / "inputs.json").read_text())
     bin = out / BIN_DIR
 
-    steps = [step("entry", name, [*made["themes"], *inputs], [bin / f"{name}.bin"])
+    steps = [step("entry", name, inputs, [bin / f"{name}.bin"])
              for name, inputs in made["entries"].items()]
     if not apart or not made["movable"]:
         source = out / "embedded.rs"
-        run_all([step("embedded", None, made["themes"], [source]), *steps])
+        run_all([step("embedded", None, [], [source]), *steps])
         return Resources(crate, source, made["crates"])
     run_all(steps)
     source, image = out / "partition.rs", out / "partition.bin"
-    step("partition", None, [*made["themes"], *(bin / f"{n}.bin" for n in made["movable"])], [source, image]).run()
+    step("partition", None, [bin / f"{n}.bin" for n in made["movable"]], [source, image]).run()
     return Resources(crate, source, [*made["crates"], "devkit"], image)
 
 

@@ -15,8 +15,10 @@ use crate::rom;
 const L2MEM: Range<usize> = 0x4ff0_0000..0x4ffc_0000;
 const PSRAM: Range<usize> = 0x4800_0000..0x4c00_0000;
 /// The caches take one operation at a time, from either core, so each is
-/// short enough not to hold off interrupts for long.
-const CHUNK: usize = 4096;
+/// short enough not to hold off interrupts for long: up to 140 us if all of it
+/// has to be written back. Smaller ones take longer in all, as each call of the
+/// boot ROM takes about as long whatever its size.
+const CHUNK: usize = 32 * 1024;
 
 fn caches(start: usize) -> &'static [u32] {
     if L2MEM.contains(&start) {

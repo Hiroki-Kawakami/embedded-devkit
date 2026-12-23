@@ -1,13 +1,14 @@
 # Resources
 
-Fonts, icons and images for [`devkit_gfx`](../crates/gfx/README.md) are made at
-build time, from SVG, TTF/OTF and PNG files and a definition in
+Fonts, icons and images for [`devkit_gfx`](../crates/gfx/README.md), and themes for
+[`devkit_ui`](../crates/ui/README.md), are made at build time, from SVG, TTF/OTF and PNG files and a definition in
 [Nickel](https://nickel-lang.org). Only those are checked in.
 
 ## Usage
 
 The `devkit.ncl` of an application, or of any other crate, names the definition,
-relative to its directory. The crate needs `devkit_gfx`.
+relative to its directory. The crate needs `devkit_gfx`, and `devkit_ui` if the
+definition has a theme.
 
 ```nickel
 fun devkit => devkit.app {
@@ -38,8 +39,8 @@ devShell if `mkShell` has `resources = true`.
 
 ## Definition
 
-A function from what is bundled with the tool to a record of `font` and `image`,
-each with its entries by name. The names are identifiers, and a font and an image
+A function from what is bundled with the tool to a record of `font`, `image` and
+[`theme`](#themes), each with its entries by name. The names are identifiers, and a font and an image
 cannot have the same one. Paths are relative to the file of the definition, also
 those that come from a file it imports.
 
@@ -72,6 +73,7 @@ others.
 |---|---|
 | `fonts` | font files: `montserrat`, `noto_sans_jp` |
 | `glyphs` | strings of characters: `ascii`, the printable ones with the space, and `japanese`, JIS X 0208 with some more symbols and half-width katakana, without ASCII |
+| `themes` | functions that make a [theme](#themes): `touch`, for screens that fingers use |
 
 Nickel's records are recursive: in `{ size = size }`, the second `size` is the
 field itself, so an argument needs another name.
@@ -120,6 +122,137 @@ Formats without alpha drop that of the source instead of compositing it.
 - Characters that the font lacks are left out, with a warning.
 - The font also stores how far the included glyphs reach above and below the
   baseline, so a chain grows the line of its first font just enough for all.
+
+## Themes
+
+An entry of `theme` makes a `devkit_ui::Theme`, a `static` named in upper case:
+
+```nickel
+fun { fonts, glyphs, themes, .. } => {
+  font = { body_24 = ..., jp_24 = ... },
+  theme.touch = themes.touch {
+    fonts.body = ["body_24", "jp_24"],
+    icons.back = "icons/my-back.svg",
+    colors.light.primary = "#2196f3",
+    colors.dark.primary = "#64b5f6",
+    widgets.unit.radius = 16,
+    motion.transition = "Transition.None",
+  },
+}
+```
+
+```rust
+let config = AppConfig::new(&resources::TOUCH);
+```
+
+A bundled theme is called with the changes to it, `{}` for none. They replace its
+values key by key, inside styles too, and an array as a whole. What the theme
+takes from a value that changes follows it: the radius above is also that of the
+buttons. Changes that refer to the theme are a function of it, with the changes
+in it:
+
+```nickel
+themes.touch (fun t => {
+  vars.text_secondary = "color.text",
+  widgets.list_item = {
+    height = 96,
+    root.padding_x = t.widgets.unit.padding,
+  },
+})
+```
+
+The source of `touch`, `tools/devkit_resgen/themes/touch.ncl`, has everything
+that can be changed. A theme can also be written whole, without a bundled one.
+There can be several, to switch between them.
+
+| key | |
+|---|---|
+| `fonts` | `title`, `body` and `caption`, each an array making a chain, of names of `font` and of fonts written there. Other names are for `font.x` values |
+| `icons` | SVG files for the names of `devkit_ui::Icons`. Any other name adds an icon, for keys and `icon.x`; every theme has to have the same names |
+| `icon_size` | their sizes in pixels, 40 by default |
+| `colors` | `light` and optionally `dark`, each with the names of `devkit_ui::Palette` as `#rrggbb` or `#rrggbbaa`. Any other name adds a color, `resources::colors::ACCENT` for `accent`. All have to have the same names |
+| `widgets` | for each widget the fields of its type: `list_item` is `ListItemTheme`, and `unit` is `UnitTheme`, the values that belong to no widget. The compiler checks the names and types |
+| `motion` | the fields of `devkit_ui::Motion`: `transition`, and how long each kind takes. What is left out is as in `Motion::DEFAULT` |
+| `keyboards` | [its keyboards](#keyboards) |
+| `vars` | values of any kind for use in the others. They do not reach the application |
+
+Values in `widgets` and `motion` are:
+
+| value | |
+|---|---|
+| `12`, `true` | a number, which has to be an integer, or a bool |
+| `"#rrggbb"`, `"#rrggbbaa"` | the same color in both modes |
+| `"color.x"` | a name of `colors` |
+| `"font.x"` | a name of `fonts` |
+| `"icon.x"` | a name of `icons`; not in a style |
+| `"Align.Center"` | a value of an enum of `devkit_ui` |
+| a record | a style, a `StateStyle` |
+
+In a style:
+
+- Each key is a `Prop`, as `padding_x` for `Prop::PaddingX`, and an array gives it
+  several values: `border = ["color.divider", 2]`. `font` is for text.
+- `states` has what changes in a state: `states.pressed.background = ...`. The
+  states are `pressed`, `hovered`, `focused`, `selected`, `disabled` and
+  `checked`, and `"selected|pressed"` is both at once. `font` cannot change.
+- `corners` names the corners that `radius` rounds, as `"top_left|top_right"`,
+  with `top`, `bottom`, `left`, `right` and `all` for several. `border_sides`
+  names the sides with a border, as `"left"`, `"top|bottom"` or `"all"`.
+- `animate = ["color|position", 150]` eases changes on the way to that style, of
+  `color`, `opacity` and `position`, in milliseconds. `[]` eases nothing.
+
+Equal styles of a theme are in the application once.
+
+### Keyboards
+
+`keyboards` has `text` and `number`, which become `Theme::keyboards`. Any other
+name is one for `.keyboard`, as `resources::TOUCH_PORT_KEYBOARD` for `port` in
+`touch`. `keys` has keys to share, which the bundled theme uses for its own.
+
+```nickel
+themes.touch (fun t =>
+  let k = t.keyboards.keys in
+  {
+    keyboards.port = {
+      height = 360,
+      max_height = 0.33,
+      layers = [
+        {
+          id = "main",
+          columns = 3,
+          layout = [
+            ["1", "2", "3"],
+            [".", "0", { label = "OK", custom = 1, role = "KeyRole.Primary" }],
+            [0.75, k.backspace],
+          ],
+        },
+      ],
+    },
+  })
+```
+
+- `height` is that of the whole panel, with the gaps, for every layer; the rows
+  of a layer share it evenly. `max_height` limits it to that share of the
+  screen's height, 1 by default.
+- The first of `layers` shows first. `columns` is the width of a full row; a
+  narrower one stays on the left.
+- In a row, a string is a key that types it, a number is empty space that wide,
+  and a record is a key:
+
+| key | |
+|---|---|
+| `icon`, `label` | what it shows: an icon of the theme, or text. Without either it is blank |
+| `action` | a `TextInput` to send, as `"TextInput.Backspace"`, or `"layer.x"` for the layer with that `id` |
+| `insert` | the text it types |
+| `custom` | a number, which the input gets as `TextInput::Custom` |
+| `once` | of `layer.x`: `true` goes back after one character |
+| `double` | of `layer.x`: the `id` that a double tap goes to |
+| `width` | in columns, by quarters; default 1 |
+| `role` | a `KeyRole`; default `KeyRole.Normal` |
+| `repeat` | `true` repeats it while it is held |
+| `font`, `style` | `"font.x"` for the label, and a style in place of the role's |
+
+A key has one of `action`, `insert` and `custom`.
 
 ## In a partition
 

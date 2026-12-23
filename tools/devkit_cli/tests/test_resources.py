@@ -18,7 +18,7 @@ from devkit_cli.resources import Resources, place
 RESGEN = """#!{python}
 import json, sys
 from pathlib import Path
-action, definition, fonts, out, *name = sys.argv[1:]
+action, definition, bundled, out, *name = sys.argv[1:]
 definition, out = Path(definition), Path(out)
 entries = json.loads(definition.read_text())
 base = definition.parent
@@ -26,7 +26,7 @@ movable = [n for n, e in entries.items() if not e.get("embed")]
 if action == "inputs":
     (out / "definition.json").write_text(json.dumps(entries))
     (out / "inputs.json").write_text(json.dumps({{
-        "crates": ["devkit_gfx"], "themes": [], "movable": movable,
+        "crates": ["devkit_gfx"], "movable": movable,
         "entries": {{n: [str(base / e["file"])] for n, e in entries.items()}},
     }}))
     sys.exit()

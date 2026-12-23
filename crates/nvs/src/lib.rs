@@ -22,7 +22,7 @@ use core::marker::PhantomData;
 
 use devkit::hal;
 use devkit::hal::flash::SharedFlash;
-use devkit::partition::Partition;
+use devkit::partition::{Kind, Partition};
 use devkit::sync::Mutex;
 
 use store::{Change, Store};
@@ -103,6 +103,12 @@ impl Nvs {
     pub async fn open(name: &str) -> Result<Nvs> {
         let (flash, partition) = boot_partition(name)?;
         Self::open_in(flash, partition.offset(), partition.size()).await
+    }
+
+    /// As `open`, the first partition for NVS, whatever its name.
+    pub async fn open_first() -> Result<Nvs> {
+        let partition = Partition::all().iter().find(|p| p.kind() == Kind::Nvs).ok_or(Error::NoPartition)?;
+        Self::open(partition.name()).await
     }
 
     /// Erases the partition `name` and formats it with blocks of `block_size`.

@@ -10,6 +10,7 @@ use devkit_config::target;
 use soc_esp::flash::{Config, Rom};
 
 use crate::interrupt::runs_from_flash;
+use crate::regs::HP_SYS_CLKRST;
 use crate::rom;
 
 /// Where the MMU maps the flash, for both code and data.
@@ -19,6 +20,9 @@ const MMU_PAGES: usize = 1024;
 const L2_CACHE_128K: u32 = 9;
 const L2_CACHE_WAYS: u32 = 8;
 const L2_CACHE_LINE_64B: u32 = 3;
+const CLOCK_SPLL: u32 = 1;
+/// Of the 480 MHz of the SPLL.
+const CLOCK_DIV: u32 = 6;
 /// The caches that hold what is read from the flash.
 const FLASH_CACHES: u32 = rom::CACHE_MAP_ALL;
 
@@ -42,6 +46,21 @@ pub fn sync_code() {
         rom::Cache_WriteBack_All(rom::CACHE_MAP_L1_DCACHE);
         rom::Cache_Invalidate_All(rom::CACHE_MAP_L1_ICACHE_0 | rom::CACHE_MAP_L1_ICACHE_1);
     }
+}
+
+/// Reads the flash at 80 MHz, from the 20 MHz that the boot ROM leaves it at.
+///
+/// # Safety
+/// Nothing may run from or read the flash meanwhile.
+pub(crate) unsafe fn speed_up() {
+    HP_SYS_CLKRST.soc_clk_ctrl0().modify(|w| w.set_reg_flash_sys_clk_en(true));
+    HP_SYS_CLKRST.peri_clk_ctrl00().modify(|w| {
+        w.set_reg_flash_pll_clk_en(true);
+        w.set_reg_flash_clk_src_sel(CLOCK_SPLL);
+    });
+    HP_SYS_CLKRST.peri_clk_ctrl00().modify(|w| w.set_reg_flash_core_clk_div_num(CLOCK_DIV - 1));
+    HP_SYS_CLKRST.peri_clk_ctrl00().modify(|w| w.set_reg_flash_core_clk_en(true));
+    unsafe { rom::esp_rom_spiflash_config_clk(1, 0) };
 }
 
 /// Sets up the SPI flash for slow reads. The boot ROM does it when it boots

@@ -48,19 +48,43 @@ let Resources = {
 }
 in
 
-fun dir jp_glyphs definition =>
+# `base` with what `changes` has, going into records. Not a merge, which fails
+# where both have a value.
+let rec change = fun base changes =>
+  if std.is_record base && std.is_record changes then
+    (std.record.filter (fun name _ => !(std.record.has_field name changes)) base)
+    & (std.record.map (fun name value => if std.record.has_field name base then change base."%{name}" value else value) changes)
+  else
+    changes
+in
+# A theme from one that takes itself, as it is with the changes of the
+# definition, which can take it too.
+let theme = fun make changes =>
+  let rec self = change (make self) (if std.is_function changes then changes self else changes) in
+  std.record.filter (fun name _ => name != "vars") self
+  & {
+    keyboards | force = std.record.filter (fun name _ => name != "keys") self.keyboards,
+  }
+in
+
+fun dir jp_glyphs touch definition =>
+  let fonts = {
+    montserrat = "%{dir}/fonts/montserrat.ttf",
+    noto_sans_jp = "%{dir}/fonts/noto-sans-jp.ttf",
+  }
+  in
+  let glyphs = {
+    ascii = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+    japanese =
+      std.string.split "\n" jp_glyphs
+      |> std.array.filter (fun line => !(std.string.is_match "^#" line))
+      |> std.string.join "",
+  }
+  in
+  let parts = { include [fonts, glyphs], tabler = "%{dir}/themes/tabler", extend = std.array.reduce_left change } in
   let bundled = {
-    fonts = {
-      montserrat = "%{dir}/montserrat.ttf",
-      noto_sans_jp = "%{dir}/noto-sans-jp.ttf",
-    },
-    glyphs = {
-      ascii = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
-      japanese =
-        std.string.split "\n" jp_glyphs
-        |> std.array.filter (fun line => !(std.string.is_match "^#" line))
-        |> std.string.join "",
-    },
+    include [fonts, glyphs],
+    themes.touch = theme (touch parts),
   }
   in
   (definition bundled) | Resources

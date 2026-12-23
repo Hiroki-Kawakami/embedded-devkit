@@ -1,0 +1,348 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ */
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use devkit::error;
+use devkit::heap::Caps;
+use devkit_ui::widgets::{
+    button, checkbox, icon_button, list_item, menu, menu_divider, menu_header, menu_item, modal, modal_actions, modal_message,
+    modal_title, progress_bar, progress_indicator, slider, slider_value, switch, top_bar,
+};
+use devkit_ui::{
+    Align, Child, CollectionLayout, Component, Cx, Elide, Element, Id, ImageFormat, Insets, Justify, Overlay, Popover, PopoverAlign,
+    RenderMode, Root, Screen, Sides, SplitRole, Strips, Ui, id,
+};
+use resources::{colors, icons};
+
+use super::{SPARE_STRIPS, icon};
+
+const FILE_COUNT: usize = 500;
+const ROW_IDS: [&str; 8] = ["row0", "row1", "row2", "row3", "row4", "row5", "row6", "row7"];
+const SIDEBAR_WIDTH: i16 = 400;
+const VIDEO_STRIP_COUNT: usize = 2;
+const VIDEO_STRIP_BYTES: usize = 64 * 1024;
+
+const NAMES: [&str; 8] = [
+    "Archives",
+    "app-release.apk",
+    "IMG_20261020_153012.jpg",
+    "写真_2026年10月の旅行.jpg",
+    "clip_2026-10-18.mp4",
+    "議事録まとめ.txt",
+    "A very long document name that does not fit on one row of the list.pdf",
+    "音楽フォルダ",
+];
+const FILE_ICONS: [char; 5] = [icons::FOLDER, icons::FILE, icons::PHOTO, icons::MOVIE, icons::MUSIC];
+const STORAGES: [&str; 3] = ["Internal Storage", "System", "SD Card"];
+const STORAGE_IDS: [&str; 3] = ["storage0", "storage1", "storage2"];
+
+/// Marks the navigator of the file pages.
+pub struct Pane;
+
+pub struct FileManager;
+
+impl Component for FileManager {
+    type Msg = ();
+
+    fn update(&mut self, _: (), _: &mut Cx<Self>) {}
+
+    fn view<'a>(&'a self, ui: &'a Ui<()>) -> Element<'a, ()> {
+        let (width, height) = ui.screen_size();
+        let pane = ui.navigator::<Pane, Storages>(()).split(width > height, SIDEBAR_WIDTH).grow(1).id(id!("pane"));
+        ui.column([pane]).background(ui.colors().background)
+    }
+}
+
+impl Screen for FileManager {}
+
+#[derive(Clone, Copy)]
+pub enum StorageMsg {
+    Back,
+    Open(u8),
+}
+
+/// The storage list, on the left of a wide screen.
+pub struct Storages {
+    selected: Option<usize>,
+}
+
+impl Component for Storages {
+    type Msg = StorageMsg;
+
+    fn update(&mut self, msg: StorageMsg, cx: &mut Cx<Self>) {
+        match msg {
+            StorageMsg::Back => cx.nav_of::<Root>().pop(),
+            StorageMsg::Open(index) => {
+                self.selected = Some(usize::from(index));
+                cx.nav().show(Browser::new());
+            }
+        }
+        cx.rebuild();
+    }
+
+    fn view<'a>(&'a self, ui: &'a Ui<StorageMsg>) -> Element<'a, StorageMsg> {
+        let open = matches!(ui.split_role(), SplitRole::Main { detail: true });
+        let items: Vec<_> = STORAGES
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                list_item(ui, None, name, None, None, StorageMsg::Open(i as u8)).selected(open && self.selected == Some(i)).id(Id::named(STORAGE_IDS[i]))
+            })
+            .collect();
+        ui.column([top_bar(ui, Some(StorageMsg::Back), "File Manager", ui.empty()), ui.column(items)])
+            .background(ui.colors().background)
+    }
+}
+
+impl Screen for Storages {}
+
+impl Child for Storages {
+    fn create(_: &()) -> Self {
+        Self { selected: None }
+    }
+
+    fn set_props(&mut self, _: &()) {}
+}
+
+#[derive(Clone, Copy)]
+pub enum Msg {
+    Open(u16),
+    Back,
+    OpenMenu,
+    Compact,
+    Grid,
+}
+
+const CELL: (i16, i16) = (200, 264);
+
+pub struct Browser {
+    names: Vec<String>,
+    selected: Option<u16>,
+    revision: u32,
+    grid: bool,
+}
+
+impl Browser {
+    fn new() -> Self {
+        let names = (0..FILE_COUNT).map(|i| alloc::format!("{:03} {}", i, NAMES[i % NAMES.len()])).collect();
+        Self { names, selected: None, revision: 0, grid: false }
+    }
+
+    fn menu<'a>(grid: &'a bool, ui: &'a Ui<Msg>) -> Element<'a, Msg> {
+        menu(ui, [
+            menu_header(ui, "LAYOUT"),
+            menu_item(ui, Some(icon(FILE_ICONS[0])), "Compact", Msg::Compact).checked(!*grid).id(id!("menu-compact")),
+            menu_item(ui, Some(icon(FILE_ICONS[1])), "Grid", Msg::Grid).checked(*grid).id(id!("menu-grid")),
+            menu_divider(ui),
+            menu_item(ui, None, "Delete everything in this folder", Msg::Compact).foreground(colors::DESTRUCTIVE).id(id!("menu-delete")),
+        ])
+    }
+
+    fn cell<'a>(&'a self, index: usize, ui: &'a Ui<Msg>) -> Element<'a, Msg> {
+        let theme = ui.theme();
+        let c = ui.colors();
+        let thumb = ui.column([ui.icon(icon(FILE_ICONS[index % FILE_ICONS.len()])).foreground(colors::MUTED)]).aspect_ratio(1, 1).radius(12).background(c.background).align(Align::Center).justify(Justify::Center);
+        let name = ui.text(theme.fonts.caption, &self.names[index]).foreground(c.text).wrap().max_lines(2).ellipsis(Elide::Middle).text_center();
+        let cell = ui.column([thumb, name]).padding(8).gap(10).radius(16).on_tap(Msg::Open(index as u16));
+        let cell = if self.selected == Some(index as u16) { cell.background(colors::SELECTED) } else { cell };
+        match ROW_IDS.get(index) {
+            Some(id) => cell.id(Id::named(id)),
+            None => cell,
+        }
+    }
+
+    fn row<'a>(&'a self, index: usize, ui: &'a Ui<Msg>) -> Element<'a, Msg> {
+        let row = list_item(ui, Some(icon(FILE_ICONS[index % FILE_ICONS.len()])), &self.names[index], None, None, Msg::Open(index as u16));
+        let row = row.selected(self.selected == Some(index as u16));
+        match ROW_IDS.get(index) {
+            Some(id) => row.id(Id::named(id)),
+            None => row,
+        }
+    }
+}
+
+impl Component for Browser {
+    type Msg = Msg;
+
+    fn update(&mut self, msg: Msg, cx: &mut Cx<Self>) {
+        match msg {
+            Msg::Open(i) => {
+                self.selected = Some(i);
+                self.revision += 1;
+                cx.nav().push(Detail::new(&self.names[usize::from(i)]));
+            }
+            Msg::Back => cx.nav().pop(),
+            Msg::OpenMenu => {
+                if let Some(anchor) = cx.tap_rect() {
+                    cx.popup(Popover::new(anchor, self.grid, Self::menu, cx.handle()).align(PopoverAlign::End));
+                }
+            }
+            Msg::Compact => self.grid = false,
+            Msg::Grid => self.grid = true,
+        }
+        cx.rebuild();
+    }
+
+    fn view<'a>(&'a self, ui: &'a Ui<Msg>) -> Element<'a, Msg> {
+        let theme = ui.theme();
+        let back = ui.can_pop().then_some(Msg::Back);
+        let more = icon_button(ui, ui.theme().icons.more, Msg::OpenMenu).id(id!("more"));
+        ui.column([
+            top_bar(ui, back, "Download", more),
+            ui.text(theme.fonts.caption, "Internal Storage › Download")
+                .foreground(colors::MUTED)
+                .height(48)
+                .padding_insets(Insets { left: 24, top: 13, right: 24, bottom: 0 })
+                .border(ui.colors().divider, 1)
+                .border_sides(Sides::TOP),
+            if self.grid {
+                ui.collection(self.names.len(), CollectionLayout::Grid { width: CELL.0, height: CELL.1 }, Self::cell).gap_xy(16, 20).padding_insets(Insets { left: 24, top: 8, right: 24, bottom: 24 }).revision(self.revision).id(id!("grid")).grow(1)
+            } else {
+                ui.collection(self.names.len(), CollectionLayout::List { row_height: theme.widgets.list_item.height }, Self::row).revision(self.revision).id(id!("files")).grow(1)
+            }
+            .background(ui.colors().surface),
+        ])
+        .background(ui.colors().surface)
+    }
+}
+
+impl Screen for Browser {}
+
+impl Child for Browser {
+    fn create(_: &()) -> Self {
+        Self::new()
+    }
+
+    fn set_props(&mut self, _: &()) {}
+}
+
+#[derive(Clone, Copy)]
+pub enum DetailMsg {
+    Back,
+    Volume(u8),
+    Keep,
+    Star,
+    Ask,
+    Video,
+    VideoReady,
+}
+
+pub struct Detail {
+    name: String,
+    volume: u8,
+    keep: bool,
+    star: bool,
+    video: bool,
+}
+
+impl Detail {
+    fn new(name: &str) -> Self {
+        Self { name: String::from(name), volume: 128, keep: false, star: true, video: false }
+    }
+
+    /// Gives up the internal memory and a core, as an app that decodes video
+    /// would want, and shows 24-bit color meanwhile.
+    fn toggle_video(&mut self, cx: &mut Cx<Self>) {
+        let mode = if self.video {
+            let spare = SPARE_STRIPS.lock().take();
+            spare.map(|strips| RenderMode { strips, lanes: 2, format: Some(ImageFormat::Rgb565), frame_buffers: None })
+        } else {
+            Strips::allocate(VIDEO_STRIP_COUNT, VIDEO_STRIP_BYTES, Caps::EXTERNAL | Caps::DMA)
+                .inspect_err(|e| error!("video mode: {e:?}"))
+                .ok()
+                .map(|strips| RenderMode { strips, lanes: 1, format: Some(ImageFormat::Bgr888), frame_buffers: None })
+        };
+        if let Some(mode) = mode {
+            cx.set_render_mode(mode, DetailMsg::VideoReady);
+            self.video = !self.video;
+        }
+    }
+}
+
+impl Component for Detail {
+    type Msg = DetailMsg;
+
+    fn update(&mut self, msg: DetailMsg, cx: &mut Cx<Self>) {
+        match msg {
+            DetailMsg::Back => cx.nav().pop(),
+            DetailMsg::Volume(value) => self.volume = value,
+            DetailMsg::Keep => self.keep = !self.keep,
+            DetailMsg::Star => self.star = !self.star,
+            DetailMsg::Ask => cx.nav_of::<Overlay>().push(Confirm),
+            DetailMsg::Video => self.toggle_video(cx),
+            DetailMsg::VideoReady => {
+                let replaced = cx.take_strips();
+                if self.video {
+                    *SPARE_STRIPS.lock() = replaced;
+                }
+            }
+        }
+        cx.rebuild();
+    }
+
+    fn view<'a>(&'a self, ui: &'a Ui<DetailMsg>) -> Element<'a, DetailMsg> {
+        let theme = ui.theme();
+        let (c, m) = (ui.colors(), &theme.widgets.unit);
+        ui.column([
+            top_bar(ui, Some(DetailMsg::Back), &self.name, ui.empty()),
+            ui.column([
+                ui.row([ui.text(theme.fonts.body, "Keep").foreground(c.text).grow(1), switch(ui, self.keep, DetailMsg::Keep).id(id!("keep"))]).align(Align::Center),
+                ui.row([ui.text(theme.fonts.body, "Starred").foreground(c.text).grow(1), checkbox(ui, self.star, DetailMsg::Star).id(id!("star"))]).align(Align::Center),
+                ui.row([ui.text(theme.fonts.body, "Video mode").foreground(c.text).grow(1), switch(ui, self.video, DetailMsg::Video).id(id!("video"))]).align(Align::Center),
+                ui.text(theme.fonts.caption, ui.format(format_args!("Volume {}", self.volume))).foreground(colors::MUTED),
+                slider(ui, self.volume, |d| DetailMsg::Volume(slider_value(d))).id(id!("volume")),
+                ui.row([progress_bar(ui, Some(f32::from(self.volume) / 255.0)).grow(1), progress_indicator(ui, Some(f32::from(self.volume) / 255.0))]).align(Align::Center).gap(m.padding),
+                ui.row([progress_bar(ui, None).grow(1).id(id!("busy-bar")), progress_indicator(ui, None).id(id!("busy-ring"))]).align(Align::Center).gap(m.padding),
+                ui.row([
+                    button(ui, "Rename", theme.widgets.button.secondary, DetailMsg::Back).grow(1).disabled(!self.keep).id(id!("rename")),
+                    button(ui, "Delete", theme.widgets.button.primary, DetailMsg::Ask).grow(1).id(id!("delete")),
+                ])
+                .gap(m.gap),
+                ui.text(theme.fonts.caption, "/storage/emulated/0/Download/Archives/2026/October/screenshots/large/original.png").foreground(colors::MUTED).ellipsis(Elide::Start).id(id!("path")),
+                ui.text(theme.fonts.body, "A very long file name that should keep both of its ends in view when shortened.pdf").foreground(c.text).wrap().max_lines(2).ellipsis(Elide::Middle).id(id!("long-name")),
+                ui.text(theme.fonts.caption, "This note is long enough to wrap, and what follows it moves down with its height.").foreground(colors::MUTED).wrap().padding_insets(Insets::new(Sides::LEFT, m.gap)).border(c.primary, 4).border_sides(Sides::LEFT).id(id!("note")),
+            ])
+            .padding(m.padding)
+            .gap(m.padding)
+            .border(c.divider, 1)
+            .border_sides(Sides::TOP),
+        ])
+        .background(c.surface)
+    }
+}
+
+impl Screen for Detail {}
+
+pub struct Confirm;
+
+#[derive(Clone, Copy)]
+pub enum ConfirmMsg {
+    Close,
+}
+
+impl Component for Confirm {
+    type Msg = ConfirmMsg;
+
+    fn update(&mut self, _msg: ConfirmMsg, cx: &mut Cx<Self>) {
+        cx.nav_of::<Overlay>().pop();
+    }
+
+    fn view<'a>(&'a self, ui: &'a Ui<ConfirmMsg>) -> Element<'a, ConfirmMsg> {
+        let b = &ui.theme().widgets.button;
+        modal(ui, [
+            modal_title(ui, "Delete this file?"),
+            modal_message(ui, "This cannot be undone."),
+            modal_actions(ui, [button(ui, "Cancel", b.secondary, ConfirmMsg::Close).id(id!("cancel")), button(ui, "Delete", b.destructive, ConfirmMsg::Close).id(id!("confirm-delete"))]),
+        ])
+    }
+}
+
+impl Screen for Confirm {
+    fn scrim_tap(&self) -> Option<ConfirmMsg> {
+        Some(ConfirmMsg::Close)
+    }
+}

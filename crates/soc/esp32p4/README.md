@@ -124,7 +124,9 @@ of the boot ROM's format: a header for chip 18, revisions 0.0 to 1.99 and DIO at
 1. stops the watchdogs that the boot ROM started, and makes the super watchdog,
    which cannot be stopped, feed itself,
 2. makes the L2 cache 128 KB,
-3. starts the SYSTIMER, [the clocks](#clocks-and-time) and the board's console,
+3. starts the SYSTIMER, moves the cores to [their supply](#core-supply), and
+   starts [the clocks](#clocks-and-time), also of [the flash](#flash), and the
+   board's console,
 4. sets up the [PSRAM](#psram) at its default clock, with `psram_type` set,
 5. starts the application if the runner loaded it along with the bootloader,
 6. maps all of the flash with the boot ROM's cache functions,
@@ -135,7 +137,7 @@ of the boot ROM's format: a header for chip 18, revisions 0.0 to 1.99 and DIO at
 `soc::init_early()` does the same for what `Reset` copied, before any of it runs.
 `soc::init()` stops the watchdogs again, as a debugger may start a program
 without the bootloader. For `lrun`, it also sets up the flash with the boot
-ROM's functions, for slow reads, and maps it, which the download mode does not.
+ROM's functions, speeds it up, and maps it, which the download mode does not.
 
 ## Cores
 
@@ -148,6 +150,20 @@ ROM's trap handler, which reports an illegal instruction before the reset.
 
 A critical section turns the interrupts of its core off and takes a lock in
 SRAM, with the atomics of the cores.
+
+## Core supply
+
+The cores start on a regulator in the chip, which is too weak for both of them
+at 360 MHz: once they are busy, what they read from the caches is wrong now and
+then, in SRAM and the PSRAM alike. Before it raises the clocks, the bootloader
+has the PMU turn on the external DCDC converter, at about 1.25 V, and turns that
+regulator off, as ESP-IDF does. Until then, the regulator of the HP system has
+the voltage that the eFuse has for the chip, and so has that of the LP system,
+which stays on. `soc::init()` does the same if the registers have something
+else. The PMU keeps this over resets, until the chip loses power.
+
+ESP-IDF also adjusts the voltage to the temperature and the load, with the PVT
+monitor, which this does not.
 
 ## Clocks and time
 
@@ -253,6 +269,10 @@ As on [the ESP32-C6](../esp32c6/README.md#flash), through the L2 cache: the
 routine that runs the boot ROM's functions suspends it, and invalidates what was
 written in the L1 and L2 caches.
 
+The boot ROM reads the flash at 20 MHz, from the crystal. The bootloader changes
+that to 80 MHz, from the SPLL, as ESP-IDF does, and so does `soc::init()` for
+`lrun`. Reads stay in DIO mode.
+
 ## PSRAM
 
 With `psram_type` set, the bootloader sets up the PSRAM at 200 MHz, whatever
@@ -295,7 +315,7 @@ one core wrote 85 MB/s and read 97 MB/s at 200 MHz, and wrote 12 MB/s and read
 `devkit::cache` writes back and drops ranges of L2MEM through the L1 data
 cache, and of the PSRAM through the L1 and the L2 caches, with the boot ROM's
 functions. Elsewhere it does nothing. The caches take one operation at a time
-from both cores, so a range is done 4 KB at a time, each in a critical section.
+from both cores, so a range is done 32 KB at a time, each in a critical section of up to 140 us.
 
 ## LDOs
 

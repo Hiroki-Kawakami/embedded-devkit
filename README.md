@@ -112,6 +112,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_resources.py
 | [`devkit_net`](crates/net/README.md) | an IPv4 network stack over the network interfaces of the devices, with sockets, DHCP and DNS |
 | [`devkit_gfx`](crates/gfx/README.md) | 2D rendering into memory: shapes, text and images |
 | [`media_engine`](crates/media_engine/README.md) | hardware that transforms, blends, fills and decodes pictures in memory |
+| [`devkit_ui`](crates/ui/README.md) | user interfaces from components, with layout, touch, themes and transitions |
 | [`unicode`](crates/unicode/README.md) | properties of Unicode characters |
 | [`usb_device`](crates/usb_device/README.md) | a USB device stack on the controllers of the HAL, with CDC ACM |
 | [`arch_armv6m`](crates/arch/armv6m/README.md) | ARMv6-M: startup, interrupts, thread switching, atomics |

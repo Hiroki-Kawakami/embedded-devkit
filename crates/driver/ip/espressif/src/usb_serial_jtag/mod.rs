@@ -155,6 +155,9 @@ impl<K> BufferedTx<K> {
             emptied_after_stop: AtomicBool::new(false),
         };
         let shared = Arc::try_new(shared).ok()?;
+        // The ROM leaves the interrupt for received bytes enabled, which the
+        // handler does not clear.
+        port.regs.int_ena().write(|w| w.0 = 0);
         port.regs.int_clr().write(|w| w.0 = u32::MAX);
         let keep = register(handler, Arc::as_ptr(&shared).cast_mut().cast()).ok()?;
         Some(Self { keep, shared })

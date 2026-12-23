@@ -33,19 +33,23 @@ pub mod regs;
 mod rng;
 mod rom;
 pub mod sdmmc;
+mod supply;
 mod sync;
 mod time;
 pub mod uart;
 pub mod usb_serial_jtag;
 pub mod wdt;
 
-/// Called first by the bootloader: the L2 cache, time, and the clocks.
+/// Called first by the bootloader: the L2 cache, time, the supply of the cores,
+/// and the clocks, also of the flash.
 pub fn init_bootloader() {
     // The bootloader runs from SRAM below what this frees, and has not used the
     // flash yet.
     unsafe { flash::shrink_l2_cache() };
     time::init();
+    supply::init();
     clocks::init();
+    unsafe { flash::speed_up() };
 }
 
 /// Called by the bootloader once its console is set up: the memories that
@@ -66,6 +70,7 @@ pub fn init() {
     wdt::disable_all();
     interrupt::init();
     time::init();
+    supply::init();
     clocks::init();
     platform::init_heap();
     rng::init();
@@ -73,6 +78,7 @@ pub fn init() {
     #[cfg(devkit_boot_mode = "lrun")]
     unsafe {
         flash::attach();
+        flash::speed_up();
         if !flash::map(devkit_config::target::FLASH.len()) {
             panic!("cannot map the flash");
         }

@@ -68,14 +68,15 @@ impl Definition {
     }
 }
 
-fn evaluate(path: &Path, fonts_dir: &Path) -> Result<Value, String> {
+fn evaluate(path: &Path, bundled: &Path) -> Result<Value, String> {
     let quoted = |path: &Path| json!(path).to_string().replace("%{", "\\%{");
     let mut nickel = nickel_lang::Context::new().with_source_name("devkit-resgen".into());
     let source = format!(
-        "({}) {} (import {} as 'Text) (import {})",
+        "({}) {} (import {} as 'Text) (import {}) (import {})",
         include_str!("definition.ncl"),
-        quoted(fonts_dir),
-        quoted(&fonts_dir.join("jp_glyphs.txt")),
+        quoted(bundled),
+        quoted(&bundled.join("fonts/jp_glyphs.txt")),
+        quoted(&bundled.join("themes/touch.ncl")),
         quoted(path)
     );
     let json = nickel.eval_deep_for_export(&source).and_then(|value| nickel.expr_to_json(&value)).map_err(|e| {
@@ -89,31 +90,28 @@ fn evaluate(path: &Path, fonts_dir: &Path) -> Result<Value, String> {
     serde_json::from_str(&json).map_err(|e| e.to_string())
 }
 
-/// `fonts` names entries of `font`, several making a chain; a bundled base also
-/// defines them, in its own `font`. `icons` maps a name of `Icons`, or any other
-/// name keys and styles refer to, to an SVG.
-#[derive(Deserialize, Default)]
+/// Each of `fonts` is a chain of names of `font` and fonts of the theme's own.
+/// `icons` maps a name of `Icons`, or any other name keys and widgets refer to,
+/// to an SVG.
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ThemeEntry {
-    base: Option<String>,
-    #[serde(default)]
-    fonts: BTreeMap<String, FontChoice>,
-    #[serde(default)]
+    fonts: BTreeMap<String, Vec<Value>>,
     icons: IconMap,
     #[serde(default)]
     icon_size: BTreeMap<String, u16>,
-    #[serde(default)]
-    colors: BTreeMap<String, BTreeMap<String, String>>,
-    #[serde(default)]
-    vars: Map<String, Value>,
-    #[serde(default)]
-    widgets: Map<String, Value>,
-    #[serde(default)]
-    keyboards: Map<String, Value>,
+    colors: PaletteEntries,
+    widgets: BTreeMap<String, Map<String, Value>>,
+    keyboards: BTreeMap<String, KeyboardEntry>,
     #[serde(default)]
     motion: Map<String, Value>,
-    #[serde(default)]
-    font: BTreeMap<String, FontEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PaletteEntries {
+    light: BTreeMap<String, String>,
+    dark: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -150,26 +148,9 @@ struct KeyEntry {
     #[serde(default)]
     repeat: bool,
     font: Option<String>,
-    style: Option<String>,
+    style: Option<Map<String, Value>>,
 }
 
-#[derive(Deserialize, Clone)]
-#[serde(untagged)]
-enum FontChoice {
-    One(String),
-    Chain(Vec<String>),
-}
-
-impl FontChoice {
-    fn names(&self) -> Vec<String> {
-        match self {
-            Self::One(name) => vec![name.clone()],
-            Self::Chain(names) => names.clone(),
-        }
-    }
-}
-
-const THEME_DIR: &str = "themes";
 const THEME_FONTS: [&str; 3] = ["title", "body", "caption"];
 const THEME_ICONS: [&str; 11] = ["back", "more", "close", "check", "show", "hide", "chevron", "expand", "shift", "backspace", "enter"];
 const THEME_COLORS: [&str; 5] = ["text", "primary", "surface", "background", "divider"];
@@ -179,7 +160,6 @@ const THEME_STATES: [&str; 6] = ["pressed", "hovered", "focused", "selected", "d
 const THEME_CORNERS: [&str; 9] = ["top_left", "top_right", "bottom_left", "bottom_right", "top", "bottom", "left", "right", "all"];
 const THEME_SIDES: [&str; 5] = ["left", "top", "right", "bottom", "all"];
 const DEFAULT_ICON_SIZE: u16 = 40;
-const THEME_KEYS: &str = "keys";
 const KEY_QUARTERS: f64 = 4.0;
 
 #[derive(Deserialize, Clone)]
@@ -229,7 +209,7 @@ struct ImageEntry {
     embed: bool,
 }
 
-/// A theme after merging its base, ready for code generation.
+/// A theme ready for code generation.
 struct Theme {
     fonts: BTreeMap<String, Vec<String>>,
     /// Each icon of the theme, with the font it went to and its own symbol.
@@ -237,12 +217,10 @@ struct Theme {
     light: BTreeMap<String, String>,
     dark: Option<BTreeMap<String, String>>,
     widgets: BTreeMap<String, BTreeMap<String, Token>>,
-    /// Rust of each style, by where it is defined.
+    /// Where each style, in Rust, is first.
     styles: BTreeMap<String, String>,
     keyboards: BTreeMap<String, ThemeKeyboard>,
     motion: BTreeMap<String, Token>,
-    unused_vars: Vec<String>,
-    unused_keys: Vec<String>,
 }
 
 struct ThemeKeyboard {
@@ -284,7 +262,7 @@ impl ThemeKey {
     }
 }
 
-/// What a value of `vars` or `widgets` comes to.
+/// What a value of `widgets` or `motion` comes to.
 #[derive(Clone)]
 enum Token {
     Number(i64),
@@ -322,35 +300,21 @@ fn keyboard_symbol(symbol: &str, keyboard: &str) -> String {
     format!("{symbol}_{}_KEYBOARD", keyboard.to_uppercase())
 }
 
-/// Sets what `from` has, going into objects, so a style changes key by key.
-fn merge(into: &mut Map<String, Value>, from: Map<String, Value>) {
-    for (key, value) in from {
-        match (into.get_mut(&key), value) {
-            (Some(Value::Object(old)), Value::Object(new)) => merge(old, new),
-            (_, value) => {
-                into.insert(key, value);
-            }
-        }
-    }
-}
-
 fn is_enum_value(text: &str) -> bool {
     let is_name = |name: &str| name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && is_ident(name);
     text.split_once('.').is_some_and(|(ty, value)| is_name(ty) && is_name(value))
 }
 
-/// Follows the references of one theme down to their values.
+/// Turns the values of one theme into Rust.
 struct Resolver<'a> {
     theme: &'a str,
     symbol: String,
-    root: Value,
     colors: &'a BTreeMap<String, String>,
     icons: &'a IconMap,
     styles: BTreeMap<String, String>,
-    used_vars: BTreeSet<String>,
     used_fonts: BTreeSet<String>,
-    used_keys: BTreeSet<String>,
-    following: Vec<String>,
+    /// Between the keys of the keyboards.
+    key_gap: i64,
 }
 
 impl Resolver<'_> {
@@ -395,96 +359,41 @@ impl Resolver<'_> {
         if is_enum_value(text) {
             return Ok(Token::Literal(format!("devkit_ui::{}", text.replace('.', "::"))));
         }
-        self.enter(path, text)?;
-        let target = self.find(path, text)?;
-        let token = self.value(text, &target);
-        self.following.pop();
-        token
+        Err(self.error(path, format!("{text} is not a value")))
     }
 
-    fn enter(&mut self, path: &str, text: &str) -> Result<(), String> {
-        if self.following.iter().any(|followed| followed == text) {
-            return Err(self.error(path, format!("{text} refers to itself")));
-        }
-        self.following.push(text.to_string());
-        Ok(())
-    }
-
-    fn find(&mut self, path: &str, text: &str) -> Result<Value, String> {
-        let mut names = text.split('.');
-        if !matches!(names.next(), Some("vars" | "widgets")) {
-            return Err(self.error(path, format!("{text} is not a value")));
-        }
-        if let Some(var) = text.strip_prefix("vars.") {
-            self.used_vars.insert(var.split('.').next().unwrap_or(var).to_string());
-        }
-        let mut current = self.root.get(text.split('.').next().unwrap_or(text)).cloned().unwrap_or(Value::Null);
-        for name in names {
-            let fields = match &current {
-                Value::Object(object) => self.flat(text, object)?,
-                _ => Map::new(),
-            };
-            current = fields.get(name).cloned().ok_or_else(|| self.error(path, format!("no {text}")))?;
-        }
-        Ok(current)
-    }
-
-    /// `object` with what it extends under it.
-    fn flat(&mut self, path: &str, object: &Map<String, Value>) -> Result<Map<String, Value>, String> {
-        let references: Vec<&Value> = match object.get("extends") {
-            None => Vec::new(),
-            Some(Value::Array(list)) => list.iter().collect(),
-            Some(one) => vec![one],
+    fn style(&mut self, path: &str, style: &Map<String, Value>) -> Result<Token, String> {
+        let font = match style.get("font").map(|font| self.value(path, font)).transpose()? {
+            Some(token @ Token::Font(_)) => format!("Some({})", token.code(&self.symbol)),
+            Some(_) => return Err(self.error(path, "font is not a font")),
+            None => "None".to_string(),
         };
-        let mut flat = Map::new();
-        for reference in references {
-            let Some(text) = reference.as_str() else { return Err(self.error(path, "extends takes references")) };
-            self.enter(path, text)?;
-            let Value::Object(target) = self.find(path, text)? else { return Err(self.error(path, format!("{text} is not a style"))) };
-            merge(&mut flat, self.flat(text, &target)?);
-            self.following.pop();
-        }
-        merge(&mut flat, object.clone());
-        flat.remove("extends");
-        Ok(flat)
-    }
-
-    fn style(&mut self, path: &str, object: &Map<String, Value>) -> Result<Token, String> {
-        if !self.styles.contains_key(path) {
-            let flat = self.flat(path, object)?;
-            let font = match flat.get("font").map(|font| self.value(path, font)).transpose()? {
-                Some(token @ Token::Font(_)) => format!("Some({})", token.code(&self.symbol)),
-                Some(_) => return Err(self.error(path, "font is not a font")),
-                None => "None".to_string(),
-            };
-            let base = self.props(path, &flat)?;
-            let mut states = Vec::new();
-            for (state, value) in flat.get("states").and_then(Value::as_object).into_iter().flatten() {
-                let change = match value {
-                    Value::String(text) => self.referred(path, text)?,
-                    Value::Object(object) => self.flat(path, object)?,
-                    _ => return Err(self.error(path, format!("states.{state}: not a style"))),
-                };
-                if change.contains_key("font") || change.contains_key("states") {
-                    return Err(self.error(path, format!("states.{state}: only values of a node change with a state")));
-                }
-                states.push(format!("({}, {})", state_code(state).ok_or_else(|| self.error(path, format!("no state {state}")))?, self.props(path, &change)?));
+        let base = self.props(path, style)?;
+        let changes = match style.get("states") {
+            None => &Map::new(),
+            Some(Value::Object(changes)) => changes,
+            Some(_) => return Err(self.error(path, "states is not a record")),
+        };
+        let mut states = Vec::new();
+        for (state, change) in changes {
+            let Value::Object(change) = change else { return Err(self.error(path, format!("states.{state}: not a style"))) };
+            if change.contains_key("font") || change.contains_key("states") {
+                return Err(self.error(path, format!("states.{state}: only values of a node change with a state")));
             }
-            let code = format!("devkit_ui::StateStyle {{ font: {font}, base: {base}, states: &[{}] }}", states.join(", "));
-            self.styles.insert(path.to_string(), code);
+            states.push(format!("({}, {})", state_code(state).ok_or_else(|| self.error(path, format!("no state {state}")))?, self.props(path, change)?));
         }
-        Ok(Token::Style(path.to_string()))
+        let code = format!("devkit_ui::StateStyle {{ font: {font}, base: {base}, states: &[{}] }}", states.join(", "));
+        Ok(Token::Style(self.styles.entry(code).or_insert_with(|| path.to_string()).clone()))
     }
 
-    fn keyboard(&mut self, path: &str, value: &Value, keys: &Map<String, Value>) -> Result<ThemeKeyboard, String> {
-        let entry: KeyboardEntry = serde_json::from_value(value.clone()).map_err(|e| self.error(path, e))?;
+    fn keyboard(&mut self, path: &str, entry: &KeyboardEntry) -> Result<ThemeKeyboard, String> {
         if entry.layers.is_empty() {
             return Err(self.error(path, "no layers"));
         }
         if !(entry.max_height > 0.0 && entry.max_height <= 1.0) {
             return Err(self.error(path, format!("max_height {} is not in (0, 1]", entry.max_height)));
         }
-        let Token::Number(gap) = self.text(path, "widgets.keyboard.gap")? else { return Err(self.error(path, "widgets.keyboard.gap is not a number")) };
+        let gap = self.key_gap;
         let ids: Vec<&str> = entry.layers.iter().map(|layer| layer.id.as_str()).collect();
         let mut layers = Vec::new();
         for (index, layer) in entry.layers.iter().enumerate() {
@@ -497,11 +406,11 @@ impl Resolver<'_> {
                 return Err(self.error(&path, format!("height {} has no room for {row_count} rows", entry.height)));
             }
             let mut rows = Vec::new();
-            for items in &layer.layout {
+            for (number, items) in layer.layout.iter().enumerate() {
                 let mut quarters = 0.0;
                 let mut row = Vec::new();
-                for item in items {
-                    let (key, width) = self.layer_key(&path, item, keys, &ids)?;
+                for (column, item) in items.iter().enumerate() {
+                    let (key, width) = self.layer_key(&format!("{path}.{number}.{column}"), item, &ids)?;
                     if width <= 0.0 || (width * KEY_QUARTERS).fract() != 0.0 {
                         return Err(self.error(&path, format!("{item}: key widths go by quarters")));
                     }
@@ -519,40 +428,23 @@ impl Resolver<'_> {
     }
 
     /// A key of a row, with its width.
-    fn layer_key(&mut self, path: &str, item: &Value, keys: &Map<String, Value>, ids: &[&str]) -> Result<(ThemeKey, f64), String> {
+    fn layer_key(&mut self, path: &str, item: &Value, ids: &[&str]) -> Result<(ThemeKey, f64), String> {
         match item {
             Value::Number(width) => {
                 let width = width.as_f64().ok_or_else(|| self.error(path, format!("{item}: not a width")))?;
                 Ok((ThemeKey::spacer(width), width))
             }
-            Value::String(name) if keys.contains_key(name) => {
-                let fields = self.key_fields(path, name, keys)?;
-                let entry: KeyEntry = serde_json::from_value(Value::Object(fields)).map_err(|e| self.error(path, format!("{name}: {e}")))?;
-                Ok((self.key(path, name, &entry, ids)?, entry.width))
+            Value::Object(_) => {
+                let entry = KeyEntry::deserialize(item).map_err(|e| self.error(path, e))?;
+                Ok((self.key(path, &entry, ids)?, entry.width))
             }
             Value::String(text) => Ok((ThemeKey::insert(text), default_key_width())),
             _ => Err(self.error(path, format!("{item}: not a key"))),
         }
     }
 
-    /// The key `name` with what it extends under it.
-    fn key_fields(&mut self, path: &str, name: &str, keys: &Map<String, Value>) -> Result<Map<String, Value>, String> {
-        let Some(Value::Object(key)) = keys.get(name) else { return Err(self.error(path, format!("no key {name}"))) };
-        self.used_keys.insert(name.to_string());
-        let mut fields = Map::new();
-        if let Some(parent) = key.get("extends") {
-            let Some(parent) = parent.as_str() else { return Err(self.error(path, format!("{name}: extends takes a key"))) };
-            self.enter(path, parent)?;
-            fields = self.key_fields(path, parent, keys)?;
-            self.following.pop();
-        }
-        merge(&mut fields, key.clone());
-        fields.remove("extends");
-        Ok(fields)
-    }
-
-    fn key(&mut self, path: &str, name: &str, key: &KeyEntry, ids: &[&str]) -> Result<ThemeKey, String> {
-        let error = |resolver: &Self, message: &str| resolver.error(path, format!("{name}: {message}"));
+    fn key(&mut self, path: &str, key: &KeyEntry, ids: &[&str]) -> Result<ThemeKey, String> {
+        let error = |resolver: &Self, message: &str| resolver.error(path, message);
         if key.icon.is_some() && key.label.is_some() {
             return Err(error(self, "needs at most one of 'icon' or 'label'"));
         }
@@ -599,8 +491,7 @@ impl Resolver<'_> {
             options += &format!(".font({})", token.code(&self.symbol));
         }
         if let Some(style) = &key.style {
-            let token @ Token::Style(_) = self.text(path, style)? else { return Err(error(self, "style is not a style")) };
-            options += &format!(".style({})", token.code(&self.symbol));
+            options += &format!(".style({})", self.style(path, style)?.code(&self.symbol));
         }
         let label = key.label.as_ref().map_or("devkit_ui::keyboard::KeyLabel::None".to_string(), |text| format!("devkit_ui::keyboard::KeyLabel::Text({text:?})"));
         Ok(ThemeKey { icon: key.icon.clone(), label, action, options })
@@ -608,14 +499,6 @@ impl Resolver<'_> {
 
     fn layer_id(&self, path: &str, ids: &[&str], name: &str) -> Result<usize, String> {
         ids.iter().position(|id| *id == name).ok_or_else(|| self.error(path, format!("no layer {name}")))
-    }
-
-    fn referred(&mut self, path: &str, text: &str) -> Result<Map<String, Value>, String> {
-        self.enter(path, text)?;
-        let Value::Object(object) = self.find(path, text)? else { return Err(self.error(path, format!("{text} is not a style"))) };
-        let flat = self.flat(text, &object);
-        self.following.pop();
-        flat
     }
 
     fn props(&mut self, path: &str, style: &Map<String, Value>) -> Result<String, String> {
@@ -653,19 +536,9 @@ impl Resolver<'_> {
         Ok(format!("&[{}]", props.join(", ")))
     }
 
-    /// `["color|position", 150]`, or `[]` for nothing, directly or through a
-    /// reference.
+    /// `["color|position", 150]`, or `[]` for nothing.
     fn animate(&mut self, path: &str, value: &Value) -> Result<String, String> {
-        let followed = match value {
-            Value::String(text) => {
-                self.enter(path, text)?;
-                let target = self.find(path, text);
-                self.following.pop();
-                target?
-            }
-            other => other.clone(),
-        };
-        let arguments = match followed.as_array().map(Vec::as_slice) {
+        let arguments = match value.as_array().map(Vec::as_slice) {
             Some([]) => "devkit_ui::Animated::empty(), 0".to_string(),
             Some([Value::String(names), ms]) => {
                 let mut bits = Vec::new();
@@ -683,15 +556,9 @@ impl Resolver<'_> {
         Ok(format!("devkit_ui::Prop::Animate({arguments})"))
     }
 
-    /// `"top|left"` of `names`, directly or through a reference.
-    fn edges(&mut self, path: &str, key: &str, flags: &str, names: &[&str], value: &Value) -> Result<String, String> {
+    /// `"top|left"` of `names`.
+    fn edges(&self, path: &str, key: &str, flags: &str, names: &[&str], value: &Value) -> Result<String, String> {
         let Value::String(text) = value else { return Err(self.error(path, format!("{key} takes names joined by |"))) };
-        if text.contains('.') {
-            self.enter(path, text)?;
-            let target = self.find(path, text);
-            self.following.pop();
-            return self.edges(text, key, flags, names, &target?);
-        }
         let mut bits = Vec::new();
         for name in text.split('|') {
             if !names.contains(&name) {
@@ -728,22 +595,23 @@ struct Context {
     base: PathBuf,
     icons: BTreeMap<String, u32>,
     themes: BTreeMap<String, Theme>,
-    /// Definitions of bundled themes, which the build depends on.
-    theme_files: Vec<PathBuf>,
 }
 
 impl Context {
     /// `base` is where the paths of the definition start.
-    fn new(value: Value, base: &Path, fonts_dir: &Path) -> Result<Self, String> {
+    fn new(value: Value, base: &Path) -> Result<Self, String> {
         let mut definition = Definition::new(value)?;
         let base = base.to_path_buf();
-        let (themes, theme_files) = merge_themes(&mut definition, &base, fonts_dir)?;
+        let themes = make_themes(&mut definition)?;
         for name in definition.font.keys().chain(definition.image.keys()) {
             if !is_ident(name) {
                 return Err(format!("{name}: not an identifier"));
             }
             if definition.font.contains_key(name) && definition.image.contains_key(name) {
                 return Err(format!("{name}: used by both a font and an image"));
+            }
+            if themes.contains_key(name) {
+                return Err(format!("{name}: used by both a theme and a font or an image"));
             }
         }
         let mut icons = BTreeMap::new();
@@ -759,7 +627,7 @@ impl Context {
         if ICON_FIRST + icons.len() as u32 > ICON_LAST + 1 {
             return Err("too many icons".into());
         }
-        Ok(Self { definition, base, icons, themes, theme_files })
+        Ok(Self { definition, base, icons, themes })
     }
 
     fn inputs(&self, name: &str) -> Vec<PathBuf> {
@@ -781,50 +649,17 @@ impl Context {
     }
 }
 
-/// Puts each theme's fonts and icons into the definition, under names of its
-/// own, leaving out what the app's theme replaces.
-fn merge_themes(definition: &mut Definition, base: &Path, fonts_dir: &Path) -> Result<(BTreeMap<String, Theme>, Vec<PathBuf>), String> {
+/// Puts the fonts and icons of each theme into the definition, under names of
+/// its own.
+fn make_themes(definition: &mut Definition) -> Result<BTreeMap<String, Theme>, String> {
     let mut themes = BTreeMap::new();
-    let mut files = Vec::new();
+    let names: BTreeSet<String> = definition.font.keys().cloned().collect();
     for (name, entry) in std::mem::take(&mut definition.theme) {
         if !is_ident(&name) {
             return Err(format!("theme {name}: not an identifier"));
         }
         let lower = name.to_lowercase();
-        let mut merged = ThemeEntry::default();
-        let mut bundled = PathBuf::new();
-        if let Some(reference) = &entry.base {
-            let bundle = reference.strip_prefix('@').ok_or_else(|| format!("theme.{name}.base: must start with @"))?;
-            bundled = fonts_dir.parent().unwrap_or(fonts_dir).join(THEME_DIR);
-            let path = bundled.join(format!("{bundle}.json"));
-            let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            merged = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-            files.push(path);
-        }
-        for file in merged.icons.values_mut() {
-            *file = bundled.join(&*file).to_string_lossy().into_owned();
-        }
-        for (icon, file) in entry.icons {
-            merged.icons.insert(icon, base.join(file).to_string_lossy().into_owned());
-        }
-        merged.icon_size.extend(entry.icon_size);
-        merged.fonts.extend(entry.fonts);
-        for (mode, colors) in entry.colors {
-            merged.colors.entry(mode).or_default().extend(colors);
-        }
-        merge(&mut merged.vars, entry.vars);
-        merge(&mut merged.widgets, entry.widgets);
-        merge(&mut merged.keyboards, entry.keyboards);
-        merge(&mut merged.motion, entry.motion);
-        if !entry.font.is_empty() {
-            return Err(format!("theme.{name}.font: fonts go in the top level 'font'"));
-        }
-
-        let light = merged.colors.remove("light").ok_or_else(|| format!("theme.{name}.colors.light: missing"))?;
-        let dark = merged.colors.remove("dark");
-        if let Some(mode) = merged.colors.keys().next() {
-            return Err(format!("theme.{name}.colors.{mode}: only light and dark exist"));
-        }
+        let ThemeEntry { fonts: chains, icons: files, icon_size, colors: PaletteEntries { light, dark }, widgets: entries, keyboards: layouts, motion: movement } = entry;
         check_palette(&name, &light)?;
         if let Some(dark) = &dark {
             check_palette(&name, dark)?;
@@ -834,85 +669,83 @@ fn merge_themes(definition: &mut Definition, base: &Path, fonts_dir: &Path) -> R
         let mut resolver = Resolver {
             theme: &name,
             symbol: name.to_uppercase(),
-            root: json!({ "vars": merged.vars, "widgets": merged.widgets }),
             colors: &light,
-            icons: &merged.icons,
+            icons: &files,
             styles: BTreeMap::new(),
-            used_vars: BTreeSet::new(),
             used_fonts: BTreeSet::new(),
-            used_keys: BTreeSet::new(),
-            following: Vec::new(),
+            key_gap: entries.get("keyboard").and_then(|k| k.get("gap")).and_then(Value::as_i64).ok_or_else(|| format!("theme.{name}.widgets.keyboard.gap: not an integer"))?,
         };
         let mut widgets = BTreeMap::new();
-        for (widget, fields) in &merged.widgets {
-            let Value::Object(fields) = fields else { return Err(format!("theme.{name}.widgets.{widget}: not an object")) };
+        for (widget, fields) in &entries {
             let mut tokens = BTreeMap::new();
             for (field, value) in fields {
                 tokens.insert(field.clone(), resolver.value(&format!("widgets.{widget}.{field}"), value)?);
             }
             widgets.insert(widget.clone(), tokens);
         }
-        let keys = match merged.keyboards.get(THEME_KEYS) {
-            None => Map::new(),
-            Some(Value::Object(keys)) => keys.clone(),
-            Some(_) => return Err(format!("theme.{name}.keyboards.{THEME_KEYS}: not an object")),
-        };
         for keyboard in THEME_KEYBOARDS {
-            if !merged.keyboards.contains_key(keyboard) {
+            if !layouts.contains_key(keyboard) {
                 return Err(format!("theme.{name}.keyboards.{keyboard}: missing"));
             }
         }
         let mut keyboards = BTreeMap::new();
-        for (keyboard, value) in merged.keyboards.iter().filter(|(keyboard, _)| *keyboard != THEME_KEYS) {
+        for (keyboard, layout) in &layouts {
             if !is_ident(keyboard) {
                 return Err(format!("theme.{name}.keyboards.{keyboard}: not an identifier"));
             }
-            keyboards.insert(keyboard.clone(), resolver.keyboard(&format!("keyboards.{keyboard}"), value, &keys)?);
+            keyboards.insert(keyboard.clone(), resolver.keyboard(&format!("keyboards.{keyboard}"), layout)?);
         }
         let mut motion = BTreeMap::new();
-        for (field, value) in &merged.motion {
+        for (field, value) in &movement {
             motion.insert(field.clone(), resolver.value(&format!("motion.{field}"), value)?);
         }
-        let Resolver { styles, used_vars, used_fonts, used_keys, .. } = resolver;
-        let unused_vars = merged.vars.keys().filter(|var| !used_vars.contains(*var)).cloned().collect();
-        let unused_keys = keys.keys().filter(|key| !used_keys.contains(*key)).cloned().collect();
+        let Resolver { styles, used_fonts, .. } = resolver;
 
+        let mut add_font = |own: String, font: FontEntry| match definition.font.insert(own.clone(), font) {
+            Some(_) => Err(format!("theme.{name}: font.{own} has the name of a font of the theme")),
+            None => Ok(own),
+        };
         let mut fonts = BTreeMap::new();
-        for slot in THEME_FONTS.iter().copied().chain(used_fonts.iter().map(String::as_str)) {
-            let choice = merged.fonts.get(slot).ok_or_else(|| format!("theme.{name}.fonts.{slot}: missing"))?;
+        for slot in THEME_FONTS.iter().copied().chain(used_fonts.iter().map(String::as_str)).collect::<BTreeSet<_>>() {
+            let path = format!("theme.{name}.fonts.{slot}");
+            if !is_ident(slot) {
+                return Err(format!("{path}: not an identifier"));
+            }
             let mut chain = Vec::new();
-            for font in choice.names() {
-                if let Some(bundled_font) = merged.font.get(&font) {
-                    let own = format!("{lower}_{font}");
-                    definition.font.insert(own.clone(), bundled_font.clone());
-                    chain.push(own);
-                } else if definition.font.contains_key(&font) {
-                    chain.push(font);
-                } else {
-                    return Err(format!("theme.{name}.fonts.{slot}: no font {font}"));
-                }
+            for (index, font) in chains.get(slot).ok_or_else(|| format!("{path}: missing"))?.iter().enumerate() {
+                chain.push(match font {
+                    Value::String(font) if names.contains(font) => font.clone(),
+                    Value::String(font) => return Err(format!("{path}: no font {font}")),
+                    own => {
+                        let font = FontEntry::deserialize(own).map_err(|e| format!("{path}: {e}"))?;
+                        let index = if index == 0 { String::new() } else { format!("_{index}") };
+                        add_font(format!("{lower}_{slot}{index}"), font)?
+                    }
+                });
             }
             fonts.insert(slot.to_string(), chain);
         }
 
         for icon in THEME_ICONS {
-            if !merged.icons.contains_key(icon) {
+            if !files.contains_key(icon) {
                 return Err(format!("theme.{name}.icons.{icon}: missing"));
             }
         }
+        if let Some(icon) = icon_size.keys().find(|icon| !files.contains_key(*icon)) {
+            return Err(format!("theme.{name}.icon_size.{icon}: no such icon"));
+        }
         let mut sets: BTreeMap<u16, IconMap> = BTreeMap::new();
         let mut icons = BTreeMap::new();
-        for (icon, file) in &merged.icons {
+        for (icon, file) in &files {
             if !is_ident(icon) {
                 return Err(format!("theme.{name}.icons.{icon}: not an identifier"));
             }
-            let size = merged.icon_size.get(icon).copied().unwrap_or(DEFAULT_ICON_SIZE);
+            let size = icon_size.get(icon).copied().unwrap_or(DEFAULT_ICON_SIZE);
             let symbol = format!("{lower}_{icon}");
             sets.entry(size).or_default().insert(symbol.clone(), file.clone());
             icons.insert(icon.clone(), (format!("{lower}_icons_{size}"), symbol));
         }
         for (size, set) in sets {
-            files.extend(set.values().map(PathBuf::from));
             let font = FontEntry {
                 size,
                 bpp: default_bpp(),
@@ -923,10 +756,10 @@ fn merge_themes(definition: &mut Definition, base: &Path, fonts_dir: &Path) -> R
                 compress: default_compress(),
                 embed: false,
             };
-            definition.font.insert(format!("{lower}_icons_{size}"), font);
+            add_font(format!("{lower}_icons_{size}"), font)?;
         }
 
-        themes.insert(name, Theme { fonts, icons, light, dark, widgets, styles, keyboards, motion, unused_vars, unused_keys });
+        themes.insert(name, Theme { fonts, icons, light, dark, widgets, styles, keyboards, motion });
     }
     if let Some((_, first)) = themes.first_key_value() {
         for (name, theme) in &themes {
@@ -936,7 +769,7 @@ fn merge_themes(definition: &mut Definition, base: &Path, fonts_dir: &Path) -> R
             }
         }
     }
-    Ok((themes, files))
+    Ok(themes)
 }
 
 fn custom_colors(colors: &BTreeMap<String, String>) -> impl Iterator<Item = &String> {
@@ -1039,7 +872,7 @@ fn theme_code(context: &Context, name: &str, theme: &Theme) -> String {
             set.to_uppercase()
         );
     }
-    for (path, style) in &theme.styles {
+    for (style, path) in &theme.styles {
         text += &format!("static {}: devkit_ui::StateStyle = {style};\n", style_symbol(&symbol, path));
     }
     for (keyboard, value) in &theme.keyboards {
@@ -1114,23 +947,23 @@ fn main() -> ExitCode {
 }
 
 fn run(args: &[String]) -> Result<(), String> {
-    const USAGE: &str = "usage: devkit-resgen <inputs|entry|embedded|partition> <definition> <fonts dir> <out> [entry]\n\
+    const USAGE: &str = "usage: devkit-resgen <inputs|entry|embedded|partition> <definition> <bundled> <out> [entry]\n\
+                         <bundled> is the directory with the `fonts` and `themes` that come with the tool.\n\
                          `inputs` comes first, and again when the definition or what it imports changes. `embedded` or\n\
                          `partition` makes the crate, the latter after the entries and with the image of a partition.";
-    let [action, definition, fonts_dir, out, rest @ ..] = args else { return Err(USAGE.into()) };
+    let [action, definition, bundled, out, rest @ ..] = args else { return Err(USAGE.into()) };
     let path = std::path::absolute(definition).map_err(|e| format!("{definition}: {e}"))?;
     let base = path.parent().unwrap_or(&path);
-    let fonts_dir = std::path::absolute(fonts_dir).map_err(|e| format!("{fonts_dir}: {e}"))?;
     let out = Path::new(out);
     let evaluated = out.join(EVALUATED);
     let value = if action == "inputs" {
-        evaluate(&path, &fonts_dir)?
+        evaluate(&path, &std::path::absolute(bundled).map_err(|e| format!("{bundled}: {e}"))?)?
     } else {
         let text = fs::read_to_string(&evaluated).map_err(|e| format!("{}: {e}", evaluated.display()))?;
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", evaluated.display()))?
     };
     let text = value.to_string();
-    let context = Context::new(value, base, &fonts_dir).map_err(|e| format!("{definition}: {e}"))?;
+    let context = Context::new(value, base).map_err(|e| format!("{definition}: {e}"))?;
     match (action.as_str(), rest) {
         ("inputs", []) => {
             write_if_changed(&evaluated, text.as_bytes())?;
@@ -1144,8 +977,7 @@ fn run(args: &[String]) -> Result<(), String> {
 }
 
 /// What the build needs to know: the crates that the generated one uses, the
-/// files each entry is made from, the entries that a partition would hold and
-/// the files of bundled themes.
+/// files each entry is made from and the entries that a partition would hold.
 fn write_inputs(context: &Context, out: &Path) -> Result<(), String> {
     let mut crates = vec!["devkit_gfx"];
     if !context.themes.is_empty() {
@@ -1153,7 +985,7 @@ fn write_inputs(context: &Context, out: &Path) -> Result<(), String> {
     }
     let entries: BTreeMap<&String, Vec<PathBuf>> = context.names().map(|n| (n, context.inputs(n))).collect();
     let movable: Vec<&String> = context.movable().collect();
-    let inputs = json!({ "crates": crates, "entries": entries, "movable": movable, "themes": context.theme_files });
+    let inputs = json!({ "crates": crates, "entries": entries, "movable": movable });
     write_if_changed(out, inputs.to_string().as_bytes())
 }
 
@@ -1188,12 +1020,6 @@ fn crate_code(context: &Context, packed: Option<&Packed>) -> String {
     }
     text += &mount_code(packed);
     for (name, theme) in &context.themes {
-        for var in &theme.unused_vars {
-            eprintln!("warning: theme.{name}.vars.{var}: not used");
-        }
-        for key in &theme.unused_keys {
-            eprintln!("warning: theme.{name}.keyboards.keys.{key}: not used");
-        }
         text += &theme_code(context, name, theme);
     }
     if let Some(theme) = context.themes.values().next() {
