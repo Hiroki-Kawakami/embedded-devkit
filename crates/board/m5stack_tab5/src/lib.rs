@@ -12,17 +12,19 @@ extern crate alloc;
 use alloc::sync::Arc;
 
 pub use board_generic_esp32p4::{init_bootloader, init_early};
-use devkit::device;
 use devkit::device::display::{Display, Size};
 use devkit::device::netif::Netif;
+use devkit::device::sensor::Sensor;
 use devkit::device::touch::{Axis, ChipAxis, Mapping, Touch};
 use devkit::device::wireless::Wireless;
+use devkit::device::{self, Direction, Mount};
 use devkit::executor::{join, sleep};
 use devkit::hal::gpio::OutputPin;
 use devkit::hal::i2c::{Address, Config as I2cConfig, Device, SharedBus};
 use devkit::hal::sdmmc::{Config as SlotConfig, SharedHost, Width};
 use devkit::hal::{self, Error};
 use devkit::time::Duration;
+use driver_bmi270::Bmi270;
 use driver_esp_hosted::EspHosted;
 use driver_gt911::Gt911;
 use driver_ili9881c::Ili9881c;
@@ -49,6 +51,9 @@ const ST7121_VERSION: u8 = 1;
 
 const SCREEN: Size = Size::new(720, 1280);
 const PPI: u16 = 294;
+const SCREEN_MOUNT: Mount = Mount::new(Direction::Right, Direction::Down, Direction::Back);
+const IMU_MOUNT: Mount = Mount::new(Direction::Left, Direction::Up, Direction::Back);
+const IMU_FREQUENCY_HZ: u32 = 400_000;
 const PHY_LDO: usize = 3;
 const PHY_MILLIVOLTS: u32 = 2500;
 const BACKLIGHT: PwmConfig = PwmConfig { pin: 22, frequency_hz: 5000, bits: 12 };
@@ -79,6 +84,9 @@ pub async fn init() {
     };
     if let Err(error) = wireless() {
         devkit::error!("wireless: {error:?}");
+    }
+    if let Err(error) = imu(&bus).await {
+        devkit::error!("IMU: {error:?}");
     }
     let (display, lcd) = match display(&bus, &expander).await {
         Ok(display) => display,
@@ -128,7 +136,7 @@ async fn display(bus: &Bus, expander: &Arc<Pi4ioe<I2c>>) -> hal::Result<(Display
     reset?;
     let (dsi, brightness) = host?;
     fn register(dsi: Dsi, panel: impl Panel, brightness: PwmBrightness<Pwm>) -> Display {
-        Display::register(MipiDsiDisplay::new(dsi, panel).with_brightness(brightness))
+        Display::register(MipiDsiDisplay::new(dsi, panel).with_brightness(brightness).with_mount(SCREEN_MOUNT))
     }
     if let Some(version) = st712x_version(bus).await {
         if version == ST7121_VERSION {
@@ -146,6 +154,12 @@ async fn display(bus: &Bus, expander: &Arc<Pi4ioe<I2c>>) -> hal::Result<(Display
 
 fn device(bus: &Bus, address: Address, frequency_hz: u32) -> Device<I2c> {
     Device::new(bus.clone(), I2cConfig { address, frequency_hz })
+}
+
+async fn imu(bus: &Bus) -> device::Result<()> {
+    let device = device(bus, driver_bmi270::ADDRESS_LOW, IMU_FREQUENCY_HZ);
+    Sensor::register(Bmi270::new(device, Some(IMU_MOUNT)).await?)?;
+    Ok(())
 }
 
 async fn touch(bus: &Bus, lcd: Lcd, display: &Display) -> device::Result<()> {

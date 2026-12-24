@@ -11,6 +11,7 @@ by which driver or how many there are.
 | `serial` | ports that send bytes, such as UARTs and USB serial ports |
 | `display` | screens that show layers of pixels from buffers in memory |
 | `touch` | touch panels and pads, which report where fingers are |
+| `sensor` | sensors, which report what they measure, such as acceleration and temperature |
 | `netif` | network interfaces, which send and receive frames |
 | `wireless` | radio modules and chips, with the wireless protocols that each has |
 
@@ -47,6 +48,22 @@ before the board registers devices, and panics if it fails. A
 driver's `run`, if it has one, runs there for as long as the device is
 registered: the device owns what the driver does in the background. `spawn`
 runs other futures there.
+
+## Mounts
+
+How a device is on the body of the board is a `Mount` in its `Info`: where its X,
+Y and Z point, each a `Direction` of the body, as seen by who looks at the front
+of the board held the way that it normally is. Which way that is, the board's
+README tells. Displays and sensors have one, `None` if it is not known, as of
+what is plugged in; that of a touch panel on a display is the display's.
+
+```rust
+const MOUNT: Mount = Mount::new(Direction::Left, Direction::Up, Direction::Back);
+```
+
+The axes have to be at right angles, and may be left-handed. Devices report in
+their own axes; `to_body` and `to_device` turn a vector, so that a vector goes
+from one device to another by way of the body.
 
 ## LEDs
 
@@ -135,7 +152,8 @@ the display reads past the CPU's caches. `Info` has the size of the screen, its
 pixels per inch, and of each layer the formats it shows (`Formats`), whether it
 may be smaller than the screen and placed anywhere on it (`placement`), and
 whether it may let those below show through (`alpha`). The screen is not turned
-here; what turns the picture is above the device.
+here; what turns the picture is above the device. Its [`mount`](#mounts) has X to
+the right of the picture as it is, Y to its bottom and Z into the screen.
 
 ```rust
 let display = Display::first().unwrap();
@@ -263,6 +281,47 @@ A driver has `info` and `run`, which reads the chip and reports each sample with
 `Samples::emit`, with the time it was read. When it reads is up to the driver,
 as its chip tells of new samples, and how it learns of them, by an interrupt or
 by polling, is the driver's type.
+
+## Sensors
+
+A sensor measures one or more `Kind`s of quantity, which its `Info` lists, and
+reports `Sample`s of all of them at a time. Kinds with axes are one for each, as
+`AccelerationX`, by the axes of the chip.
+
+```rust
+let subscription = Sensor::subscribe(
+    sensor::has([Kind::AccelerationX, Kind::AccelerationY, Kind::AccelerationZ]),
+    Request { period: Duration::from_millis(100), ranges: &[(Kind::AccelerationX, 4.0)] },
+    |sample| { /* sample.get(Kind::AccelerationX), on the drivers' thread */ },
+);
+```
+
+`subscribe` takes the devices whose `Info` its first argument is true for, also
+those registered later, and calls the callback as `Input::subscribe` does. What
+sensors measure is corrected as the chip needs, but not filtered, combined or
+turned: that is up to who uses it.
+
+- **Values** are integers, which `get` gives, `None` if the kind is not measured
+  or not valid. The unit is the kind's, and the `Channel` of a kind has the
+  `scale` to multiply a value by, which `measure` does, and the `range` of
+  values. Both may change with the settings, so they come with each sample.
+- **Requests.** A `Request` has the longest period between samples and how far
+  kinds have to reach. A sensor takes the shortest period and the widest ranges of its
+  subscriptions, or the nearest it can, so samples may come more often than asked
+  for. `settings()` tells what it took.
+- **Rest.** A sensor without subscriptions rests, and `settings()` is `None`.
+- **`mount`**, in `Info`, tells where the axes of the chip [point](#mounts).
+
+`register` returns `InvalidArgument` for no kinds, or one twice.
+
+### Drivers
+
+A driver has `info` and `run`, which gets `Samples`: `wanted` waits until there
+are subscriptions and returns their `Demand`, and `changed` waits until it is
+another. The driver tells what it took, or that it rests, with `set`, and reports
+each sample with `emit`, with the time it was measured. A chip with a queue of
+samples is one `emit` for each. What it measures at different times is a device
+of its own.
 
 ## Network interfaces
 

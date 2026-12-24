@@ -14,7 +14,7 @@ That of [`generic_esp32p4`](../generic_esp32p4/README.md#console).
 
 | | |
 |---|---|
-| GPIO31, GPIO32 | SDA and SCL of the I2C bus of the IO expanders (0x43 and 0x44), the touch controller and other devices |
+| GPIO31, GPIO32 | SDA and SCL of the I2C bus of the IO expanders (0x43 and 0x44), the touch controller, the IMU and other devices |
 | GPIO22 | the backlight, by PWM |
 | GPIO23 | the interrupt of the touch controller |
 | GPIO24, GPIO25 | USB |
@@ -38,7 +38,10 @@ The other pins are inputs.
 
 `init` moves the console to a [device](../../devkit/docs/device.md), sets up the
 IO expanders, resets the LCD and the touch panel, and registers the display, the
-touch panel and the Wi-Fi of the ESP32-C6 with its station's network interface.
+touch panel, the IMU and the Wi-Fi of the ESP32-C6 with its station's network
+interface.
+
+The body is upright in portrait, as the LCD's picture is before it is turned.
 
 The ESP32-C6 is [`driver_esp_hosted`](../../driver/device/esp_hosted/README.md),
 on four data lines at 40 MHz with the internal pull-ups. The second IO expander
@@ -66,3 +69,6 @@ touch of [`driver_st712x`](../../driver/device/st712x/README.md), read when its
 interrupt on GPIO23, pulled up, signals. Both report 720x1280 and cover the
 screen as it is: X and Y of the chip are those of the display, from 0 to 720
 and to 1280.
+
+The IMU is [`driver_bmi270`](../../driver/device/bmi270/README.md) at 0x68, at
+400 kHz. Its X points left on the body, its Y up and its Z back.

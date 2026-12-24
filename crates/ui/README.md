@@ -428,6 +428,24 @@ input.set_rotation(Rotation::R90);
   they lift, flings stop, and an `ExternalSurface` is asked to write again, with
   `frame.rotation` and `frame.area` new from the next frame.
 
+`AutoRotation`, a plugin, turns the UI as the display is held, once it is held so
+for 0.3 seconds. While it lies flat, the turn stays.
+
+```rust
+let rotation = AutoRotation::new();
+config.plugins.push(Box::new(rotation.clone()));
+rotation.set_locked(true);
+```
+
+- It takes the first [accelerometer](../devkit/docs/device.md#sensors) that
+  reports. The accelerometer and the display have to tell how they are on the
+  [body](../devkit/docs/device.md#mounts); without, there is a warning, and the UI
+  does not turn.
+- `set_locked` keeps the turn as it is, and leaves the sensor to rest. The turn and
+  the lock are kept across restarts.
+- `set_rotation` turns the UI, as `Input::set_rotation` does, and remembers the
+  turn. It stays until the display is held another way.
+
 ## Plugins
 
 `AppConfig::plugins` adds behaviour the app does not otherwise see. `init` runs
@@ -442,7 +460,8 @@ config.plugins.push(Box::new(SavedColorMode::new()));
 - `Store` keeps small settings by [`devkit_nvs`](../nvs/README.md), in the first
   partition of type `nvs` or the one that `AppConfig::nvs_partition` names, and
   there in the namespace of `AppConfig::nvs_namespace`, `devkit_ui` by default.
-  `SavedColorMode` uses the key `color_mode`.
+  `SavedColorMode` uses the key `color_mode`, `AutoRotation` the keys `rotation`
+  and `locked`.
 - Without such a partition nothing is kept, and the UI works all the same. One
   that holds something else is not erased: there is an error log, and nothing is
   kept until it is formatted.

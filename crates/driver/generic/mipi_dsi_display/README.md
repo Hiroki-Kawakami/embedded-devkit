@@ -12,7 +12,8 @@ Display::register(display);
 A driver of a panel implements `Panel`: its size, pixels per inch and formats,
 the link and timing for a format, and `init`, which sets the panel up over the
 link after a reset, for a format. Brightness is `Unsupported` unless
-`with_brightness` gives a `Brightness`.
+`with_brightness` gives a `Brightness`. `with_mount` tells how the panel is on
+the body of the board.
 
 - **Buffers** are rows without gaps, aligned to 64 bytes, of a multiple of 8
   bytes, from memory that is `DMA`.

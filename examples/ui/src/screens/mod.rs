@@ -19,7 +19,7 @@ mod transitions;
 mod video;
 
 pub use home::Home;
-pub use settings::set_input;
+pub use settings::{set_input, set_rotation};
 pub use status_bar::{StatusBar, StatusMsg};
 
 static CAPTION: FontChain = FontChain::new(&[&resources::CAPTION_20, &resources::JP_20]);

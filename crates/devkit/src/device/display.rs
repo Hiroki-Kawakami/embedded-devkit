@@ -17,7 +17,7 @@ use core::ptr::NonNull;
 use core::task::Poll;
 
 use super::registry::{self, Cast, Entry, Task};
-use super::{Device, DeviceClass, Error, Result};
+use super::{Device, DeviceClass, Error, Mount, Result};
 use crate::cache;
 use crate::heap::Caps;
 use crate::sync::{Mutex, MutexGuard};
@@ -132,6 +132,10 @@ pub struct Info {
     pub ppi: u16,
     /// From the bottom one up. There is at least one.
     pub layers: Vec<LayerInfo>,
+    /// Where the right (X) and the bottom (Y) of the picture before it is
+    /// turned, and the way into the screen (Z), point. `None` if that is not
+    /// known, as of a screen that is not part of the board.
+    pub mount: Option<Mount>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

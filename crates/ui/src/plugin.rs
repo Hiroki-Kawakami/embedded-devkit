@@ -5,6 +5,7 @@
 
 use alloc::sync::Arc;
 
+use devkit::device::display::Display;
 use devkit::executor::{block_on, timeout};
 use devkit::sync::Signal;
 use devkit::time::Duration;
@@ -61,9 +62,15 @@ impl PluginInit<'_> {
 pub struct PluginContext {
     pub(crate) store: Store,
     pub(crate) input: Input,
+    pub(crate) display: Display,
 }
 
 impl PluginContext {
+    /// The one that shows the UI.
+    pub fn display(&self) -> &Display {
+        &self.display
+    }
+
     pub fn store(&self) -> &Store {
         &self.store
     }

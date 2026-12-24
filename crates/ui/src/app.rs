@@ -444,7 +444,7 @@ impl<C: Screen> AppState<C> {
             Touch::subscribe(move |info| info.display.is_some_and(|m| m.display == id), move |sample| shared.touched(sample))
         };
         let area = presenter.area();
-        let context = PluginContext { store, input: Input { shared: shared.clone() } };
+        let context = PluginContext { store, input: Input { shared: shared.clone() }, display: display.clone() };
         let mut app = Box::new(Self {
             shared,
             receiver,

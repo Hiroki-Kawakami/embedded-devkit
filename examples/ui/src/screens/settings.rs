@@ -3,26 +3,27 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use core::sync::atomic::{AtomicUsize, Ordering};
-
 use devkit::sync::OnceLock;
 use devkit_ui::widgets::{
     DropdownMenu, dropdown, segmented, slider, slider_value, switch, table, table_chevron, table_header, table_label, table_row,
     table_section, table_value, top_bar,
 };
-use devkit_ui::{Align, ColorMode, Component, Cx, Drag, Element, Input, Insets, Rotation, Screen, Ui, id};
+use devkit_ui::{Align, AutoRotation, ColorMode, Component, Cx, Drag, Element, Input, Insets, Rotation, Screen, Ui, id};
 use resources::{colors, icons};
 
 use super::icon;
 
 static INPUT: OnceLock<Input> = OnceLock::new();
-/// Which of `ROTATIONS` was asked for last.
-static ROTATION: AtomicUsize = AtomicUsize::new(0);
+static ROTATION: OnceLock<AutoRotation> = OnceLock::new();
 
 const ROTATIONS: [Rotation; 4] = [Rotation::R0, Rotation::R90, Rotation::R180, Rotation::R270];
 
 pub fn set_input(input: Input) {
     let _ = INPUT.set(input);
+}
+
+pub fn set_rotation(rotation: AutoRotation) {
+    let _ = ROTATION.set(rotation);
 }
 
 #[derive(Clone, Copy)]
@@ -33,6 +34,7 @@ pub enum SettingsMsg {
     ColorBits(usize),
     Dark(bool),
     Rotation(usize),
+    RotationLock,
     Volume(u8),
     Equalizer(bool),
     OpenOutput,
@@ -76,8 +78,13 @@ impl Component for Settings {
                 }
             }
             SettingsMsg::Rotation(index) => {
-                if INPUT.get().is_some_and(|input| input.set_rotation(ROTATIONS[index])) {
-                    ROTATION.store(index, Ordering::Relaxed);
+                if let Some(rotation) = ROTATION.get() {
+                    rotation.set_rotation(ROTATIONS[index]);
+                }
+            }
+            SettingsMsg::RotationLock => {
+                if let Some(rotation) = ROTATION.get() {
+                    rotation.set_locked(!rotation.locked());
                 }
             }
             SettingsMsg::Volume(value) => self.volume = value,
@@ -96,6 +103,8 @@ impl Component for Settings {
         let c = ui.colors();
         let percent = |value: u8| u32::from(value) * 100 / 255;
         let dark = ui.color_mode() == ColorMode::Dark;
+        let rotation = ROTATION.get().map(AutoRotation::rotation);
+        let turn = ROTATIONS.iter().position(|&r| Some(r) == rotation).unwrap_or(0);
         let turns = [("0°", 0), ("90°", 1), ("180°", 2), ("270°", 3)].map(|(name, index)| (name, SettingsMsg::Rotation(index)));
         ui.column([
             top_bar(ui, Some(SettingsMsg::Back), "Settings", ui.empty()).scroll_border(id!("content")),
@@ -110,7 +119,8 @@ impl Component for Settings {
                             slider_row(ui, "Brightness", ui.format(format_args!("{}%", percent(self.brightness))), self.brightness, |d| SettingsMsg::Brightness(slider_value(d))).id(id!("brightness")),
                             table_row(ui, [table_label(ui, "Color Mode"), segmented(ui, &[("16-bit", SettingsMsg::ColorBits(0)), ("24-bit", SettingsMsg::ColorBits(1))], self.color_bits)]),
                             table_row(ui, [table_label(ui, "Dark Mode"), switch(ui, dark, SettingsMsg::Dark(!dark)).id(id!("dark"))]),
-                            table_row(ui, [table_label(ui, "Rotation"), segmented(ui, &turns, ROTATION.load(Ordering::Relaxed)).id(id!("rotation"))]),
+                            table_row(ui, [table_label(ui, "Rotation"), segmented(ui, &turns, turn).id(id!("rotation"))]),
+                            table_row(ui, [table_label(ui, "Rotation Lock"), switch(ui, ROTATION.get().is_some_and(AutoRotation::locked), SettingsMsg::RotationLock).id(id!("rotation-lock"))]),
                         ],
                     ),
                     table_header(ui, "AUDIO"),

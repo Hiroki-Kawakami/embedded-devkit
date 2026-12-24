@@ -16,7 +16,7 @@ use core::future::Future;
 use devkit::device::display::{
     Brightness, Driver, Format, Formats, Info, LayerConfig, LayerInfo, Layout, Scanout, Size,
 };
-use devkit::device::{Error, Result};
+use devkit::device::{Error, Mount, Result};
 use devkit::hal::mipi_dsi::{self, Host, Link, Scanout as _, Timing, Video};
 use devkit::heap::Caps;
 use devkit::sync::{Mutex, Spinlock};
@@ -75,7 +75,7 @@ impl<H: Host, P: Panel> MipiDsiDisplay<H, P> {
     pub fn new(host: H, panel: P) -> Self {
         let layer = LayerInfo { formats: panel.formats(), placement: false, alpha: false };
         Self {
-            info: Info { size: panel.size(), ppi: panel.ppi(), layers: vec![layer] },
+            info: Info { size: panel.size(), ppi: panel.ppi(), layers: vec![layer], mount: None },
             panel,
             brightness: NoBrightness,
             level: Spinlock::new(None),
@@ -95,6 +95,11 @@ impl<H: Host, P: Panel, B> MipiDsiDisplay<H, P, B> {
             state: self.state,
             scanout: self.scanout,
         }
+    }
+
+    pub fn with_mount(mut self, mount: Mount) -> Self {
+        self.info.mount = Some(mount);
+        self
     }
 }
 

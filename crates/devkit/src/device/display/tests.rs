@@ -100,7 +100,7 @@ const PLACED: LayerInfo = LayerInfo { formats: Formats::of(&[Format::Argb8888]),
 fn display(layers: &[LayerInfo]) -> (Display, Arc<StdMutex<Vec<Call>>>) {
     crate::device::started();
     let calls = Arc::default();
-    let info = Info { size: SCREEN, ppi: 100, layers: layers.to_vec() };
+    let info = Info { size: SCREEN, ppi: 100, layers: layers.to_vec(), mount: None };
     (Display::register(Fake { info, calls: Arc::clone(&calls), addresses: StdMutex::default(), polls: 2 }), calls)
 }
 
