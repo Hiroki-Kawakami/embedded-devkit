@@ -39,31 +39,6 @@ impl Aclint {
         Self { clock, harts, timers: Mutex::new(timers), changed: Condvar::new() }
     }
 
-    /// Interrupts harts as their timers fall due, until `stop`.
-    pub fn run(&self) {
-        let mut timers = self.timers.lock().unwrap();
-        while !timers.stop {
-            let now = self.clock.now();
-            for (hart, &compare) in self.harts.iter().zip(&timers.compare) {
-                if compare <= now {
-                    hart.set(TIMER, true);
-                }
-            }
-            let wake = timers.compare.iter().copied().filter(|&c| c > now).min().unwrap_or(u64::MAX);
-            timers.wake = wake;
-            timers = if wake == u64::MAX {
-                self.changed.wait(timers).unwrap()
-            } else {
-                self.changed.wait_timeout(timers, Duration::from_micros(wake - now)).unwrap().0
-            };
-        }
-    }
-
-    pub fn stop(&self) {
-        self.timers.lock().unwrap().stop = true;
-        self.changed.notify_all();
-    }
-
     fn set_compare(&self, hart: usize, high: bool, value: u32) {
         let mut timers = self.timers.lock().unwrap();
         let compare = &mut timers.compare[hart];
@@ -106,5 +81,30 @@ impl Device for Aclint {
             self.harts.get((offset - MSIP) as usize / 4)?.set(SOFTWARE, value & 1 != 0);
         }
         Some(())
+    }
+
+    /// Interrupts harts as their timers fall due.
+    fn run(&self) {
+        let mut timers = self.timers.lock().unwrap();
+        while !timers.stop {
+            let now = self.clock.now();
+            for (hart, &compare) in self.harts.iter().zip(&timers.compare) {
+                if compare <= now {
+                    hart.set(TIMER, true);
+                }
+            }
+            let wake = timers.compare.iter().copied().filter(|&c| c > now).min().unwrap_or(u64::MAX);
+            timers.wake = wake;
+            timers = if wake == u64::MAX {
+                self.changed.wait(timers).unwrap()
+            } else {
+                self.changed.wait_timeout(timers, Duration::from_micros(wake - now)).unwrap().0
+            };
+        }
+    }
+
+    fn stop(&self) {
+        self.timers.lock().unwrap().stop = true;
+        self.changed.notify_all();
     }
 }

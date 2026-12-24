@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use crate::bus::{Device, Line};
 use crate::memory::Memory;
+use crate::part::{Board, Part};
 use crate::pixels::Format;
 use crate::protocol::{
     BLIT_A8, BLIT_ALPHA_FIXED, BLIT_ALPHA_INVERT, BLIT_ALPHA_KEEP, BLIT_ALPHA_SCALE, BLIT_ARGB8888, BLIT_BGR888,
@@ -33,39 +34,24 @@ struct State {
     stop: bool,
 }
 
-pub struct Blitter {
+pub struct Blitter;
+
+impl Part for Blitter {
+    fn start(&self, board: Board) -> Result<Arc<dyn Device>, String> {
+        Ok(Arc::new(Engine::new(board.memory, board.line)))
+    }
+}
+
+struct Engine {
     memory: Arc<Memory>,
     line: Box<dyn Line>,
     state: Mutex<State>,
     changed: Condvar,
 }
 
-impl Blitter {
-    pub fn new(memory: Arc<Memory>, line: Box<dyn Line>) -> Self {
+impl Engine {
+    fn new(memory: Arc<Memory>, line: Box<dyn Line>) -> Self {
         Self { memory, line, state: Mutex::default(), changed: Condvar::new() }
-    }
-
-    /// Carries out what is queued, until `stop`.
-    pub fn run(&self) {
-        let mut state = self.state.lock().unwrap();
-        while !state.stop {
-            let Some(address) = state.queue.pop_front() else {
-                state = self.changed.wait(state).unwrap();
-                continue;
-            };
-            drop(state);
-            let status = if self.execute(address).is_some() { BLIT_OK } else { BLIT_FAILED };
-            // `write` has checked that it is in memory.
-            let _ = self.memory.write(address + STATUS, &status.to_le_bytes());
-            state = self.state.lock().unwrap();
-            state.done.push_back(address);
-            self.line.set(true);
-        }
-    }
-
-    pub fn stop(&self) {
-        self.state.lock().unwrap().stop = true;
-        self.changed.notify_all();
     }
 
     fn execute(&self, address: u32) -> Option<()> {
@@ -146,7 +132,7 @@ impl Blitter {
     }
 }
 
-impl Device for Blitter {
+impl Device for Engine {
     fn read(&self, offset: u32) -> Option<u32> {
         if offset != DONE {
             return None;
@@ -167,6 +153,29 @@ impl Device for Blitter {
         self.state.lock().unwrap().queue.push_back(value);
         self.changed.notify_all();
         Some(())
+    }
+
+    /// Carries out what is queued.
+    fn run(&self) {
+        let mut state = self.state.lock().unwrap();
+        while !state.stop {
+            let Some(address) = state.queue.pop_front() else {
+                state = self.changed.wait(state).unwrap();
+                continue;
+            };
+            drop(state);
+            let status = if self.execute(address).is_some() { BLIT_OK } else { BLIT_FAILED };
+            // `write` has checked that it is in memory.
+            let _ = self.memory.write(address + STATUS, &status.to_le_bytes());
+            state = self.state.lock().unwrap();
+            state.done.push_back(address);
+            self.line.set(true);
+        }
+    }
+
+    fn stop(&self) {
+        self.state.lock().unwrap().stop = true;
+        self.changed.notify_all();
     }
 }
 
@@ -333,7 +342,7 @@ mod tests {
         write_words(&memory, TARGET, target);
         write_words(&memory, BLIT, unsafe { &*(&raw const blit).cast::<[u32; WORDS]>() });
         let on = Arc::new(AtomicBool::new(false));
-        let blitter = Blitter::new(memory.clone(), Box::new(TestLine(on.clone())));
+        let blitter = Engine::new(memory.clone(), Box::new(TestLine(on.clone())));
         std::thread::scope(|scope| {
             scope.spawn(|| blitter.run());
             blitter.write(SUBMIT, BLIT).unwrap();

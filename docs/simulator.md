@@ -52,7 +52,36 @@ effect before `fence.i`. The PMP's permission to execute is only checked as
 instructions are decoded. `mcycle` counts nanoseconds of real time, and there is no
 `minstret`.
 
-An exception without a handler ends the simulator with an error.
+An exception without a handler ends the program with an error.
+
+## The file
+
+`devkit build` writes `target/image/<target>/<profile>/app.sim`, which has all
+that the simulator needs: the harts and memories of the target, the partition
+table, the images of data partitions and the ELF. It runs elsewhere, too:
+
+```sh
+devkit-simulator app.sim
+```
+
+It is a text of lines up to an empty one, then the data that the lines tell the
+sizes of, in their order:
+
+```
+devkit-simulator 1
+isa rv32imafc
+cores 2
+ram 0x80000000 0xa0000
+flash 0x40000000 0x1000000
+table 0x0 0x1000 48
+data 0x200000 0x10000 5120
+elf 1843200
+```
+
+`ram` and `flash` have an address and a size, and there can be several `ram`.
+`table`, the partition table, and `data` have an offset in the flash, the size of
+what they replace there, and that of their data. The file is replaced at once,
+and only if it changes.
 
 ## Start
 
@@ -60,22 +89,23 @@ There is no bootloader. The simulator copies the segments of the ELF to where
 they are loaded, also to the flash, and starts hart 0 at the entry point. A reset
 does all of this again.
 
-The flash is the file `target/devkit/<target>/flash.bin`. The runner writes the
-partition table and the images of data partitions to it. The rest stays as
-the program left it, such as an `nvs` partition, unless the partitions change,
-which erases all of it. Deleting the file does as well.
+As a file is loaded, its partition table and images are written to the flash. The
+rest stays as the program left it, such as an `nvs` partition, unless the table
+or the size of the flash changes, which erases all of it. A reset leaves the flash
+as it is.
+
+`devkit run` keeps the contents in `target/devkit/<target>/flash.bin`. Deleting the
+file erases the flash. Only one simulator at a time can use it.
 
 ## Options
 
-The runner passes on what follows `--`, and sets the others from the target.
+The runner passes on what follows `--`, and sets `--flash`.
 
 | option | |
 |---|---|
+| `--flash PATH` | keeps the contents of the flash in this file; without it, the flash is erased at first |
 | `--control PATH` | makes a Unix socket there, which takes [commands](#control) |
 | `--timeout SECONDS` | stops after this time, with exit status 124 |
-| `--isa`, `--cores` | the extensions and number of harts |
-| `--ram ADDRESS:SIZE` | a memory |
-| `--flash ADDRESS:SIZE:FILE` | the flash, and the file that keeps its contents |
 
 A program goes on until it calls `soc_sim::system::exit`, whose argument is the exit
 status, also after a panic.
@@ -87,33 +117,53 @@ touch panel, over a socket that stays across resets:
 
 ```sh
 devkit run sim -- --control /tmp/sim.sock
-echo "touch 360 400" | nc -U /tmp/sim.sock
+echo "down 360 400" | nc -U /tmp/sim.sock
 ```
 
 Each line is a command, answered by a line: `ok`, or `error: ` and why.
 
 | command | |
 |---|---|
-| `touch X Y [X Y]...` | the fingers that touch the panel from now on, in its coordinates; a finger is the same one as long as it has the same place in the list |
-| `release` | no finger touches any more |
-| `screenshot PATH` | writes what the display shows as a PNG file, and answers its size and brightness, which the picture leaves out |
-| `reset` | starts the program again |
+| `down X Y [ID]` | a finger touches the panel here, in its coordinates; `ID` tells it from others, and is 0 if left out |
+| `move X Y [ID]` | the finger is here now; the same as `down` |
+| `up [ID]` | it does not touch any more |
+| `capture PATH` | writes what the display shows as a PNG file, and answers its size and brightness, which the picture leaves out |
+| `reset` | starts the program again, and answers once it has started |
 | `quit` | ends the simulator, with exit status 0 |
+| `help` | lists the commands |
 
-A tap is `touch` and `release`, a drag several `touch` with some time in between.
-The program gets each of them, also if it is late. A relative `PATH` is from
-where the simulator was started. Programs that draw in the buffer that is shown
-may be half done in a screenshot, as they are on a display.
+A tap is `down` and `up`, a drag several `move` with some time in between. The
+program gets each of them, also if it is late. A reset lifts all fingers. A
+relative `PATH` is from where the simulator was started. Programs that draw in the
+buffer that is shown may be half done in a picture, as they are on a display.
 
-`devkit_simulator::machine::Panel` has the same for programs that use the simulator
-as a library.
+## As a library
+
+`devkit_simulator::session::Session` is what lasts: it runs machine after
+machine, across resets and other files, on a thread of its own.
+
+| | |
+|---|---|
+| `load(file)` | ends the program and starts that of the file; if the file cannot be read, the program goes on |
+| `reset()` | starts the program again as it was loaded, also one that is over |
+| `quit()` | ends the session |
+| `state()`, `wait(timeout)` | whether the program runs, or how it ended |
+| `execute(line)` | carries out a [command](#control) |
+| `devices()` | the devices that have more than commands, such as `display.screen()` and `touch.down(..)` |
 
 ## Devices
 
 A device has a window of registers in the address space, and may have an interrupt
-line. It takes large data by its address in memory. In the simulator, a device is a
-`Device` in `src/devices/`, a file for each. It raises and lowers its `Line`
-without knowing what that leads to.
+line. It takes large data by its address in memory. In the simulator, each is a
+file in `src/devices/`, of two sides:
+
+| | lasts | |
+|---|---|---|
+| `Device` | until a reset | the registers; raises and lowers its `Line` without knowing what that leads to, and may `run` on a thread of its own |
+| `Part` | as long as the session | makes the `Device` for each start; has the state that a reset leaves as it is, what the device uses of the host, and commands |
+
+`Devices::new` lists them, with their addresses and interrupts. Nothing else has
+to change for a new one.
 
 The registers of a device are defined once, as constants in a `protocol.rs` that
 depends on nothing: that of the [SoC](../crates/soc/sim/src/protocol.rs), or of

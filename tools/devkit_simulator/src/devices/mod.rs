@@ -6,6 +6,12 @@
  * boards, whose registers their drivers have.
  */
 
+use std::fs::File;
+use std::sync::Arc;
+
+use crate::part::{Part, Slot};
+use crate::protocol::{BLITTER, BLITTER_INTERRUPT, CONSOLE, FLASH, RANDOM};
+
 mod blitter;
 mod console;
 mod display;
@@ -13,7 +19,6 @@ mod display;
 pub mod display_protocol;
 mod flash;
 mod random;
-mod system;
 mod touch;
 #[path = "../../../../crates/driver/sim/touch/src/protocol.rs"]
 pub mod touch_protocol;
@@ -21,7 +26,36 @@ pub mod touch_protocol;
 pub use blitter::Blitter;
 pub use console::{Console, Output};
 pub use display::{Display, Screen};
-pub use flash::{Flash, FlashFile};
+pub use flash::Flash;
 pub use random::Random;
-pub use system::{Control, Exit, System};
-pub use touch::{Finger, Touch};
+pub use touch::Touch;
+
+/// All of them, and those that have more for their user than commands.
+pub struct Devices {
+    pub flash: Arc<Flash>,
+    pub display: Arc<Display>,
+    pub touch: Arc<Touch>,
+    slots: Vec<Slot>,
+}
+
+impl Devices {
+    pub fn new(output: Output, flash: Option<File>) -> Result<Self, String> {
+        let flash = Arc::new(Flash::new(flash));
+        let display = Arc::new(Display::default());
+        let touch = Arc::new(Touch::default());
+        let slot = |address, interrupt, part: Arc<dyn Part>| Slot { address, interrupt, part };
+        let slots = vec![
+            slot(CONSOLE, None, Arc::new(Console::new(output))),
+            slot(RANDOM, None, Arc::new(Random::new()?)),
+            slot(FLASH, None, flash.clone()),
+            slot(BLITTER, Some(BLITTER_INTERRUPT), Arc::new(Blitter)),
+            slot(display_protocol::ADDRESS, Some(display_protocol::INTERRUPT), display.clone()),
+            slot(touch_protocol::ADDRESS, Some(touch_protocol::INTERRUPT), touch.clone()),
+        ];
+        Ok(Self { flash, display, touch, slots })
+    }
+
+    pub fn slots(&self) -> &[Slot] {
+        &self.slots
+    }
+}

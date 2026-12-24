@@ -12,7 +12,9 @@ use super::display_protocol as protocol;
 use crate::bus::{Device, Line};
 use crate::clock::Clock;
 use crate::memory::Memory;
+use crate::part::{Board, Command, Part};
 use crate::pixels::Format;
+use crate::png;
 
 const WIDTH: u32 = protocol::WIDTH as u32;
 const HEIGHT: u32 = protocol::HEIGHT as u32;
@@ -75,7 +77,45 @@ struct State {
     stop: bool,
 }
 
+#[derive(Default)]
 pub struct Display {
+    /// That of the last machine, which goes on to show what it did.
+    panel: Mutex<Option<Arc<Panel>>>,
+}
+
+impl Display {
+    /// `None` while it is off. No frame starts meanwhile, so that a program that
+    /// draws only in buffers that are not shown does not change it.
+    pub fn screen(&self) -> Option<Screen> {
+        let panel = self.panel.lock().unwrap().clone();
+        panel?.screen()
+    }
+}
+
+impl Part for Display {
+    fn start(&self, board: Board) -> Result<Arc<dyn Device>, String> {
+        let panel = Arc::new(Panel::new(board));
+        *self.panel.lock().unwrap() = Some(panel.clone());
+        Ok(panel)
+    }
+
+    fn commands(&self) -> &'static [Command] {
+        &[Command { name: "capture", usage: "PATH" }]
+    }
+
+    fn execute(&self, command: &str, args: &[&str]) -> Result<String, String> {
+        if args.is_empty() {
+            return Err(format!("{command} needs the PATH of the file to write"));
+        }
+        let path = args.join(" ");
+        let screen = self.screen().ok_or("the screen is off")?;
+        let file = png::encode(screen.width, screen.height, &screen.pixels);
+        std::fs::write(&path, file).map_err(|e| format!("{path}: {e}"))?;
+        Ok(format!("{}x{}, brightness {}", screen.width, screen.height, screen.brightness))
+    }
+}
+
+struct Panel {
     memory: Arc<Memory>,
     clock: Arc<Clock>,
     line: Box<dyn Line>,
@@ -83,36 +123,13 @@ pub struct Display {
     changed: Condvar,
 }
 
-impl Display {
-    pub fn new(memory: Arc<Memory>, clock: Arc<Clock>, line: Box<dyn Line>) -> Self {
+impl Panel {
+    fn new(board: Board) -> Self {
+        let Board { memory, clock, line } = board;
         Self { memory, clock, line, state: Mutex::default(), changed: Condvar::new() }
     }
 
-    /// Starts frame after frame while the screen is on, until `stop`.
-    pub fn run(&self) {
-        let mut state = self.state.lock().unwrap();
-        while !state.stop {
-            let now = self.clock.now();
-            state = if state.shown.is_none() {
-                self.changed.wait(state).unwrap()
-            } else if now < state.due {
-                let left = Duration::from_micros(state.due - now);
-                self.changed.wait_timeout(state, left).unwrap().0
-            } else {
-                self.start_frame(&mut state, now);
-                state
-            };
-        }
-    }
-
-    pub fn stop(&self) {
-        self.state.lock().unwrap().stop = true;
-        self.changed.notify_all();
-    }
-
-    /// `None` while it is off. No frame starts meanwhile, so that a program that
-    /// draws only in buffers that are not shown does not change it.
-    pub fn screen(&self) -> Option<Screen> {
+    fn screen(&self) -> Option<Screen> {
         let state = self.state.lock().unwrap();
         let frame = state.shown?;
         let mut words = Vec::with_capacity(frame.width as usize * frame.height as usize);
@@ -148,7 +165,7 @@ impl Display {
     }
 }
 
-impl Device for Display {
+impl Device for Panel {
     fn read(&self, offset: u32) -> Option<u32> {
         let state = self.state.lock().unwrap();
         match offset {
@@ -183,6 +200,28 @@ impl Device for Display {
         }
         Some(())
     }
+
+    /// Starts frame after frame while the screen is on.
+    fn run(&self) {
+        let mut state = self.state.lock().unwrap();
+        while !state.stop {
+            let now = self.clock.now();
+            state = if state.shown.is_none() {
+                self.changed.wait(state).unwrap()
+            } else if now < state.due {
+                let left = Duration::from_micros(state.due - now);
+                self.changed.wait_timeout(state, left).unwrap().0
+            } else {
+                self.start_frame(&mut state, now);
+                state
+            };
+        }
+    }
+
+    fn stop(&self) {
+        self.state.lock().unwrap().stop = true;
+        self.changed.notify_all();
+    }
 }
 
 #[cfg(test)]
@@ -201,6 +240,10 @@ mod tests {
         }
     }
 
+    fn panel(memory: Memory, sender: Sender<bool>) -> Panel {
+        Panel::new(Board { memory: Arc::new(memory), clock: Arc::default(), line: Box::new(TestLine(sender)) })
+    }
+
     #[test]
     fn a_new_buffer_is_shown_from_the_next_frame_on() {
         let mut memory = Memory::new();
@@ -208,7 +251,7 @@ mod tests {
         memory.write(RAM, &[0x00, 0xf8, 0x1f, 0x00]).unwrap();
         memory.write(RAM + 0x100, &[1, 2, 3, 4, 5, 6]).unwrap();
         let (sender, line) = channel();
-        let display = Display::new(Arc::new(memory), Arc::default(), Box::new(TestLine(sender)));
+        let display = panel(memory, sender);
         let write = |register, value| display.write(register, value);
 
         assert_eq!(write(CONTROL, 1), None);
@@ -240,7 +283,7 @@ mod tests {
     fn a_buffer_has_to_be_in_memory() {
         let mut memory = Memory::new();
         memory.add(RAM, 0x1000, true).unwrap();
-        let display = Display::new(Arc::new(memory), Arc::default(), Box::new(TestLine(channel().0)));
+        let display = panel(memory, channel().0);
         assert_eq!(display.write(BUFFER, RAM), None);
         for (register, value) in [(WIDTH, 2), (HEIGHT, 2), (PITCH, 0x800)] {
             display.write(register, value).unwrap();

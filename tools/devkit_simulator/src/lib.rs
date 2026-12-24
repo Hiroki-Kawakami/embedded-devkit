@@ -7,14 +7,18 @@
 
 pub mod bus;
 pub mod clock;
+pub mod control;
 pub mod devices;
 pub mod elf;
+pub mod image;
 pub mod machine;
 pub mod memory;
+pub mod part;
 pub mod pixels;
 pub mod png;
 pub mod remote;
 pub mod riscv;
+pub mod session;
 
 // Shared with the firmware side, which uses parts the simulator does not.
 #[allow(dead_code)]

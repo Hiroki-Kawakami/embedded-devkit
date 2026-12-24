@@ -71,7 +71,8 @@ something does not fit.
 | `bootloader.bin`, `partitions.bin`, `app.bin`, `data/<name>.bin` | the parts, which the runners write each to its place |
 | a file of the SoC's own | all of them in one, to release: `flash.bin` of [Espressif's](../crates/soc/esp/README.md#images), `flash.uf2` of [Raspberry Pi's](../crates/soc/rp2/README.md#images) |
 
-The simulator takes the ELF file, and has no images.
+For the [simulator](simulator.md#the-file) there is only `app.sim`, which has
+everything.
 
 ## Tests
 

@@ -1,0 +1,356 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * Runs machine after machine, across resets and changes of the program.
+ */
+
+use std::fs::File;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread;
+use std::time::Duration;
+
+use crate::control::{Control, Exit};
+use crate::devices::{Devices, Output};
+use crate::image::Image;
+use crate::machine::Machine;
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum State {
+    Starting,
+    Running,
+    /// The program is over, or could not start: `Exit::Status` or
+    /// `Exit::Fault`. It can be reset.
+    Ended(Exit),
+    /// For good, after `quit`.
+    Quit,
+}
+
+enum Request {
+    Load(Image),
+    Reset,
+    Quit,
+}
+
+struct Shared {
+    state: State,
+    request: Option<Request>,
+    /// Of the machine that runs.
+    control: Option<Arc<Control>>,
+}
+
+pub struct Session {
+    devices: Devices,
+    shared: Mutex<Shared>,
+    changed: Condvar,
+}
+
+const COMMANDS: [(&str, &str); 3] = [("reset", ""), ("quit", ""), ("help", "")];
+
+impl Session {
+    /// Without a program yet. The flash keeps its contents in `flash`, or
+    /// forgets them with the session.
+    pub fn new(output: Output, flash: Option<File>) -> Result<Arc<Self>, String> {
+        let state = State::Ended(Exit::Fault("there is no program".into()));
+        let shared = Mutex::new(Shared { state, request: None, control: None });
+        let session = Arc::new(Self { devices: Devices::new(output, flash)?, shared, changed: Condvar::new() });
+        thread::spawn({
+            let session = session.clone();
+            move || session.run()
+        });
+        Ok(session)
+    }
+
+    pub fn devices(&self) -> &Devices {
+        &self.devices
+    }
+
+    /// Ends the program, and starts that of `file`, the contents of a file as
+    /// `Image` reads it. If it cannot be read, the program goes on.
+    pub fn load(&self, file: &[u8]) -> Result<(), String> {
+        self.request(Request::Load(Image::parse(file)?));
+        Ok(())
+    }
+
+    /// Starts the program again, as it was loaded.
+    pub fn reset(&self) {
+        self.request(Request::Reset);
+    }
+
+    /// Returns at once, unlike the others, which wait for the start.
+    pub fn quit(&self) {
+        self.request(Request::Quit);
+    }
+
+    pub fn state(&self) -> State {
+        self.shared.lock().unwrap().state.clone()
+    }
+
+    /// Waits until the program is over, for `timeout` at most.
+    pub fn wait(&self, timeout: Option<Duration>) -> State {
+        let runs = |shared: &mut Shared| matches!(shared.state, State::Starting | State::Running);
+        let shared = self.shared.lock().unwrap();
+        let shared = match timeout {
+            None => self.changed.wait_while(shared, runs).unwrap(),
+            Some(timeout) => self.changed.wait_timeout_while(shared, timeout, runs).unwrap().0,
+        };
+        shared.state.clone()
+    }
+
+    /// Carries out a line of text: a command of the session or of a part, with
+    /// its arguments. Returns what to answer, in a line.
+    pub fn execute(&self, line: &str) -> Result<String, String> {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let (command, args) = words.split_first().unwrap_or((&"", &[]));
+        for slot in self.devices.slots() {
+            if slot.part.commands().iter().any(|c| c.name == *command) {
+                return slot.part.execute(command, args);
+            }
+        }
+        match (*command, args) {
+            ("reset", []) => self.reset(),
+            ("quit", []) => self.quit(),
+            ("help", []) => return Ok(self.usage()),
+            _ => return Err(format!("`{line}` is none of: {}", self.usage())),
+        }
+        Ok(String::new())
+    }
+
+    fn usage(&self) -> String {
+        let parts = self.devices.slots().iter().flat_map(|slot| slot.part.commands()).map(|c| (c.name, c.usage));
+        let usages = parts.chain(COMMANDS).map(|(name, usage)| format!("{name} {usage}").trim_end().to_string());
+        usages.collect::<Vec<_>>().join(", ")
+    }
+
+    fn request(&self, request: Request) {
+        let mut shared = self.shared.lock().unwrap();
+        if shared.state == State::Quit || matches!(shared.request, Some(Request::Quit)) {
+            return;
+        }
+        let waits = !matches!(request, Request::Quit);
+        // A reset adds nothing to what already waits to be done.
+        if !matches!(request, Request::Reset) || shared.request.is_none() {
+            shared.request = Some(request);
+        }
+        shared.state = State::Starting;
+        if let Some(control) = shared.control.take() {
+            control.end(Exit::Interrupted);
+        }
+        self.changed.notify_all();
+        if waits {
+            drop(self.changed.wait_while(shared, |s| s.state == State::Starting).unwrap());
+        }
+    }
+
+    fn set(&self, mut shared: MutexGuard<Shared>, state: State) {
+        shared.state = state;
+        self.changed.notify_all();
+    }
+
+    fn run(&self) {
+        let mut image = None;
+        loop {
+            let mut shared = self.shared.lock().unwrap();
+            shared = self.changed.wait_while(shared, |s| s.request.is_none()).unwrap();
+            let request = shared.request.take();
+            drop(shared);
+            let machine = match request {
+                Some(Request::Quit) => return self.set(self.shared.lock().unwrap(), State::Quit),
+                Some(Request::Load(new)) => {
+                    let applied = self.devices.flash.load(new.flash.as_ref());
+                    let new = image.insert(new);
+                    applied.and_then(|()| Machine::new(new, self.devices.slots()))
+                }
+                Some(Request::Reset) | None => match &image {
+                    Some(image) => Machine::new(image, self.devices.slots()),
+                    None => Err("there is no program".into()),
+                },
+            };
+
+            let mut shared = self.shared.lock().unwrap();
+            if shared.request.is_some() {
+                continue;
+            }
+            let machine = match machine {
+                Ok(machine) => machine,
+                Err(error) => {
+                    self.set(shared, State::Ended(Exit::Fault(error)));
+                    continue;
+                }
+            };
+            shared.control = Some(machine.control().clone());
+            self.set(shared, State::Running);
+            let exit = machine.run();
+
+            let mut shared = self.shared.lock().unwrap();
+            shared.control = None;
+            if shared.request.is_some() {
+                continue;
+            }
+            if exit == Exit::Reset {
+                shared.request = Some(Request::Reset);
+                self.set(shared, State::Starting);
+            } else {
+                self.set(shared, State::Ended(exit));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::protocol::{CONSOLE, FLASH, FLASH_COMMAND, FLASH_ERASE, FLASH_OFFSET, SYSTEM, SYSTEM_EXIT, SYSTEM_RESET};
+
+    const FLASH_START: usize = 0x4000_0000;
+    const RAM: usize = 0x8000_0000;
+
+    const T0: u32 = 5;
+    const T1: u32 = 6;
+
+    fn lui(register: u32, value: usize) -> u32 {
+        value as u32 & 0xffff_f000 | register << 7 | 0x37
+    }
+
+    fn addi(register: u32, value: u32) -> u32 {
+        value << 20 | register << 15 | register << 7 | 0x13
+    }
+
+    /// Stores `T1` to `offset` from `T0`.
+    fn sw(offset: usize) -> u32 {
+        let offset = offset as u32;
+        offset >> 5 << 25 | T1 << 20 | T0 << 15 | 2 << 12 | (offset & 0x1f) << 7 | 0x23
+    }
+
+    const FOREVER: u32 = 0x6f;
+
+    /// Writes `value` to a register of the device at `address`.
+    fn write(address: usize, register: usize, value: u32) -> [u32; 4] {
+        [lui(T0, address), lui(T1, 0), addi(T1, value), sw(register)]
+    }
+
+    fn file(code: &[u32], data: &[u8]) -> Vec<u8> {
+        let code: Vec<u8> = code.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let mut elf = vec![0; 0x54];
+        elf[..6].copy_from_slice(b"\x7fELF\x01\x01");
+        let mut word = |at: usize, value: usize| elf[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+        word(0x18, RAM);
+        word(0x1c, 0x34);
+        word(0x28, 0x20 << 16);
+        word(0x2c, 1);
+        for (i, value) in [1, 0x54, RAM, RAM, code.len(), code.len(), 7, 4].into_iter().enumerate() {
+            word(0x34 + i * 4, value);
+        }
+        elf.extend(code);
+        let mut file = format!(
+            "devkit-simulator 1\nisa rv32imafc\ncores 2\nram {RAM:#x} 0x1000\nflash {FLASH_START:#x} 0x2000\n\
+             table 0 0x1000 1\ndata 0x1000 0x1000 {}\nelf {}\n\nt",
+            data.len(),
+            elf.len()
+        )
+        .into_bytes();
+        file.extend(data);
+        file.extend(elf);
+        file
+    }
+
+    fn session() -> (Arc<Session>, Arc<Mutex<Vec<u8>>>) {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        (Session::new(output.clone(), None).unwrap(), output)
+    }
+
+    const LONG: Option<Duration> = Some(Duration::from_secs(20));
+
+    #[test]
+    fn a_program_that_ended_can_be_reset() {
+        let (session, output) = session();
+        let code = [write(CONSOLE, 0, u32::from(b'x')), write(SYSTEM, SYSTEM_EXIT, 7)].concat();
+        session.load(&file(&code, b"")).unwrap();
+        assert_eq!(session.wait(LONG), State::Ended(Exit::Status(7)));
+        session.reset();
+        assert_eq!(session.wait(LONG), State::Ended(Exit::Status(7)));
+        assert_eq!(*output.lock().unwrap(), b"xx");
+        session.quit();
+        while session.state() != State::Quit {
+            thread::yield_now();
+        }
+        session.reset();
+        assert_eq!(session.state(), State::Quit);
+    }
+
+    #[test]
+    fn a_program_is_replaced_as_it_runs() {
+        let (session, _) = session();
+        session.load(&file(&[FOREVER], b"")).unwrap();
+        assert_eq!(session.wait(Some(Duration::ZERO)), State::Running);
+        session.execute("reset").unwrap();
+        assert!(session.load(b"damaged").is_err());
+        assert_eq!(session.state(), State::Running);
+        session.load(&file(&write(SYSTEM, SYSTEM_EXIT, 3), b"")).unwrap();
+        assert_eq!(session.wait(LONG), State::Ended(Exit::Status(3)));
+        session.quit();
+    }
+
+    #[test]
+    fn a_program_that_resets_itself_can_be_ended() {
+        let (session, _) = session();
+        session.load(&file(&write(SYSTEM, SYSTEM_RESET, 0), b"")).unwrap();
+        assert!(matches!(session.wait(Some(Duration::from_millis(50))), State::Starting | State::Running));
+        session.quit();
+        while session.wait(LONG) != State::Quit {}
+    }
+
+    #[test]
+    fn faults_are_told_and_a_new_program_starts() {
+        let (session, _) = session();
+        session.reset();
+        assert_eq!(session.state(), State::Ended(Exit::Fault("there is no program".into())));
+        session.load(&file(&[0], b"")).unwrap();
+        assert!(matches!(session.wait(LONG), State::Ended(Exit::Fault(_))));
+        let program = file(&[FOREVER], b"");
+        let mut damaged = program.clone();
+        *damaged.iter_mut().find(|byte| **byte == 0x7f).unwrap() = 0;
+        session.load(&damaged).unwrap();
+        assert!(matches!(session.state(), State::Ended(Exit::Fault(_))));
+        session.load(&program).unwrap();
+        assert_eq!(session.state(), State::Running);
+        session.quit();
+    }
+
+    #[test]
+    fn a_reset_keeps_the_flash_and_a_load_writes_it() {
+        let (session, _) = session();
+        // Erases the sector that the file has data for.
+        let erase = [
+            &[lui(T0, FLASH), lui(T1, 0x1000), sw(FLASH_OFFSET)][..],
+            &write(FLASH, FLASH_COMMAND, FLASH_ERASE),
+            &write(SYSTEM, SYSTEM_EXIT, 0),
+        ]
+        .concat();
+        let program = file(&erase, b"data");
+        session.load(&program).unwrap();
+        session.wait(LONG);
+        assert_eq!(session.devices.flash.contents()[0x1000..0x1004], [0xff; 4]);
+        session.reset();
+        session.wait(LONG);
+        assert_eq!(session.devices.flash.contents()[0x1000..0x1004], [0xff; 4]);
+        session.load(&file(&[FOREVER], b"data")).unwrap();
+        assert_eq!(session.devices.flash.contents()[0x1000..0x1005], *b"data\xff");
+        session.quit();
+    }
+
+    #[test]
+    fn commands_have_names_of_their_own() {
+        let (session, _) = session();
+        let parts = session.devices.slots().iter().flat_map(|slot| slot.part.commands()).map(|c| c.name);
+        let names: Vec<_> = parts.chain(COMMANDS.map(|(name, _)| name)).collect();
+        assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len());
+        let help = session.execute("help").unwrap();
+        assert!(names.iter().all(|name| help.contains(name)));
+        assert_eq!(session.execute("jump 3"), Err(format!("`jump 3` is none of: {help}")));
+        assert!(session.execute("").is_err() && session.execute("reset now").is_err());
+        session.quit();
+    }
+}

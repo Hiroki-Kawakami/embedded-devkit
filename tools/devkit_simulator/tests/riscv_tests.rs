@@ -7,30 +7,22 @@
  */
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use devkit_simulator::devices::Exit;
+use devkit_simulator::control::Exit;
 use devkit_simulator::elf::Elf;
-use devkit_simulator::machine::{Config, Machine};
+use devkit_simulator::image::Image;
+use devkit_simulator::machine::Machine;
 
 const RAM: u32 = 0x8000_0000;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the test writes to `tohost`: 1 if it passed.
 fn result(path: &Path) -> Result<(), String> {
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    let elf = Elf::parse(&data)?;
-    let config = Config {
-        isa: "rv32imafc".parse()?,
-        cores: 1,
-        ram: vec![(RAM, 0x10_0000)],
-        flash: None,
-        output: Arc::new(Mutex::new(std::io::sink())),
-    };
-    let machine = Machine::new(&config)?;
-    machine.load(&elf)?;
-    let tohost = elf.symbol("tohost").ok_or("no symbol `tohost`")?;
+    let elf = std::fs::read(path).map_err(|e| e.to_string())?;
+    let tohost = Elf::parse(&elf)?.symbol("tohost").ok_or("no symbol `tohost`")?;
+    let image = Image { isa: "rv32imafc".parse()?, cores: 1, ram: vec![(RAM, 0x10_0000)], flash: None, elf };
+    let machine = Machine::new(&image, &[])?;
     let exit = std::thread::scope(|scope| {
         scope.spawn(|| {
             let end = Instant::now() + TIMEOUT;
@@ -39,12 +31,12 @@ fn result(path: &Path) -> Result<(), String> {
                 std::thread::sleep(Duration::from_millis(1));
                 machine.memory().read(tohost, &mut value).unwrap();
             }
-            machine.panel().control.end(match u32::from_le_bytes(value) {
-                0 => Exit::Timeout,
+            machine.control().end(match u32::from_le_bytes(value) {
+                0 => Exit::Fault("it takes too long".into()),
                 value => Exit::Status(value),
             });
         });
-        machine.run(elf.entry, None)
+        machine.run()
     });
     match exit {
         Exit::Status(1) => Ok(()),

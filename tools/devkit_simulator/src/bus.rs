@@ -15,6 +15,13 @@ pub trait Device: Send + Sync {
 
     /// `None` if there is no register to write.
     fn write(&self, offset: u32, value: u32) -> Option<()>;
+
+    /// Called on a thread of its own as the machine starts, for what the device
+    /// does by itself until `stop`.
+    fn run(&self) {}
+
+    /// The machine ends. May come before `run`.
+    fn stop(&self) {}
 }
 
 struct Window {
@@ -34,6 +41,10 @@ impl Bus {
         let overlaps = |w: &Window| (w.start as usize) < start + len && start < w.start as usize + w.len as usize;
         assert!(!self.windows.iter().any(overlaps), "two devices are at {start:#x}");
         self.windows.push(Window { start: start as u32, len: len as u32, device });
+    }
+
+    pub fn devices(&self) -> impl Iterator<Item = &dyn Device> {
+        self.windows.iter().map(|w| &*w.device)
     }
 
     fn find(&self, address: u32) -> Option<(&dyn Device, u32)> {

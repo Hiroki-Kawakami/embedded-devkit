@@ -6,7 +6,6 @@
  */
 
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
 
 use crate::bus::Device;
 use crate::protocol::{SYSTEM_EXIT, SYSTEM_RESET, SYSTEM_START};
@@ -24,7 +23,8 @@ pub enum Exit {
     Reset,
     /// A hart could not go on.
     Fault(String),
-    Timeout,
+    /// Something else is to run instead.
+    Interrupted,
 }
 
 struct State {
@@ -57,19 +57,13 @@ impl Control {
         Some(())
     }
 
-    /// Returns `Exit::Timeout` once `timeout` has passed.
-    pub fn wait_end(&self, timeout: Option<Duration>) -> Exit {
-        let end = timeout.map(|t| Instant::now() + t);
+    pub fn wait_end(&self) -> Exit {
         let mut state = self.state.lock().unwrap();
         loop {
             if let Some(exit) = &state.exit {
                 return exit.clone();
             }
-            state = match end.map(|end| end.saturating_duration_since(Instant::now())) {
-                None => self.changed.wait(state).unwrap(),
-                Some(Duration::ZERO) => return Exit::Timeout,
-                Some(left) => self.changed.wait_timeout(state, left).unwrap().0,
-            };
+            state = self.changed.wait(state).unwrap();
         }
     }
 

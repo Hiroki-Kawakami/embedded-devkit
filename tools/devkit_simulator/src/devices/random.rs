@@ -5,21 +5,30 @@
 
 use std::fs::File;
 use std::io::Read;
+use std::sync::Arc;
 
 use crate::bus::Device;
+use crate::part::{Board, Part};
 use crate::protocol::RANDOM_DATA;
 
 const DATA: u32 = RANDOM_DATA as u32;
 
 /// Random numbers from the OS.
+#[derive(Clone)]
 pub struct Random {
-    source: File,
+    source: Arc<File>,
 }
 
 impl Random {
     pub fn new() -> Result<Self, String> {
         let source = File::open("/dev/urandom").map_err(|e| format!("/dev/urandom: {e}"))?;
-        Ok(Self { source })
+        Ok(Self { source: Arc::new(source) })
+    }
+}
+
+impl Part for Random {
+    fn start(&self, _: Board) -> Result<Arc<dyn Device>, String> {
+        Ok(Arc::new(self.clone()))
     }
 }
 
@@ -29,7 +38,7 @@ impl Device for Random {
         if offset != DATA {
             return None;
         }
-        (&self.source).read_exact(&mut bytes).expect("cannot read /dev/urandom");
+        (&*self.source).read_exact(&mut bytes).expect("cannot read /dev/urandom");
         Some(u32::from_le_bytes(bytes))
     }
 

@@ -6,10 +6,11 @@
  */
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use super::touch_protocol as protocol;
 use crate::bus::{Device, Line};
+use crate::part::{Board, Command, Part};
 
 const WIDTH: u32 = protocol::WIDTH as u32;
 const HEIGHT: u32 = protocol::HEIGHT as u32;
@@ -26,12 +27,63 @@ const FINGER_ID: u32 = protocol::FINGER_ID as u32;
 
 const MAX_SAMPLES: usize = 1024;
 
+/// What fingers do. The program gets every change, also if it is late. A reset
+/// lifts all of them.
+#[derive(Default)]
+pub struct Touch {
+    panel: Mutex<Option<Arc<Panel>>>,
+}
+
+impl Touch {
+    /// Finger `id` touches here from now on, whether or not it did before.
+    pub fn down(&self, id: u8, x: u32, y: u32) -> Result<(), String> {
+        self.panel()?.down(Finger { id, x, y })
+    }
+
+    pub fn up(&self, id: u8) -> Result<(), String> {
+        self.panel()?.up(id)
+    }
+
+    fn panel(&self) -> Result<Arc<Panel>, String> {
+        self.panel.lock().unwrap().clone().ok_or_else(|| "there is no program".into())
+    }
+}
+
+impl Part for Touch {
+    fn start(&self, board: Board) -> Result<Arc<dyn Device>, String> {
+        let panel = Arc::new(Panel::new(board.line));
+        *self.panel.lock().unwrap() = Some(panel.clone());
+        Ok(panel)
+    }
+
+    fn commands(&self) -> &'static [Command] {
+        &[
+            Command { name: "down", usage: "X Y [ID]" },
+            Command { name: "move", usage: "X Y [ID]" },
+            Command { name: "up", usage: "[ID]" },
+        ]
+    }
+
+    fn execute(&self, command: &str, args: &[&str]) -> Result<String, String> {
+        let number = |text: &&str| text.parse::<u32>().map_err(|_| format!("`{text}` is not a number"));
+        let numbers = args.iter().map(number).collect::<Result<Vec<_>, _>>()?;
+        let id = |id: u32| u8::try_from(id).map_err(|_| format!("there is no finger {id}"));
+        match (command, &numbers[..]) {
+            ("up", []) => self.up(0)?,
+            ("up", &[finger]) => self.up(id(finger)?)?,
+            ("down" | "move", &[x, y]) => self.down(0, x, y)?,
+            ("down" | "move", &[x, y, finger]) => self.down(id(finger)?, x, y)?,
+            _ => return Err(format!("{command} does not take {} numbers", numbers.len())),
+        }
+        Ok(String::new())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Finger {
-    /// Stays the same while it touches.
-    pub id: u8,
-    pub x: u32,
-    pub y: u32,
+struct Finger {
+    id: u8,
+    x: u32,
+    y: u32,
 }
 
 #[derive(Default)]
@@ -39,39 +91,65 @@ struct State {
     width: u32,
     height: u32,
     enabled: bool,
+    stopped: bool,
+    fingers: Vec<Finger>,
     samples: VecDeque<Vec<Finger>>,
 }
 
-pub struct Touch {
+struct Panel {
     line: Box<dyn Line>,
     state: Mutex<State>,
 }
 
-impl Touch {
-    pub fn new(line: Box<dyn Line>) -> Self {
+impl Panel {
+    fn new(line: Box<dyn Line>) -> Self {
         Self { line, state: Mutex::default() }
     }
 
-    /// The fingers that touch the panel from now on; none once they all left.
-    /// The program gets every change, also if it is late.
-    pub fn set(&self, fingers: &[Finger]) -> Result<(), String> {
-        let mut state = self.state.lock().unwrap();
-        let State { width, height, .. } = *state;
-        if width == 0 || height == 0 {
-            return Err("the program uses no touch panel".into());
-        }
-        if fingers.len() > protocol::MAX_FINGERS {
-            return Err(format!("the touch panel takes {} fingers", protocol::MAX_FINGERS));
-        }
-        if let Some(Finger { x, y, .. }) = fingers.iter().find(|f| f.x >= width || f.y >= height) {
+    fn down(&self, finger: Finger) -> Result<(), String> {
+        let state = &mut *self.state.lock().unwrap();
+        let (Finger { id, x, y }, State { width, height, .. }) = (finger, &*state);
+        self.check(state)?;
+        if x >= *width || y >= *height {
             return Err(format!("{x},{y} is not on the touch panel of {width}x{height}"));
+        }
+        match state.fingers.iter().position(|f| f.id == id) {
+            Some(at) => state.fingers[at] = finger,
+            None if state.fingers.len() == protocol::MAX_FINGERS => {
+                return Err(format!("the touch panel takes {} fingers", protocol::MAX_FINGERS));
+            }
+            None => state.fingers.push(finger),
+        }
+        self.sample(state);
+        Ok(())
+    }
+
+    fn up(&self, id: u8) -> Result<(), String> {
+        let state = &mut *self.state.lock().unwrap();
+        self.check(state)?;
+        let at = state.fingers.iter().position(|f| f.id == id);
+        state.fingers.remove(at.ok_or_else(|| format!("finger {id} does not touch"))?);
+        self.sample(state);
+        Ok(())
+    }
+
+    /// Whether the program can be told of anything.
+    fn check(&self, state: &State) -> Result<(), String> {
+        if state.stopped {
+            return Err("the program is over".into());
+        }
+        if state.width == 0 || state.height == 0 {
+            return Err("the program uses no touch panel".into());
         }
         if state.samples.len() >= MAX_SAMPLES {
             return Err("the program does not read the touch panel".into());
         }
-        state.samples.push_back(fingers.to_vec());
-        self.update(&state);
         Ok(())
+    }
+
+    fn sample(&self, state: &mut State) {
+        state.samples.push_back(state.fingers.clone());
+        self.update(state);
     }
 
     fn update(&self, state: &State) {
@@ -79,7 +157,7 @@ impl Touch {
     }
 }
 
-impl Device for Touch {
+impl Device for Panel {
     fn read(&self, offset: u32) -> Option<u32> {
         let state = self.state.lock().unwrap();
         let oldest = state.samples.front();
@@ -112,14 +190,18 @@ impl Device for Touch {
         self.update(&state);
         Some(())
     }
+
+    fn stop(&self) {
+        self.state.lock().unwrap().stopped = true;
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+    use crate::memory::Memory;
 
     struct TestLine(Arc<AtomicBool>);
 
@@ -129,30 +211,64 @@ mod tests {
         }
     }
 
+    fn start(touch: &Touch, line: &Arc<AtomicBool>) -> Arc<dyn Device> {
+        let line = Box::new(TestLine(line.clone()));
+        let device = touch.start(Board { memory: Arc::new(Memory::new()), clock: Arc::default(), line }).unwrap();
+        device.write(WIDTH, 10).unwrap();
+        device.write(HEIGHT, 20).unwrap();
+        device
+    }
+
     #[test]
     fn samples_wait_until_they_are_read() {
         let on = Arc::new(AtomicBool::new(false));
         let is_on = || on.load(Ordering::Relaxed);
-        let touch = Touch::new(Box::new(TestLine(on.clone())));
-        let finger = Finger { id: 4, x: 9, y: 19 };
-        assert!(touch.set(&[finger]).is_err());
-        touch.write(WIDTH, 10).unwrap();
-        touch.write(HEIGHT, 20).unwrap();
-        assert!(touch.set(&[Finger { x: 10, ..finger }]).is_err());
-        touch.set(&[finger]).unwrap();
-        touch.set(&[]).unwrap();
+        let touch = Touch::default();
+        assert!(touch.down(4, 9, 19).is_err());
+        let device = start(&touch, &on);
+        assert!(touch.down(4, 10, 19).is_err() && touch.up(4).is_err());
+        touch.down(4, 9, 19).unwrap();
+        touch.up(4).unwrap();
         assert!(!is_on());
-        touch.write(INTERRUPT_ENABLE, 1).unwrap();
+        device.write(INTERRUPT_ENABLE, 1).unwrap();
         assert!(is_on());
 
-        let read = |offset| touch.read(offset);
+        let read = |offset| device.read(offset);
         assert_eq!([read(SAMPLES), read(COUNT)], [Some(2), Some(1)]);
         let registers = [FINGER_X, FINGER_Y, FINGER_ID].map(|r| read(FINGERS + r));
         assert_eq!(registers, [Some(9), Some(19), Some(4)]);
         assert_eq!(read(FINGERS + FINGER_STRIDE), None);
-        touch.write(NEXT, 0).unwrap();
+        device.write(NEXT, 0).unwrap();
         assert_eq!(([read(SAMPLES), read(COUNT)], is_on()), ([Some(1), Some(0)], true));
-        touch.write(NEXT, 0).unwrap();
+        device.write(NEXT, 0).unwrap();
         assert!(!is_on());
+    }
+
+    #[test]
+    fn fingers_move_apart_and_a_reset_lifts_them() {
+        let touch = Touch::default();
+        let device = start(&touch, &Arc::default());
+        for line in ["down 1 2", "move 3 4 7", "move 5 6", "up 7"] {
+            let words: Vec<_> = line.split(' ').collect();
+            touch.execute(words[0], &words[1..]).unwrap();
+        }
+        let mut samples = Vec::new();
+        while device.read(SAMPLES) != Some(0) {
+            let count = device.read(COUNT).unwrap();
+            let register = |i, r| device.read(FINGERS + i * FINGER_STRIDE + r).unwrap();
+            samples.push((0..count).map(|i| (register(i, FINGER_ID), register(i, FINGER_X))).collect::<Vec<_>>());
+            device.write(NEXT, 0).unwrap();
+        }
+        assert_eq!(samples, [vec![(0, 1)], vec![(0, 1), (7, 3)], vec![(0, 5), (7, 3)], vec![(0, 5)]]);
+
+        for (command, args) in [("down", &["1"][..]), ("down", &["1", "-2"]), ("up", &["256"]), ("up", &["1", "2"])] {
+            assert!(touch.execute(command, args).is_err());
+        }
+        device.stop();
+        assert!(touch.up(0).is_err());
+        start(&touch, &Arc::default());
+        assert!(touch.up(0).is_err());
+        (0..10).for_each(|id| touch.down(id, 0, 0).unwrap());
+        assert!(touch.down(10, 0, 0).is_err());
     }
 }
