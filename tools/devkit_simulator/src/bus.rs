@@ -29,7 +29,10 @@ pub struct Bus {
 }
 
 impl Bus {
+    /// Panics if the window overlaps another.
     pub fn add(&mut self, start: usize, len: usize, device: Arc<dyn Device>) {
+        let overlaps = |w: &Window| (w.start as usize) < start + len && start < w.start as usize + w.len as usize;
+        assert!(!self.windows.iter().any(overlaps), "two devices are at {start:#x}");
         self.windows.push(Window { start: start as u32, len: len as u32, device });
     }
 

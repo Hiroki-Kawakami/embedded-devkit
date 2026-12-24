@@ -55,3 +55,6 @@ pub(crate) const FLASH_COMMAND: Reg<u32, W> = reg(FLASH + crate::protocol::FLASH
 pub(crate) const FLASH_OFFSET: Reg<u32, RW> = reg(FLASH + crate::protocol::FLASH_OFFSET);
 pub(crate) const FLASH_ADDRESS: Reg<u32, RW> = reg(FLASH + crate::protocol::FLASH_ADDRESS);
 pub(crate) const FLASH_STATUS: Reg<u32, R> = reg(FLASH + crate::protocol::FLASH_STATUS);
+
+pub(crate) const BLITTER_SUBMIT: Reg<u32, W> = reg(BLITTER + crate::protocol::BLITTER_SUBMIT);
+pub(crate) const BLITTER_DONE: Reg<u32, R> = reg(BLITTER + crate::protocol::BLITTER_DONE);

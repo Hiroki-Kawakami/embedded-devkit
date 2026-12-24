@@ -16,11 +16,11 @@ A crate depends only on those to its left:
 devkit_macros <- devkit <- arch_*, driver_* <- soc_* <- board_* <- application
 ```
 
-The drivers of devices, in `crates/driver/device/` and `crates/driver/generic/`,
-may also use `soc`, for a device that is part of some SoCs or what works better
-on one; such a driver is between `soc_*` and `board_*`, and works only with the
-SoCs it is written for. Those of shared IPs, in `crates/driver/ip/`, stay to the
-left of `soc_*`.
+The drivers of devices, in `crates/driver/device/`, `crates/driver/generic/` and
+`crates/driver/sim/`, may also use `soc`, for a device that is part of some SoCs
+or what works better on one; such a driver is between `soc_*` and `board_*`, and
+works only with the SoCs it is written for. Those of shared IPs, in
+`crates/driver/ip/`, stay to the left of `soc_*`.
 `media_engine` uses `soc` in the same way: it gives the accelerators of
 different SoCs one API, and has a module for each SoC that drives them through
 the SoC's crate.
@@ -129,6 +129,8 @@ device's driver is a `driver_*` crate of its own, one for each chip or family of
 chips, in `crates/driver/device/`, as `driver_pi4ioe`. Drivers that need no chip
 of their own, as they only turn what the HAL gives into a device, are in
 `crates/driver/generic/`, named after what they drive, as in `driver_gpio_led`.
+Those of devices that only the [simulator](simulator.md#devices) has are in
+`crates/driver/sim/`.
 The board makes the drivers, with the pins and buses that the HAL gives, and
 registers them.
 
@@ -197,6 +199,9 @@ for the clocks and the console.
    its `init()` awaits that one's `init()` and then registers the board's own
    devices. Those that do not depend on each other are made with `join!`, so
    that one's waits for its hardware do not hold up the others.
+
+A board for the [simulator](simulator.md) that stands for a real one is a board of
+its own, in the directory `sim` of the real one, as `board_m5stack_tab5_sim`.
 
 ### A SoC
 

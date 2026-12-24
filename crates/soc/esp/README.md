@@ -29,6 +29,20 @@ the caches that read the flash suspended; the first one also clears the flash's 
 Afterwards the range is invalidated in the caches. Data to program must be in
 RAM and aligned to 4 bytes.
 
+## Images
+
+`devkit build` also makes `flash.bin`, which holds everything
+[to store in the flash](../../../docs/cli.md#images) and is written at offset 0:
+
+```sh
+esptool write-flash 0 flash.bin
+```
+
+It is for a chip's first installation. What is between the parts is `0xff`, so
+writing it also erases partitions that are there and have no image, such as an
+`nvs` partition. To keep them, write the parts one by one, as `devkit flash`
+does.
+
 ## Runners
 
 `host.py` is the base class of the `soc.py` of these SoCs, which set the name of

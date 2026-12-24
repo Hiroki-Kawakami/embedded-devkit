@@ -14,17 +14,20 @@ class Sim(Soc):
     def isa(self):
         return self.resolved.arch_name
 
+    def build(self, elf):
+        """Without a bootloader or images: the simulator takes the ELF."""
+        self.contents = self.data_contents()
+
     def update_flash(self, path):
         """Writes what the application may read from the flash to the file,
         and leaves the rest as programs left it. Without a file, or if the
         partitions have changed, the rest is erased."""
         size = self.resolved.memory["flash"].length
-        contents = self.data_contents()
         flash = bytearray(path.read_bytes() if path.is_file() else b"")
-        table = next(c for c in contents if c.name == "partitions")
+        table = next(c for c in self.contents if c.name == "partitions")
         if len(flash) != size or flash[table.offset:table.offset + len(table.data)] != table.data:
             flash = bytearray(ERASED * size)
-        for content in contents:
+        for content in self.contents:
             # The rest of an erased partition reads as erased.
             room = next((p.size for p in self.resolved.partitions if p.offset == content.offset), partitions.TABLE_SIZE)
             flash[content.offset:content.offset + room] = content.data.ljust(room, ERASED)

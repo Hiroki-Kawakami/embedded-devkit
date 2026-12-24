@@ -16,7 +16,8 @@ project (the nearest devkit.ncl of an app):
   targets                          list the targets
   switch  [target]                 make the target the one to use, and write
                                    rust-project.json for it
-  build   [target] [--debug]       build the application of the target
+  build   [target] [--debug]       build the application of the target, its
+                                   bootloader and the images for the flash
   run     [target] [--runner R] [--debug] [-- args]
                                    build, then start it with a runner of the
                                    soc (default: the target's `runner`), which
@@ -83,8 +84,10 @@ def build_target(project, name, debug):
     elf = target.build_app(profile)
     if project.switched() is None and not (project.root / "rust-project.json").exists():
         rustproject.write(target, profile)
+    soc = load_soc(target, profile)
+    soc.build(elf)
     print(f"    finished {elf}", flush=True)
-    return target, elf
+    return soc, elf
 
 
 def split_args(rest):
@@ -123,9 +126,8 @@ def clippy(dir, rest):
 
 
 def execute(project, name, runner, debug, flash, args):
-    target, elf = build_target(project, name, debug)
-    soc = load_soc(target)
-    soc.execute("flasher" if flash else "runner", soc.runner_name(runner or target.resolved.runner), elf, args)
+    soc, elf = build_target(project, name, debug)
+    soc.execute("flasher" if flash else "runner", soc.runner_name(runner or soc.resolved.runner), elf, args)
     return 0
 
 

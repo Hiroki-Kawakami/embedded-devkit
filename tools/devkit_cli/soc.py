@@ -1,6 +1,7 @@
-# Base of the classes in crates/soc/<soc>/soc.py: how to flash and run an
-# application on that soc.
+# Base of the classes in crates/soc/<soc>/soc.py: how to make the images of an
+# application for that soc, and to flash and run it.
 import importlib.util
+import shutil
 from dataclasses import dataclass
 
 from . import partitions
@@ -37,9 +38,15 @@ def flasher(name):
 
 
 class Soc:
-    def __init__(self, target):
+    """`build` sets `contents`, everything to store in the flash, and
+    `bootloader`, the path of its ELF."""
+
+    def __init__(self, target, profile):
         self.target = target
         self.resolved = target.resolved
+        self.image_dir = target.image_dir / profile
+        self.contents = []
+        self.bootloader = None
         self.args = []
 
     @property
@@ -71,23 +78,30 @@ class Soc:
         self.args = args
         methods[name](self, elf)
 
-    def build_bootloader(self):
-        """Builds the target's bootloader and returns its ELF."""
-        return self.target.build_bootloader()
-
-    def contents(self, elf):
-        """Everything to store in the flash to boot `elf`."""
+    def build(self, elf):
+        """Makes what `devkit build` leaves besides the application ELF:
+        builds the bootloader, and writes `contents` to `image_dir`."""
         r = self.resolved
-        bootloader = self.bootloader_image(Elf(self.build_bootloader()))
+        self.bootloader = self.target.build_bootloader()
+        bootloader = self.bootloader_image(Elf(self.bootloader))
         room = r.partition_table.origin - r.bootloader_flash.origin
         if len(bootloader) > room:
             raise Error(f"the bootloader image is {len(bootloader):#x} bytes; it has {room:#x}")
         flash = r.memory["flash"]
-        return [
+        self.contents = [
             Content("bootloader", r.bootloader_flash.origin - flash.origin, bootloader),
             Content("app", r.app_flash.origin - flash.origin, app_image(Elf(elf), r)),
             *self.data_contents(),
         ]
+        # Without files of partitions that the target no longer has.
+        if self.image_dir.exists():
+            shutil.rmtree(self.image_dir)
+        for content in self.contents:
+            path = self.file(content)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content.data)
+        self.write_release(self.image_dir)
+        print(f"    images in {self.image_dir}", flush=True)
 
     def data_contents(self):
         """What the application may read from the flash: the partition table and
@@ -98,17 +112,14 @@ class Soc:
             *(Content(f"data/{p.name}", p.offset, partitions.image(p)) for p in r.partitions if p.image),
         ]
 
-    def write_files(self, contents):
-        """Writes `contents` to files, and returns the offset in the flash and
-        the file of each."""
-        dir = self.target.image_dir
-        written = []
-        for content in contents:
-            path = dir / f"{content.name}.bin"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(content.data)
-            written.append((content.offset, path))
-        return written
+    def file(self, content):
+        """The file that `build` writes `content` to."""
+        return self.image_dir / f"{content.name}.bin"
+
+    def write_release(self, dir):
+        """Writes to `dir` all of `contents` as one file, in a format that the
+        tools for the soc write to a flash."""
+        raise NotImplementedError
 
     def bootloader_image(self, elf):
         """The contents of the bootloader's part of the flash."""
@@ -123,11 +134,11 @@ def load_file(path, name):
     return module
 
 
-def load(target):
+def load(target, profile):
     """The soc class of `target`, from soc.py in the directory of its soc's
     crate."""
     name = target.resolved.soc_name
     path = target.project.index.get(f"soc_{name}").dir / "soc.py"
     if not path.is_file():
-        raise Error(f"soc `{name}` has no runners ({path} not found)")
-    return load_file(path, f"devkit_soc_{name}").SOC(target)
+        raise Error(f"soc `{name}` has no images or runners ({path} not found)")
+    return load_file(path, f"devkit_soc_{name}").SOC(target, profile)

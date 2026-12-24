@@ -12,7 +12,8 @@
 extern crate alloc;
 
 #[cfg_attr(devkit_soc = "esp32p4", path = "backend/esp32p4.rs")]
-#[cfg_attr(not(devkit_soc = "esp32p4"), path = "backend/none.rs")]
+#[cfg_attr(devkit_soc = "sim", path = "backend/sim.rs")]
+#[cfg_attr(not(any(devkit_soc = "esp32p4", devkit_soc = "sim")), path = "backend/none.rs")]
 mod backend;
 mod decoder;
 mod error;

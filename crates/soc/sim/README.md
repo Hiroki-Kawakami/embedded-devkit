@@ -5,6 +5,7 @@ cores with a PLIC and an ACLINT, and devices that only exist there.
 
 | | |
 |---|---|
+| `blitter` | transforms, blends and fills pictures, for [`media_engine`](../../media_engine/README.md) |
 | `console` | the output of the simulator, as a driver of serial devices |
 | `flash` | the boot flash |
 | `interrupt` | interrupts of devices, through the PLIC |
@@ -46,6 +47,14 @@ flag tells whether that was the case. The alarm of a core is its timer.
 
 The guard of a stack is an entry of the PMP. Only locked entries apply to machine
 mode, and the rule locking bypass lets them change nonetheless.
+
+## Blitter
+
+`blitter::submit` queues an operation, which the host carries out on a thread of
+its own, one after the other. It reads `Argb8888`, `Rgb888`, `Bgr888`, `Rgb565`
+and `A8`, and writes all of them but `A8`. Scales are in sixteenths, and scaled
+pixels are interpolated between the four around them. What of a picture is not in
+memory fails as `Error::Bus`.
 
 ## Runner
 

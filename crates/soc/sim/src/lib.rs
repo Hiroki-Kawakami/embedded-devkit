@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+pub mod blitter;
 pub mod console;
 mod cores;
 pub mod flash;

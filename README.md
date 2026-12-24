@@ -12,7 +12,7 @@ its `devkit.ncl`, and runs the result. Nix provides the tools.
 | [RP2350](crates/soc/rp2350/README.md), Arm or RISC-V cores | [generic](crates/board/generic_rp2350/README.md), [Raspberry Pi Pico 2 and Pico 2 W](crates/board/raspberrypi_pico2/README.md) |
 | [ESP32-C6](crates/soc/esp32c6/README.md) | [generic](crates/board/generic_esp32c6/README.md), [Seeed Studio XIAO ESP32C6](crates/board/xiao_esp32c6/README.md) |
 | [ESP32-P4](crates/soc/esp32p4/README.md), revisions before 3 | [generic](crates/board/generic_esp32p4/README.md), [M5Stack Tab5](crates/board/m5stack_tab5/README.md) |
-| [a virtual one](crates/soc/sim/README.md), in the [simulator](docs/simulator.md) | [generic](crates/board/generic_sim/README.md) |
+| [a virtual one](crates/soc/sim/README.md), in the [simulator](docs/simulator.md) | [generic](crates/board/generic_sim/README.md), [M5Stack Tab5](crates/board/m5stack_tab5/sim/README.md) |
 
 ## Use from another project
 
@@ -130,6 +130,8 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_resources.py
 | [`driver_synopsys`](crates/driver/ip/synopsys/README.md) | peripherals of Synopsys' DesignWare that SoC vendors license |
 | [`driver_gpio_led`](crates/driver/generic/gpio_led/README.md) | an LED on a pin |
 | [`driver_gpio_button`](crates/driver/generic/gpio_button/README.md) | buttons on pins |
+| [`driver_sim_display`](crates/driver/sim/display/README.md) | the display of the simulator |
+| [`driver_sim_touch`](crates/driver/sim/touch/README.md) | the touch panel of the simulator |
 | [`soc_rp2`](crates/soc/rp2/README.md) | what Raspberry Pi's SoCs share beyond their peripherals: starting core 1, runners |
 | [`soc_rp2_boot`](crates/soc/rp2/boot/README.md) | bootloader of Raspberry Pi's SoCs, with the RP2040's boot2 |
 | [`soc_rp2040`](crates/soc/rp2040/README.md) | RP2040: registers, clocks, peripherals |
@@ -148,6 +150,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_resources.py
 | [`board_raspberrypi_pico2`](crates/board/raspberrypi_pico2/README.md) | Raspberry Pi Pico 2 and Pico 2 W |
 | [`board_xiao_esp32c6`](crates/board/xiao_esp32c6/README.md) | Seeed Studio XIAO ESP32C6 |
 | [`board_m5stack_tab5`](crates/board/m5stack_tab5/README.md) | M5Stack Tab5 |
+| [`board_m5stack_tab5_sim`](crates/board/m5stack_tab5/sim/README.md) | M5Stack Tab5 in the simulator |
 
 ## Documentation
 

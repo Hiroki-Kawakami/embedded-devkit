@@ -5,7 +5,7 @@ import struct
 
 from devkit_cli import process
 from devkit_cli.error import Error
-from devkit_cli.image import Elf, app_image
+from devkit_cli.image import Elf
 from devkit_cli.soc import Soc, flasher, runner
 
 FLASH_MODE_DIO = 2
@@ -68,33 +68,36 @@ class EspSoc(Soc):
     def check_loaded(self, app):
         """Fails if the boot ROM cannot load the segments of `app` itself."""
 
+    def write_release(self, dir):
+        """`flash.bin`, to write at 0. What is between the contents is erased."""
+        image = bytearray(b"\xff" * max(c.offset + len(c.data) for c in self.contents))
+        for content in self.contents:
+            image[content.offset:content.offset + len(content.data)] = content.data
+        (dir / "flash.bin").write_bytes(image)
+
     def write_flash(self, contents, *options):
         args = []
-        for offset, path in self.write_files(contents):
-            args += [f"{offset:#x}", str(path)]
+        for content in contents:
+            args += [f"{content.offset:#x}", str(self.file(content))]
         self.esptool(*options, "write-flash", "--flash-mode", "keep", "--flash-freq", "keep", "--flash-size", "keep",
                      *args)
 
     @flasher("usb")
     def flash_usb(self, elf):
-        self.write_flash(self.contents(elf), "--after", "no-reset")
+        self.write_flash(self.contents, "--after", "no-reset")
 
     @runner("usb", default=True)
     def run_usb(self, elf):
         if self.boot_mode != "lrun":
-            self.write_flash(self.contents(elf))
+            self.write_flash(self.contents)
             return
         app = Elf(elf)
-        # Checked as an image for the bootloader, which has the same limits.
-        app_image(app, self.resolved)
         self.check_loaded(app)
         self.write_flash(self.data_contents(), "--after", "no-reset")
-        bootloader = Elf(self.build_bootloader())
+        bootloader = Elf(self.bootloader)
         segments = bootloader.with_word("PRELOADED_ENTRY", app.entry) + app.segments
-        dir = self.target.image_dir
-        dir.mkdir(parents=True, exist_ok=True)
-        path = dir / "ram.bin"
+        path = self.image_dir / "ram.bin"
         path.write_bytes(self.image(segments, bootloader.entry))
-        config = dir / "esptool.cfg"
+        config = self.image_dir / "esptool.cfg"
         config.write_text(KEEP_RUNNING_CONFIG)
         self.esptool("--no-stub", "load-ram", str(path), env={"ESPTOOL_CFGFILE": str(config)})

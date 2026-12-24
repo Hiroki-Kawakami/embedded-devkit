@@ -11,11 +11,14 @@ use std::time::Duration;
 
 use crate::bus::Bus;
 use crate::clock::Clock;
-use crate::devices::{Console, Control, Exit, Flash, FlashFile, Output, Random, System};
+use crate::devices::{
+    Blitter, Console, Control, Display, Exit, Flash, FlashFile, Output, Random, System, Touch, display_protocol,
+    touch_protocol,
+};
 use crate::elf::Elf;
 use crate::memory::Memory;
-use crate::protocol::{ACLINT, CONSOLE, FLASH, PLIC, RANDOM, SYSTEM, WINDOW};
-use crate::riscv::{Aclint, Hart, Isa, Plic, Signals, Stop};
+use crate::protocol::{ACLINT, BLITTER, BLITTER_INTERRUPT, CONSOLE, FLASH, PLIC, RANDOM, SYSTEM, WINDOW};
+use crate::riscv::{Aclint, Hart, Isa, Plic, Signals, Source, Stop};
 
 const ACLINT_LEN: usize = 0xc000;
 const PLIC_LEN: usize = 0x40_0000;
@@ -30,6 +33,14 @@ pub struct Config {
     pub output: Output,
 }
 
+/// What a user has of a machine.
+#[derive(Clone)]
+pub struct Panel {
+    pub display: Arc<Display>,
+    pub touch: Arc<Touch>,
+    pub control: Arc<Control>,
+}
+
 pub struct Machine {
     isa: Isa,
     clock: Arc<Clock>,
@@ -37,7 +48,8 @@ pub struct Machine {
     bus: Arc<Bus>,
     signals: Vec<Arc<Signals>>,
     aclint: Arc<Aclint>,
-    control: Arc<Control>,
+    blitter: Arc<Blitter>,
+    panel: Panel,
 }
 
 impl Machine {
@@ -57,25 +69,33 @@ impl Machine {
         let aclint = Arc::new(Aclint::new(clock.clone(), signals.clone()));
         let plic = Arc::new(Plic::new(signals.clone()));
         let control = Arc::new(Control::new(config.cores));
+        let line = |source| Box::new(Source::new(plic.clone(), source));
+        let blitter = Arc::new(Blitter::new(memory.clone(), line(BLITTER_INTERRUPT)));
+        let display = Arc::new(Display::new(memory.clone(), clock.clone(), line(display_protocol::INTERRUPT)));
+        let touch = Arc::new(Touch::new(line(touch_protocol::INTERRUPT)));
 
         let mut bus = Bus::default();
         bus.add(ACLINT, ACLINT_LEN, aclint.clone());
-        bus.add(PLIC, PLIC_LEN, plic);
+        bus.add(PLIC, PLIC_LEN, plic.clone());
         bus.add(CONSOLE, WINDOW, Arc::new(Console::new(config.output.clone())));
         bus.add(SYSTEM, WINDOW, Arc::new(System::new(control.clone())));
         bus.add(RANDOM, WINDOW, Arc::new(Random::new()?));
+        bus.add(BLITTER, WINDOW, blitter.clone());
+        bus.add(display_protocol::ADDRESS, WINDOW, display.clone());
+        bus.add(touch_protocol::ADDRESS, WINDOW, touch.clone());
         if let Some((start, file)) = &config.flash {
             bus.add(FLASH, WINDOW, Arc::new(Flash::new(file.clone(), memory.clone(), *start)));
         }
-        Ok(Self { isa: config.isa, clock, memory, bus: Arc::new(bus), signals, aclint, control })
+        let panel = Panel { display, touch, control };
+        Ok(Self { isa: config.isa, clock, memory, bus: Arc::new(bus), signals, aclint, blitter, panel })
     }
 
     pub fn memory(&self) -> &Memory {
         &self.memory
     }
 
-    pub fn control(&self) -> &Control {
-        &self.control
+    pub fn panel(&self) -> &Panel {
+        &self.panel
     }
 
     /// Copies the segments of `elf`, also to the flash, but not to its file.
@@ -91,29 +111,35 @@ impl Machine {
 
     /// Starts hart 0 at `entry`, and stops all once the program ends.
     pub fn run(&self, entry: u32, timeout: Option<Duration>) -> Exit {
-        self.control.start(0, entry);
+        let Panel { display, control, .. } = &self.panel;
+        control.start(0, entry);
         thread::scope(|scope| {
             scope.spawn(|| self.aclint.run());
+            scope.spawn(|| self.blitter.run());
+            scope.spawn(|| display.run());
             for hart in 0..self.signals.len() {
                 scope.spawn(move || self.run_hart(hart));
             }
-            let exit = self.control.wait_end(timeout);
+            let exit = control.wait_end(timeout);
             // For the harts that were not started.
-            self.control.end(exit.clone());
+            control.end(exit.clone());
             self.signals.iter().for_each(|s| s.stop());
             self.aclint.stop();
+            self.blitter.stop();
+            display.stop();
             exit
         })
     }
 
     fn run_hart(&self, id: usize) {
-        let Some(entry) = self.control.wait_start(id) else { return };
+        let control = &self.panel.control;
+        let Some(entry) = control.wait_start(id) else { return };
         let signals = &self.signals[id];
         signals.attach();
         let (memory, bus, clock) = (self.memory.clone(), self.bus.clone(), self.clock.clone());
         let mut hart = Hart::new(id as u32, self.isa, entry, memory, bus, signals.clone(), clock);
         if let Stop::NoHandler { cause, pc, value } = hart.run() {
-            self.control.end(Exit::Fault(format!(
+            control.end(Exit::Fault(format!(
                 "hart {id} has no trap handler: exception {cause} at {pc:#010x}, mtval {value:#010x}"
             )));
         }

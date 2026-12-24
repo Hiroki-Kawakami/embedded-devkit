@@ -41,7 +41,7 @@ targets for the same board.
 |---|---|
 | `targets` | list the targets |
 | `switch [target]` | make the target the one to use, and write `rust-project.json` for rust-analyzer |
-| `build [target] [--debug]` | build the application of the target |
+| `build [target] [--debug]` | build the application of the target, its bootloader and the [images](#images) for the flash |
 | `run [target] [--runner R] [--debug] [-- args]` | build, then start it with a runner, which may take arguments |
 | `flash [target] [--runner R] [--debug]` | build, then write it to flash without starting it |
 | `clippy [target] [crate...] [--debug] [-- args]` | check the application, or the named crates of the target, with clippy |
@@ -58,7 +58,20 @@ checks, and without optimization, except in crates that set their own
 `rustc.opt_level`. Both have debug information in the ELF, which is not stored
 in flash. Each target and profile has its own build directory, so going back and
 forth does not rebuild, and a crate is only built again when its sources, its
-flags or a crate it depends on change.
+flags or a crate it depends on change. The bootloader is always built for release.
+
+## Images
+
+`build`, and thus also `run` and `flash`, writes what is stored in the flash to
+`target/image/<target>/<profile>/`, whatever the target's boot mode. It fails if
+something does not fit.
+
+| file | |
+|---|---|
+| `bootloader.bin`, `partitions.bin`, `app.bin`, `data/<name>.bin` | the parts, which the runners write each to its place |
+| a file of the SoC's own | all of them in one, to release: `flash.bin` of [Espressif's](../crates/soc/esp/README.md#images), `flash.uf2` of [Raspberry Pi's](../crates/soc/rp2/README.md#images) |
+
+The simulator takes the ELF file, and has no images.
 
 ## Tests
 
@@ -100,17 +113,19 @@ data partitions are always written for the application to read. `flash` always
 writes to the flash, whatever the boot mode, and does not start anything. A
 runner may not be able to.
 
-To write to the flash, a runner builds the target's bootloader, the crate that
-the target's `bootloader.crate` names, and makes the images that are stored
-there. `build` does neither.
-
-### Adding runners
+### Adding images and runners
 
 `soc.py` in the directory of the SoC's crate defines a subclass of
 `devkit_cli.soc.Soc` and assigns it to `SOC`:
 
 ```python
 class Example(Soc):
+    def bootloader_image(self, elf):
+        return ...
+
+    def write_release(self, dir):
+        (dir / "flash.bin").write_bytes(...)
+
     @runner("usb", default=True)
     def run_usb(self, elf):
         self.flash_usb(elf)
@@ -118,23 +133,27 @@ class Example(Soc):
 
     @flasher("usb")
     def flash_usb(self, elf):
-        for offset, path in self.write_files(self.contents(elf)):
-            ...
+        for content in self.contents:
+            ...  # self.file(content) to content.offset
 ```
 
-Each method takes the path of the application's ELF. What differs between boot
-modes is part of the method, which has `self.boot_mode`, rather than a runner of
-its own. A runner without a `@flasher` of the same name cannot be used with
-`flash`. One marked with `takes_args=True` finds what followed `--` in `self.args`;
-for the others, it is an error.
+`Soc.build` makes the images before a runner is called. Each runner and flasher
+takes the path of the application's ELF. What differs between boot modes is part
+of the method, which has `self.boot_mode`, rather than a runner of its own. A
+runner without a `@flasher` of the same name cannot be used with `flash`. One
+marked with `takes_args=True` finds what followed `--` in `self.args`; for the
+others, it is an error.
 
 | helper | |
 |---|---|
 | `Soc.resolved` | the fields of the target, and `config`, the settings of each crate |
-| `Soc.contents(elf)` | builds the bootloader, and returns everything to store in the flash, as `Content`s: a name, the offset in the flash and the data |
+| `Soc.contents` | everything to store in the flash, as `Content`s: a name, the offset in the flash and the data |
 | `Soc.data_contents()` | of those, the partition table and the images of data partitions |
-| `Soc.write_files(contents)` | writes them to `target/image/<target>/`, and returns the offset and file of each |
+| `Soc.file(content)` | the file that has it, in `Soc.image_dir` |
+| `Soc.bootloader` | the path of the bootloader's ELF, the crate that the target's `bootloader.crate` names |
 | `Soc.bootloader_image(elf)` | to be implemented: makes the bootloader's image from its ELF |
+| `Soc.write_release(dir)` | to be implemented: writes `contents` to `dir` as one file |
+| `Soc.build(elf)` | makes all of these; a SoC without a bootloader has its own |
 | `image.Elf` | the entry point and segments of an ELF file |
 | `openocd.OpenOcd` | runs OpenOCD commands, with the OpenOCD of a host tool |
 | `process.run` | runs a command, and turns a failure into an error message |
@@ -155,4 +174,4 @@ All are in the project, and none belong in git.
 | `target/devkit/test/<crate>/<test target>/` | the build directories of tests |
 | `target/devkit/resources/<crate>/` | the [resources](resources.md) of crates |
 | `target/devkit/index.json`, `switched` | the crates that the CLI found, and the switched target |
-| `target/image/<target>/` | what is stored in flash: `bootloader.bin`, `partitions.bin`, `app.bin` and `data/<name>.bin` |
+| `target/image/<target>/<profile>/` | the [images](#images), and what runners make from them; each build starts it anew |

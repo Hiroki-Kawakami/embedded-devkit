@@ -5,7 +5,7 @@
  * The simulator without a window. See docs/simulator.md.
  */
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use devkit_simulator::devices::{Exit, FlashFile};
 use devkit_simulator::elf::Elf;
 use devkit_simulator::machine::{Config, Machine};
+use devkit_simulator::remote::Remote;
 
 const USAGE: &str = "\
 usage: devkit-simulator [options] <elf>
@@ -21,6 +22,7 @@ usage: devkit-simulator [options] <elf>
   --cores N                  the number of harts (default: 1)
   --ram ADDRESS:SIZE         memory; can be given several times
   --flash ADDRESS:SIZE:FILE  the flash, whose contents are kept in the file
+  --control PATH             a Unix socket to make, which takes commands
   --timeout SECONDS          stop after this time, with exit status 124";
 
 const TIMEOUT_STATUS: u8 = 124;
@@ -28,6 +30,7 @@ const TIMEOUT_STATUS: u8 = 124;
 struct Options {
     config: Config,
     elf: String,
+    control: Option<PathBuf>,
     timeout: Option<Duration>,
 }
 
@@ -46,7 +49,7 @@ fn address(text: &str) -> Result<u32, String> {
 fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     let output = Arc::new(Mutex::new(std::io::stdout()));
     let mut config = Config { isa: "rv32imafc".parse()?, cores: 1, ram: Vec::new(), flash: None, output };
-    let (mut elf, mut timeout) = (None, None);
+    let (mut elf, mut control, mut timeout) = (None, None, None);
     while let Some(arg) = args.next() {
         if !arg.starts_with("--") {
             if elf.replace(arg).is_some() {
@@ -69,6 +72,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                 };
                 config.flash = Some((address(start)?, Arc::new(FlashFile::open(Path::new(path), number(len)?)?)));
             }
+            "--control" => control = Some(value.into()),
             "--timeout" => {
                 let seconds = value.parse().ok().and_then(|s| Duration::try_from_secs_f64(s).ok());
                 timeout = Some(seconds.ok_or_else(|| format!("--timeout: `{value}` is not a time"))?);
@@ -79,16 +83,20 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     if config.cores == 0 {
         return Err("--cores: there has to be one".into());
     }
-    Ok(Options { config, elf: elf.ok_or("which ELF?")?, timeout })
+    Ok(Options { config, elf: elf.ok_or("which ELF?")?, control, timeout })
 }
 
 fn run(options: &Options) -> Result<ExitCode, String> {
     let data = std::fs::read(&options.elf).map_err(|e| format!("{}: {e}", options.elf))?;
     let elf = Elf::parse(&data).map_err(|e| format!("{}: {e}", options.elf))?;
+    let remote = options.control.as_deref().map(Remote::listen).transpose()?;
     let end = options.timeout.map(|t| Instant::now() + t);
     loop {
         let machine = Machine::new(&options.config)?;
         machine.load(&elf)?;
+        if let Some(remote) = &remote {
+            remote.attach(machine.panel().clone());
+        }
         match machine.run(elf.entry, end.map(|e| e.saturating_duration_since(Instant::now()))) {
             Exit::Status(status) => return Ok(ExitCode::from(status as u8)),
             Exit::Reset => {}

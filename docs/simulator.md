@@ -71,6 +71,7 @@ The runner passes on what follows `--`, and sets the others from the target.
 
 | option | |
 |---|---|
+| `--control PATH` | makes a Unix socket there, which takes [commands](#control) |
 | `--timeout SECONDS` | stops after this time, with exit status 124 |
 | `--isa`, `--cores` | the extensions and number of harts |
 | `--ram ADDRESS:SIZE` | a memory |
@@ -78,6 +79,34 @@ The runner passes on what follows `--`, and sets the others from the target.
 
 A program goes on until it calls `soc_sim::system::exit`, whose argument is the exit
 status, also after a panic.
+
+## Control
+
+There is no window. With `--control`, another process uses the display and the
+touch panel, over a socket that stays across resets:
+
+```sh
+devkit run sim -- --control /tmp/sim.sock
+echo "touch 360 400" | nc -U /tmp/sim.sock
+```
+
+Each line is a command, answered by a line: `ok`, or `error: ` and why.
+
+| command | |
+|---|---|
+| `touch X Y [X Y]...` | the fingers that touch the panel from now on, in its coordinates; a finger is the same one as long as it has the same place in the list |
+| `release` | no finger touches any more |
+| `screenshot PATH` | writes what the display shows as a PNG file, and answers its size and brightness, which the picture leaves out |
+| `reset` | starts the program again |
+| `quit` | ends the simulator, with exit status 0 |
+
+A tap is `touch` and `release`, a drag several `touch` with some time in between.
+The program gets each of them, also if it is late. A relative `PATH` is from
+where the simulator was started. Programs that draw in the buffer that is shown
+may be half done in a screenshot, as they are on a display.
+
+`devkit_simulator::machine::Panel` has the same for programs that use the simulator
+as a library.
 
 ## Devices
 
@@ -88,7 +117,17 @@ without knowing what that leads to.
 
 The registers of a device are defined once, as constants in a `protocol.rs` that
 depends on nothing: that of the [SoC](../crates/soc/sim/src/protocol.rs), or of
-the device's driver. The simulator compiles the same file.
+the device's driver. The simulator compiles the same file. It has the address and
+the interrupt, too, which no other device may have.
+
+The simulator always has all devices, and no settings for them: what differs
+between boards, such as the size of the screen, a driver writes to the device's
+registers. A board has those that it registers drivers for:
+
+| | driver |
+|---|---|
+| a display of one layer, in RGB565 or BGR888, at 60 frames a second | [`driver_sim_display`](../crates/driver/sim/display/README.md) |
+| a touch panel of up to 10 fingers | [`driver_sim_touch`](../crates/driver/sim/touch/README.md) |
 
 ## Tests
 

@@ -61,3 +61,79 @@ pub const FLASH_ERASE: u32 = 1;
 pub const FLASH_PROGRAM: u32 = 2;
 pub const FLASH_SECTOR: usize = 0x1000;
 pub const FLASH_PAGE: usize = 0x100;
+
+/// Transforms, blends and fills pictures, one after the other.
+pub const BLITTER: usize = 0x1000_4000;
+/// Its source at the PLIC, which is on while there is something in
+/// `BLITTER_DONE`.
+pub const BLITTER_INTERRUPT: usize = 1;
+/// Writing the address of a `Blit` queues it.
+pub const BLITTER_SUBMIT: usize = 0x00;
+/// Reading takes the address of a `Blit` that is done, the oldest first, or 0.
+pub const BLITTER_DONE: usize = 0x04;
+
+/// The first source, scaled, turned counter-clockwise and then mirrored.
+pub const BLIT_TRANSFORM: u32 = 1;
+/// The second source over the first one, both of the size of the target.
+pub const BLIT_BLEND: u32 = 2;
+/// The color, whose alpha is stored rather than blended.
+pub const BLIT_FILL: u32 = 3;
+
+pub const BLIT_PENDING: u32 = 0;
+pub const BLIT_OK: u32 = 1;
+pub const BLIT_FAILED: u32 = 2;
+
+pub const BLIT_ARGB8888: u32 = 0;
+pub const BLIT_RGB888: u32 = 1;
+pub const BLIT_BGR888: u32 = 2;
+pub const BLIT_RGB565: u32 = 3;
+/// Of sources only. The rest of the pixel is that of `Blit::color`.
+pub const BLIT_A8: u32 = 4;
+
+pub const BLIT_ALPHA_KEEP: u32 = 0;
+pub const BLIT_ALPHA_FIXED: u32 = 1;
+/// Multiplied by n / 256.
+pub const BLIT_ALPHA_SCALE: u32 = 2;
+pub const BLIT_ALPHA_INVERT: u32 = 3;
+
+pub const BLIT_SCALE_ONE: u32 = 16;
+
+/// A rectangle of pixels.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct BlitPicture {
+    /// The address of the first one.
+    pub pixels: u32,
+    /// Bytes from the start of a row to that of the next.
+    pub pitch: u32,
+    pub width: u32,
+    pub height: u32,
+    pub format: u32,
+    /// Of sources only, as what follows: 1 exchanges red and blue.
+    pub rgb_swap: u32,
+    /// 1 reverses the bytes of each pixel, of `BLIT_ARGB8888` and
+    /// `BLIT_RGB565` only.
+    pub byte_swap: u32,
+    pub alpha_mode: u32,
+    pub alpha: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Blit {
+    pub operation: u32,
+    /// `BLIT_PENDING` until the blitter writes the result.
+    pub status: u32,
+    pub target: BlitPicture,
+    pub sources: [BlitPicture; 2],
+    /// As ARGB8888.
+    pub color: u32,
+    /// In units of 1 / `BLIT_SCALE_ONE`. The target has the size that the source
+    /// comes to, rounded down.
+    pub scale_x: u32,
+    pub scale_y: u32,
+    /// Quarters.
+    pub turns: u32,
+    pub mirror_x: u32,
+    pub mirror_y: u32,
+}

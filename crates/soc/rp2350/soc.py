@@ -24,6 +24,7 @@ PAYLOAD_OFFSET = 0x100
 OTP_ARCHSEL = 0x40120158
 ARCHSEL = {"armv8m": 0b00, "rv32imac": 0b11}
 CORE0 = {"armv8m": "rp2350.cm0", "rv32imac": "rp2350.rv0"}
+UF2_FAMILY = {"armv8m": 0xe48bff59, "rv32imac": 0xe48bff5a}
 # `j .`
 RISCV_WAIT_LOOP_CODE = 0x0000006f
 # Where the core that runs before the reset waits for it, apart from the wait
@@ -60,6 +61,10 @@ class Rp2350(host.Rp2Soc):
     @property
     def CORE0(self):
         return CORE0[self.arch]
+
+    @property
+    def UF2_FAMILY(self):
+        return UF2_FAMILY[self.arch]
 
     def select_core0(self):
         # Through the hart, a write that resets the chip leaves the debug

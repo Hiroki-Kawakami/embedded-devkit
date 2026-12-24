@@ -11,6 +11,9 @@ pub mod devices;
 pub mod elf;
 pub mod machine;
 pub mod memory;
+pub mod pixels;
+pub mod png;
+pub mod remote;
 pub mod riscv;
 
 // Shared with the firmware side, which uses parts the simulator does not.

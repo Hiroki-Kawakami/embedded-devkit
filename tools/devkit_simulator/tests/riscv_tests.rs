@@ -39,7 +39,7 @@ fn result(path: &Path) -> Result<(), String> {
                 std::thread::sleep(Duration::from_millis(1));
                 machine.memory().read(tohost, &mut value).unwrap();
             }
-            machine.control().end(match u32::from_le_bytes(value) {
+            machine.panel().control.end(match u32::from_le_bytes(value) {
                 0 => Exit::Timeout,
                 value => Exit::Status(value),
             });

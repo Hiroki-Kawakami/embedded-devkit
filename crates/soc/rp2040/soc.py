@@ -26,6 +26,7 @@ def crc32(data):
 
 class Rp2040(host.Rp2Soc):
     openocd = OpenOcd("openocd-raspberrypi", "interface/cmsis-dap.cfg", "target/rp2040.cfg", speed=5000)
+    UF2_FAMILY = 0xe48bff56
     CORE0 = "rp2040.core0"
     WATCHDOG = 0x40058000
     PSM_WDSEL = 0x40010008

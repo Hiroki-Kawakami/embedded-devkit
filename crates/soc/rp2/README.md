@@ -16,14 +16,22 @@ use it with their addresses. Their peripherals are in
 `launch_core1` expects core 1 to have just been reset, which the SoC does
 through its power-on state machine, and leaves both FIFOs empty.
 
+## Images
+
+`devkit build` also makes `flash.uf2`, which holds everything
+[to store in the flash](../../../docs/cli.md#images). It is copied to the drive
+that a board in BOOTSEL mode is, or loaded with picotool. It consists of whole
+sectors of 4 KB and leaves the others alone, such as an `nvs` partition without
+an image. It is for one SoC, and on the RP2350 for one kind of cores.
+
 ## Runners
 
-`host.py` is the base class of the `soc.py` of these SoCs, which set OpenOCD's
-configuration and name of core 0, the addresses of the watchdog and of the
-power-on state machine's reset selection, and the stack of the wait loop below,
-and make the image of the bootloader. A SoC with more than one kind of cores
-also selects the current core for OpenOCD, the cores that the next reset starts,
-and the code of the wait loop.
+`host.py` is the base class of the `soc.py` of these SoCs, which set the
+family of their UF2 files, OpenOCD's configuration and name of core 0, the
+addresses of the watchdog and of the power-on state machine's reset selection,
+and the stack of the wait loop below, and make the image of the bootloader. A
+SoC with more than one kind of cores also selects the current core for OpenOCD,
+the cores that the next reset starts, and the code of the wait loop.
 
 | | `devkit flash` | `devkit run` |
 |---|---|---|
