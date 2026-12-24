@@ -11,6 +11,9 @@ start of the flash   the bootloader          bootloader.flash of the SoC
 end
 ```
 
+A SoC without a bootloader has the table where its `partition_table` says, and the
+partitions after it.
+
 The table in the flash is what counts: the bootloader finds the application
 there, and applications their partitions.
 

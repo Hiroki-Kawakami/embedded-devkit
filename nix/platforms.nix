@@ -38,5 +38,9 @@
       archs = [ "armv8m" "rv32imac" ];
       tools = [ "openocd-raspberrypi" "picotool" ];
     };
+    sim = {
+      archs = [ "rv32imac" "rv32imafc" ];
+      tools = [ "devkit-simulator" ];
+    };
   };
 }

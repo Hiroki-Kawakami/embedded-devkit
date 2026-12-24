@@ -1,0 +1,23 @@
+# The simulator: see docs/simulator.md. With `riscvTests`, its tests also run
+# riscv-tests.
+{ pkgs, riscvTests ? false }:
+
+pkgs.rustPlatform.buildRustPackage ({
+  pname = "devkit-simulator";
+  version = "0.1.0";
+  src = pkgs.lib.fileset.toSource {
+    root = ../.;
+    fileset = pkgs.lib.fileset.unions [
+      ../tools/devkit_simulator/Cargo.toml
+      ../tools/devkit_simulator/Cargo.lock
+      ../tools/devkit_simulator/src
+      ../tools/devkit_simulator/tests
+      (pkgs.lib.fileset.fileFilter (file: file.name == "protocol.rs") ../crates)
+    ];
+  };
+  cargoRoot = "tools/devkit_simulator";
+  buildAndTestSubdir = "tools/devkit_simulator";
+  cargoLock.lockFile = ../tools/devkit_simulator/Cargo.lock;
+} // pkgs.lib.optionalAttrs riscvTests {
+  DEVKIT_RISCV_TESTS = "${import ./riscv-tests.nix { inherit pkgs; }}";
+})

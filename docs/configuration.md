@@ -131,6 +131,7 @@ application set them like settings, in the same order.
 | `memory` | the memories |
 | `boot_modes`, `boot_mode` | the [boot modes](boot.md#boot-modes), and the one to build for |
 | `bootloader` | `crate`, the crate of the bootloader; `flash`, where it is stored, and `sram`, what it uses while it runs, each an `offset` and a `length` in the memory of the same name, or in the one that `memory` names; and `partition_table`, the offset of the [partition table](partitions.md) in the flash, within the bootloader's part |
+| `partition_table` | of a SoC without a bootloader, instead of `bootloader`: the offset of the partition table in the flash |
 | `partition_align` | the alignment of partitions of the types `app` and `data` |
 | `partitions` | the [partitions](partitions.md) (optional) |
 | `code_memory`, `code` | [where groups of code go](code-placement.md) |

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * The threads on an OS, for unit tests and the simulator: those of the OS.
+ * The threads on an OS, for unit tests: those of the OS.
  */
 
 use std::cell::Cell;

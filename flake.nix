@@ -19,6 +19,8 @@
       {
         packages.devkit = devkitLib.devkitCli pkgs;
 
+        checks.simulator = import ./nix/simulator.nix { inherit pkgs; riscvTests = true; };
+
         devShells.default = devkitLib.mkShell {
           inherit system;
           socs = devkitLib.allSocs;

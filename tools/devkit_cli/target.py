@@ -8,10 +8,10 @@ from .error import Error, check_keys
 
 FIELDS = {
     "board", "soc", "arch", "archs", "triple", "toolchain", "custom_target", "has", "runner",
-    "memory", "boot_modes", "boot_mode", "bootloader", "partition_align", "partitions",
+    "memory", "boot_modes", "boot_mode", "bootloader", "partition_table", "partition_align", "partitions",
     "code_memory", "code", "max_cores", "cores", "main_stack_size", "interrupt_stack_size",
 }
-REQUIRED = FIELDS - {"custom_target", "has", "runner", "partitions"}
+REQUIRED = FIELDS - {"custom_target", "has", "runner", "bootloader", "partition_table", "partitions"}
 
 NORMAL = "normal"
 CODE_GROUP = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
@@ -41,10 +41,11 @@ class Resolved:
     has: list
     runner: str | None
     memory: dict
-    # Where the bootloader is stored, and what it uses while it runs.
-    bootloader_crate: str
-    bootloader_flash: Memory
-    bootloader_sram: Memory
+    # Where the bootloader is stored, and what it uses while it runs. None if
+    # there is no bootloader.
+    bootloader_crate: str | None
+    bootloader_flash: Memory | None
+    bootloader_sram: Memory | None
     partition_table: Memory
     partitions: list
     # The partition of the application image.
@@ -112,22 +113,28 @@ def resolve(evaluation, project_root):
     if "flash" not in memory:
         raise Error("there is no memory `flash`")
 
-    loader = t["bootloader"]
-    check_keys("bootloader", loader, {"crate", "flash", "sram", "partition_table"},
-               required={"crate", "flash", "sram", "partition_table"})
-    bootloader = {}
-    for name in ("flash", "sram"):
-        table = loader[name]
-        check_keys(f"bootloader `{name}`", table, {"memory", "offset", "length"}, required={"offset", "length"})
-        whole = find("bootloader", table.get("memory", name))
-        if table["offset"] + table["length"] > whole.length:
-            raise Error(f"bootloader `{name}` does not fit in memory `{whole.name}`")
-        bootloader[name] = Memory(whole.name, whole.origin + table["offset"], table["length"], whole.xip)
-    if bootloader["flash"].name != "flash":
-        raise Error("bootloader `flash` has to be in memory `flash`")
     flash = memory["flash"]
-    partition_table = Memory("flash", flash.origin + loader["partition_table"], partitions.TABLE_SIZE, flash.xip)
-    if not (bootloader["flash"].origin <= partition_table.origin and partition_table.end <= bootloader["flash"].end):
+    loader = t.get("bootloader")
+    if (loader is None) == ("partition_table" not in t):
+        raise Error("expected one of `bootloader` and, for a soc without one, `partition_table`")
+    bootloader = {"flash": None, "sram": None}
+    if loader is not None:
+        check_keys("bootloader", loader, {"crate", "flash", "sram", "partition_table"},
+                   required={"crate", "flash", "sram", "partition_table"})
+        for name in bootloader:
+            table = loader[name]
+            check_keys(f"bootloader `{name}`", table, {"memory", "offset", "length"}, required={"offset", "length"})
+            whole = find("bootloader", table.get("memory", name))
+            if table["offset"] + table["length"] > whole.length:
+                raise Error(f"bootloader `{name}` does not fit in memory `{whole.name}`")
+            bootloader[name] = Memory(whole.name, whole.origin + table["offset"], table["length"], whole.xip)
+        if bootloader["flash"].name != "flash":
+            raise Error("bootloader `flash` has to be in memory `flash`")
+    offset = t["partition_table"] if loader is None else loader["partition_table"]
+    partition_table = Memory("flash", flash.origin + offset, partitions.TABLE_SIZE, flash.xip)
+    # What the partitions come after.
+    reserved = bootloader["flash"] or partition_table
+    if not (reserved.origin <= partition_table.origin and partition_table.end <= reserved.end):
         raise Error("bootloader `partition_table` is not within bootloader `flash`")
 
     align = t["partition_align"]
@@ -136,7 +143,7 @@ def resolve(evaluation, project_root):
     entries = t.get("partitions")
     if entries is not None:
         entries = [{**e, "image": project_root / e["image"]} if "image" in e else e for e in entries]
-    parts = partitions.resolve(entries, bootloader["flash"].end - flash.origin, flash.length, align)
+    parts = partitions.resolve(entries, reserved.end - flash.origin, flash.length, align)
     app = next(p for p in parts if p.kind == "app")
     app_flash = Memory("flash", flash.origin + app.offset, app.size, flash.xip)
 
@@ -176,8 +183,9 @@ def resolve(evaluation, project_root):
         raise Error(f"cores is {cores}; soc `{t['soc']}` has {max_cores}")
     return Resolved(
         t["arch"], t["soc"], t["board"], t["triple"], t["toolchain"], t.get("custom_target", False),
-        list(t.get("has", [])), t.get("runner"), memory, loader["crate"], bootloader["flash"], bootloader["sram"],
-        partition_table, parts, app_flash, t["boot_mode"], sorted(boot_modes), code, data, max_cores, cores,
+        list(t.get("has", [])), t.get("runner"), memory, loader and loader["crate"], bootloader["flash"],
+        bootloader["sram"], partition_table, parts, app_flash, t["boot_mode"], sorted(boot_modes), code, data,
+        max_cores, cores,
         integer("main_stack_size", t["main_stack_size"], 1024, 131072),
         integer("interrupt_stack_size", t["interrupt_stack_size"], 512, 65536),
         memories["ram"], ram_groups, other_places, evaluation.config)

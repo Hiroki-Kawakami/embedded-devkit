@@ -12,6 +12,7 @@ its `devkit.ncl`, and runs the result. Nix provides the tools.
 | [RP2350](crates/soc/rp2350/README.md), Arm or RISC-V cores | [generic](crates/board/generic_rp2350/README.md), [Raspberry Pi Pico 2 and Pico 2 W](crates/board/raspberrypi_pico2/README.md) |
 | [ESP32-C6](crates/soc/esp32c6/README.md) | [generic](crates/board/generic_esp32c6/README.md), [Seeed Studio XIAO ESP32C6](crates/board/xiao_esp32c6/README.md) |
 | [ESP32-P4](crates/soc/esp32p4/README.md), revisions before 3 | [generic](crates/board/generic_esp32p4/README.md), [M5Stack Tab5](crates/board/m5stack_tab5/README.md) |
+| [a virtual one](crates/soc/sim/README.md), in the [simulator](docs/simulator.md) | [generic](crates/board/generic_sim/README.md) |
 
 ## Use from another project
 
@@ -82,8 +83,10 @@ devkit test devkit devkit_nvs
 
 `devkit` has a platform and threads of its own on an OS, which the tests of all
 crates run on. Its tests cover what the scheduler decides and the waiting of
-locks, channels and executors, but not register switching or interrupt timing,
-which take a test on the hardware.
+locks, channels and executors, but not register switching or interrupts. Those of
+RISC-V also run in the [simulator](docs/simulator.md), which has
+[tests of its own](docs/simulator.md#tests); their timing takes a test on the
+hardware.
 
 Clippy checks the crates for a target, and on the host with their tests:
 
@@ -135,10 +138,12 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_resources.py
 | [`soc_esp_boot`](crates/soc/esp/boot/README.md) | bootloader of Espressif's SoCs |
 | [`soc_esp32c6`](crates/soc/esp32c6/README.md) | ESP32-C6: registers, clocks, peripherals |
 | [`soc_esp32p4`](crates/soc/esp32p4/README.md) | ESP32-P4: registers, clocks, peripherals |
+| [`soc_sim`](crates/soc/sim/README.md) | the virtual SoC of the simulator |
 | [`board_generic_rp2040`](crates/board/generic_rp2040/README.md) | an RP2040 with nothing else, the base of its boards |
 | [`board_generic_rp2350`](crates/board/generic_rp2350/README.md) | an RP2350 with nothing else, the base of its boards |
 | [`board_generic_esp32c6`](crates/board/generic_esp32c6/README.md) | an ESP32-C6 with nothing else, the base of its boards |
 | [`board_generic_esp32p4`](crates/board/generic_esp32p4/README.md) | an ESP32-P4 with nothing else, the base of its boards |
+| [`board_generic_sim`](crates/board/generic_sim/README.md) | the virtual SoC with nothing else, the base of the boards in the simulator |
 | [`board_raspberrypi_pico`](crates/board/raspberrypi_pico/README.md) | Raspberry Pi Pico and Pico W |
 | [`board_raspberrypi_pico2`](crates/board/raspberrypi_pico2/README.md) | Raspberry Pi Pico 2 and Pico 2 W |
 | [`board_xiao_esp32c6`](crates/board/xiao_esp32c6/README.md) | Seeed Studio XIAO ESP32C6 |
@@ -158,5 +163,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_resources.py
 - [Resources](docs/resources.md) — fonts, icons and images made at build time.
 - [Code placement](docs/code-placement.md) — running functions from RAM with
   `#[code]`.
+- [Simulator](docs/simulator.md) — running applications on the host, on a virtual
+  SoC.
 - [Toolchain](docs/toolchain.md) — the pinned Rust nightly, custom targets and
   how to update them.

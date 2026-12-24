@@ -209,7 +209,8 @@ for the clocks and the console.
    kind `bin` that implements `devkit_boot::Soc`, or use that of its family; the
    SoC's `bootloader.crate` names it. The SoC's crate has `init_bootloader()`,
    which sets up the clocks with their defaults, and `init_early()`; a generic
-   board, `crates/board/generic_<name>`, has the console.
+   board, `crates/board/generic_<name>`, has the console. A SoC that needs no
+   bootloader sets `partition_table` instead.
 4. Add the SoC to `nix/platforms.nix`, with its archs and host tools, and host
    tools that are new to `hostTools` in `nix/lib.nix`.
 5. Mark functions with the [groups](code-placement.md) its `code` sets.

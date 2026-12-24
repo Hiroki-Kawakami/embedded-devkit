@@ -122,6 +122,12 @@ def target_module(resolved, settings):
     def spans(xip):
         return ", ".join(span(m) for m in resolved.memory.values() if m.xip == xip)
 
+    bootloader = [
+        "    /// Where the bootloader is stored.",
+        f"    pub const BOOTLOADER_FLASH: Range<usize> = {span(resolved.bootloader_flash)};",
+        "    /// What the bootloader uses while it runs.",
+        f"    pub const BOOTLOADER_SRAM: Range<usize> = {span(resolved.bootloader_sram)};",
+    ] if resolved.bootloader_crate else []
     lines = [
         f"    {constant('arch', resolved.arch_name)}",
         f"    {constant('soc', resolved.soc_name)}",
@@ -134,10 +140,7 @@ def target_module(resolved, settings):
         f"    pub const FLASH: Range<usize> = {span(resolved.memory['flash'])};",
         "    /// Where the partition table is stored.",
         f"    pub const PARTITION_TABLE: Range<usize> = {span(resolved.partition_table)};",
-        "    /// Where the bootloader is stored.",
-        f"    pub const BOOTLOADER_FLASH: Range<usize> = {span(resolved.bootloader_flash)};",
-        "    /// What the bootloader uses while it runs.",
-        f"    pub const BOOTLOADER_SRAM: Range<usize> = {span(resolved.bootloader_sram)};",
+        *bootloader,
         "    /// The memories code executes from in place.",
         f"    pub const XIP: &[Range<usize>] = &[{spans(True)}];",
         "    /// The memories that can be loaded to.",

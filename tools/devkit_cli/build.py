@@ -131,8 +131,6 @@ def sources(unit):
         return None
     files = []
     for line in text.splitlines():
-        if line.startswith(str(unit.out)) or ":" not in line:
-            continue
         target, _, rest = line.partition(": ")
         if not rest and target.endswith(":"):
             files.append(target[:-1].replace("\\ ", " "))

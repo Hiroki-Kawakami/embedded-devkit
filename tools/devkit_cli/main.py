@@ -17,9 +17,10 @@ project (the nearest devkit.ncl of an app):
   switch  [target]                 make the target the one to use, and write
                                    rust-project.json for it
   build   [target] [--debug]       build the application of the target
-  run     [target] [--runner R] [--debug]
+  run     [target] [--runner R] [--debug] [-- args]
                                    build, then start it with a runner of the
-                                   soc (default: the target's `runner`)
+                                   soc (default: the target's `runner`), which
+                                   may take arguments
   flash   [target] [--runner R] [--debug]
                                    build, then write it to flash without
                                    starting it
@@ -121,10 +122,10 @@ def clippy(dir, rest):
     return 0
 
 
-def execute(project, name, runner, debug, flash):
+def execute(project, name, runner, debug, flash, args):
     target, elf = build_target(project, name, debug)
     soc = load_soc(target)
-    soc.execute("flasher" if flash else "runner", soc.runner_name(runner or target.resolved.runner), elf)
+    soc.execute("flasher" if flash else "runner", soc.runner_name(runner or target.resolved.runner), elf, args)
     return 0
 
 
@@ -148,10 +149,12 @@ def run(args):
         build_target(Project.find(dir), one_target(rest, "build [target] [--debug]"), debug)
         return 0
     if command in ("run", "flash"):
+        flash = command == "flash"
+        rest, runner_args = (rest, []) if flash else split_args(rest)
         debug, rest = take(rest, "--debug")
         runner, rest = take(rest, "--runner", value=True)
-        name = one_target(rest, f"{command} [target] [--runner R] [--debug]")
-        return execute(Project.find(dir), name, runner, debug, command == "flash")
+        name = one_target(rest, f"{command} [target] [--runner R] [--debug]" + ("" if flash else " [-- args]"))
+        return execute(Project.find(dir), name, runner, debug, flash, runner_args)
     if command == "test":
         rest, test_args = split_args(rest)
         only, rest = take(rest, "--target", value=True)

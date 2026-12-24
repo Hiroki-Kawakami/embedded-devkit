@@ -58,6 +58,7 @@ rec {
       # By path rather than on PATH, as some have the same name: several OpenOCDs.
       hostTools = {
         "devkit-resgen" = "${import ./resgen.nix { inherit pkgs; }}/bin/devkit-resgen";
+        "devkit-simulator" = "${import ./simulator.nix { inherit pkgs; }}/bin/devkit-simulator";
         "esptool" = "${pkgs.esptool}/bin/esptool";
         "openocd-raspberrypi" = "${import ./openocd-raspberrypi.nix { inherit pkgs; }}/libexec/openocd/openocd";
         "picotool" = "${pkgs.picotool}/bin/picotool";

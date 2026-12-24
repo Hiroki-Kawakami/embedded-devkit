@@ -16,11 +16,13 @@ class Content:
     data: bytes
 
 
-def runner(name, default=False):
-    """Marks the method that runs an application ELF as `devkit run --runner <name>`."""
+def runner(name, default=False, takes_args=False):
+    """Marks the method that runs an application ELF as `devkit run --runner <name>`.
+    With `takes_args`, it finds what followed `--` in `self.args`."""
     def mark(method):
         method.runner = name
         method.default = default
+        method.takes_args = takes_args
         return method
     return mark
 
@@ -38,6 +40,7 @@ class Soc:
     def __init__(self, target):
         self.target = target
         self.resolved = target.resolved
+        self.args = []
 
     @property
     def boot_mode(self):
@@ -59,10 +62,13 @@ class Soc:
             raise Error(f"no runner `{name}`; expected one of {', '.join(sorted(runners))}")
         return name
 
-    def execute(self, kind, name, elf):
+    def execute(self, kind, name, elf, args):
         methods = self.methods(kind)
         if name not in methods:
             raise Error(f"runner `{name}` cannot write to flash")
+        if args and not getattr(methods[name], "takes_args", False):
+            raise Error(f"runner `{name}` takes no arguments")
+        self.args = args
         methods[name](self, elf)
 
     def build_bootloader(self):

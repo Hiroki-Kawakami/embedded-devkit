@@ -10,7 +10,8 @@ target with the same settings as the application. `devkit_boot` has the common
 part: loading the application image. What the boot
 ROM needs before it, and how the bootloader gets into RAM, is up to the SoC, as on
 [Raspberry Pi's SoCs](../crates/soc/rp2/boot/README.md) and
-[Espressif's SoCs](../crates/soc/esp/boot/README.md).
+[Espressif's SoCs](../crates/soc/esp/boot/README.md). The
+[simulator](simulator.md#start) loads the application itself, without one.
 
 Every start goes through the bootloader. Before it loads the application, it
 sets up what a chip needs to run as usual, the same whatever the application's

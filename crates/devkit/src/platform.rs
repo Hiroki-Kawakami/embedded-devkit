@@ -349,8 +349,7 @@ pub(crate) use kernel::{
     __devkit_switch_frame as switch_frame, __devkit_turn_off_interrupts as turn_off_interrupts,
 };
 
-/// The platform on an OS, for unit tests and the simulator: threads for cores,
-/// without interrupts.
+/// The platform on an OS, for unit tests: threads for cores, without interrupts.
 #[cfg(not(target_os = "none"))]
 pub(crate) mod host {
     use std::cell::Cell;

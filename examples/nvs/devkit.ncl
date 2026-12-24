@@ -12,5 +12,6 @@ fun devkit => devkit.app {
     pico2_riscv = { board = "raspberrypi_pico2", runner = "swd", arch = "rv32imac" },
     xiao = { board = "xiao_esp32c6" },
     tab5 = { board = "m5stack_tab5" },
+    sim = { board = "generic_sim" },
   },
 }

@@ -42,7 +42,7 @@ targets for the same board.
 | `targets` | list the targets |
 | `switch [target]` | make the target the one to use, and write `rust-project.json` for rust-analyzer |
 | `build [target] [--debug]` | build the application of the target |
-| `run [target] [--runner R] [--debug]` | build, then start it with a runner |
+| `run [target] [--runner R] [--debug] [-- args]` | build, then start it with a runner, which may take arguments |
 | `flash [target] [--runner R] [--debug]` | build, then write it to flash without starting it |
 | `clippy [target] [crate...] [--debug] [-- args]` | check the application, or the named crates of the target, with clippy |
 | `test [crate...] [--target T] [-- args]` | build and run the tests of crates |
@@ -125,7 +125,8 @@ class Example(Soc):
 Each method takes the path of the application's ELF. What differs between boot
 modes is part of the method, which has `self.boot_mode`, rather than a runner of
 its own. A runner without a `@flasher` of the same name cannot be used with
-`flash`.
+`flash`. One marked with `takes_args=True` finds what followed `--` in `self.args`;
+for the others, it is an error.
 
 | helper | |
 |---|---|
