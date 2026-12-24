@@ -138,7 +138,7 @@ impl Hart {
         }
     }
 
-    /// Runs on the calling thread, which `Signals::attach` was called on.
+    /// Runs on the calling thread, which the waiter of its signals is attached to.
     pub fn run(&mut self) -> Stop {
         loop {
             let Err(Trap { cause, value }) = self.execute() else {
@@ -175,8 +175,9 @@ impl Hart {
     }
 
     fn wait(&self) {
-        while self.signals.pending() & self.csrs.enabled == 0 && !self.signals.is_stopped() {
-            std::thread::park();
+        let ready = || self.signals.pending() & self.csrs.enabled != 0 || self.signals.is_stopped();
+        while !ready() {
+            self.signals.waiter().wait_unless(ready);
         }
     }
 
@@ -782,7 +783,7 @@ mod tests {
         let mut hart = hart(&[0x3044_5073, 0x1050_0073, EBREAK]);
         let signals = hart.signals.clone();
         let thread = std::thread::spawn(move || {
-            hart.signals.attach();
+            hart.signals.waiter().attach();
             hart.execute()
         });
         std::thread::sleep(std::time::Duration::from_millis(20));

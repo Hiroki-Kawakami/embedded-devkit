@@ -7,9 +7,10 @@
 
 use std::collections::VecDeque;
 use std::mem::{offset_of, size_of};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 
 use crate::bus::{Device, Line};
+use crate::clock::{FOREVER, Waiter};
 use crate::memory::Memory;
 use crate::part::{Board, Part};
 use crate::pixels::Format;
@@ -38,7 +39,7 @@ pub struct Blitter;
 
 impl Part for Blitter {
     fn start(&self, board: Board) -> Result<Arc<dyn Device>, String> {
-        Ok(Arc::new(Engine::new(board.memory, board.line)))
+        Ok(Arc::new(Engine::new(board)))
     }
 }
 
@@ -46,12 +47,13 @@ struct Engine {
     memory: Arc<Memory>,
     line: Box<dyn Line>,
     state: Mutex<State>,
-    changed: Condvar,
+    waiter: Waiter,
 }
 
 impl Engine {
-    fn new(memory: Arc<Memory>, line: Box<dyn Line>) -> Self {
-        Self { memory, line, state: Mutex::default(), changed: Condvar::new() }
+    fn new(board: Board) -> Self {
+        let Board { memory, clock, line } = board;
+        Self { memory, line, state: Mutex::default(), waiter: Waiter::new(clock) }
     }
 
     fn execute(&self, address: u32) -> Option<()> {
@@ -151,16 +153,19 @@ impl Device for Engine {
         }
         self.memory.find(value, size_of::<Blit>())?;
         self.state.lock().unwrap().queue.push_back(value);
-        self.changed.notify_all();
+        self.waiter.wake();
         Some(())
     }
 
     /// Carries out what is queued.
     fn run(&self) {
-        let mut state = self.state.lock().unwrap();
-        while !state.stop {
+        loop {
+            let mut state = self.state.lock().unwrap();
+            if state.stop {
+                return;
+            }
             let Some(address) = state.queue.pop_front() else {
-                state = self.changed.wait(state).unwrap();
+                self.waiter.wait(state, FOREVER);
                 continue;
             };
             drop(state);
@@ -175,7 +180,7 @@ impl Device for Engine {
 
     fn stop(&self) {
         self.state.lock().unwrap().stop = true;
-        self.changed.notify_all();
+        self.waiter.wake();
     }
 }
 
@@ -342,7 +347,8 @@ mod tests {
         write_words(&memory, TARGET, target);
         write_words(&memory, BLIT, unsafe { &*(&raw const blit).cast::<[u32; WORDS]>() });
         let on = Arc::new(AtomicBool::new(false));
-        let blitter = Engine::new(memory.clone(), Box::new(TestLine(on.clone())));
+        let line = Box::new(TestLine(on.clone()));
+        let blitter = Engine::new(Board { memory: memory.clone(), clock: Arc::default(), line });
         std::thread::scope(|scope| {
             scope.spawn(|| blitter.run());
             blitter.write(SUBMIT, BLIT).unwrap();

@@ -5,12 +5,11 @@
  * The display of driver_sim_display, which shows frames from memory.
  */
 
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use super::display_protocol as protocol;
 use crate::bus::{Device, Line};
-use crate::clock::Clock;
+use crate::clock::{Clock, FOREVER, Waiter};
 use crate::memory::Memory;
 use crate::part::{Board, Command, Part};
 use crate::pixels::Format;
@@ -120,13 +119,13 @@ struct Panel {
     clock: Arc<Clock>,
     line: Box<dyn Line>,
     state: Mutex<State>,
-    changed: Condvar,
+    waiter: Waiter,
 }
 
 impl Panel {
     fn new(board: Board) -> Self {
         let Board { memory, clock, line } = board;
-        Self { memory, clock, line, state: Mutex::default(), changed: Condvar::new() }
+        Self { waiter: Waiter::new(clock.clone()), memory, clock, line, state: Mutex::default() }
     }
 
     fn screen(&self) -> Option<Screen> {
@@ -192,7 +191,7 @@ impl Device for Panel {
                 state.due = self.clock.now();
                 let now = state.due;
                 self.start_frame(&mut state, now);
-                self.changed.notify_all();
+                self.waiter.wake();
             }
             INTERRUPT_CLEAR => self.line.set(false),
             BRIGHTNESS if value <= 100 => state.brightness = value,
@@ -203,24 +202,25 @@ impl Device for Panel {
 
     /// Starts frame after frame while the screen is on.
     fn run(&self) {
-        let mut state = self.state.lock().unwrap();
-        while !state.stop {
+        loop {
+            let mut state = self.state.lock().unwrap();
             let now = self.clock.now();
-            state = if state.shown.is_none() {
-                self.changed.wait(state).unwrap()
+            if state.stop {
+                return;
+            } else if state.shown.is_none() {
+                self.waiter.wait(state, FOREVER);
             } else if now < state.due {
-                let left = Duration::from_micros(state.due - now);
-                self.changed.wait_timeout(state, left).unwrap().0
+                let due = state.due;
+                self.waiter.wait(state, due);
             } else {
                 self.start_frame(&mut state, now);
-                state
-            };
+            }
         }
     }
 
     fn stop(&self) {
         self.state.lock().unwrap().stop = true;
-        self.changed.notify_all();
+        self.waiter.wake();
     }
 }
 

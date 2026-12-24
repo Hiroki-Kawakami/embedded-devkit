@@ -8,7 +8,9 @@
 use std::sync::{Arc, Condvar, Mutex};
 
 use crate::bus::Device;
+use crate::clock::FOREVER;
 use crate::protocol::{SYSTEM_EXIT, SYSTEM_RESET, SYSTEM_START};
+use crate::riscv::Signals;
 
 const EXIT: u32 = SYSTEM_EXIT as u32;
 const RESET: u32 = SYSTEM_RESET as u32;
@@ -35,25 +37,28 @@ struct State {
 
 /// What a machine waits for.
 pub struct Control {
+    harts: Vec<Arc<Signals>>,
     state: Mutex<State>,
-    changed: Condvar,
+    ended: Condvar,
 }
 
 impl Control {
-    pub fn new(harts: usize) -> Self {
-        Self { state: Mutex::new(State { exit: None, entries: vec![None; harts] }), changed: Condvar::new() }
+    pub fn new(harts: Vec<Arc<Signals>>) -> Self {
+        let state = Mutex::new(State { exit: None, entries: vec![None; harts.len()] });
+        Self { harts, state, ended: Condvar::new() }
     }
 
     /// Only the first one counts.
     pub fn end(&self, exit: Exit) {
         self.state.lock().unwrap().exit.get_or_insert(exit);
-        self.changed.notify_all();
+        self.ended.notify_all();
+        self.harts.iter().for_each(|hart| hart.waiter().wake());
     }
 
     /// `None` if there is no such hart. Has no effect on one that was started.
     pub fn start(&self, hart: usize, entry: u32) -> Option<()> {
         self.state.lock().unwrap().entries.get_mut(hart)?.get_or_insert(entry);
-        self.changed.notify_all();
+        self.harts[hart].waiter().wake();
         Some(())
     }
 
@@ -63,20 +68,23 @@ impl Control {
             if let Some(exit) = &state.exit {
                 return exit.clone();
             }
-            state = self.changed.wait(state).unwrap();
+            state = self.ended.wait(state).unwrap();
         }
     }
 
-    /// Where `hart` starts, or `None` if the machine ends first.
+    /// Where `hart` starts, or `None` if the machine ends first. For the
+    /// thread that runs the hart.
     pub fn wait_start(&self, hart: usize) -> Option<u32> {
-        let mut state = self.state.lock().unwrap();
-        while state.exit.is_none() {
+        loop {
+            let state = self.state.lock().unwrap();
+            if state.exit.is_some() {
+                return None;
+            }
             if state.entries[hart].is_some() {
                 return state.entries[hart];
             }
-            state = self.changed.wait(state).unwrap();
+            self.harts[hart].waiter().wait(state, FOREVER);
         }
-        None
     }
 }
 

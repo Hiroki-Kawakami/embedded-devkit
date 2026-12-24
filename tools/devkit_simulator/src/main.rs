@@ -20,7 +20,8 @@ usage: devkit-simulator [options] <file>
 
   --flash PATH       keep the contents of the flash in this file
   --control PATH     a Unix socket to make, which takes commands
-  --timeout SECONDS  stop after this time, with exit status 124";
+  --timeout SECONDS  stop after this time, with exit status 124
+  --skip-idle        do not wait for the time that the program only waits for";
 
 const TIMEOUT_STATUS: u8 = 124;
 
@@ -30,6 +31,7 @@ struct Options {
     flash: Option<PathBuf>,
     control: Option<PathBuf>,
     timeout: Option<Duration>,
+    skip_idle: bool,
 }
 
 fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -39,6 +41,10 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             if file.replace(arg).is_some() {
                 return Err("there is more than one file".into());
             }
+            continue;
+        }
+        if arg == "--skip-idle" {
+            options.skip_idle = true;
             continue;
         }
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
@@ -71,7 +77,7 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     let error = |e: String| format!("{}: {e}", options.file.display());
     let file = std::fs::read(&options.file).map_err(|e| error(e.to_string()))?;
     let flash = options.flash.as_ref().map(open_flash).transpose()?;
-    let session = Session::new(Arc::new(Mutex::new(std::io::stdout())), flash)?;
+    let session = Session::new(Arc::new(Mutex::new(std::io::stdout())), flash, options.skip_idle)?;
     let _remote = options.control.as_deref().map(|path| Remote::listen(path, session.clone())).transpose()?;
     session.load(&file).map_err(error)?;
     match session.wait(options.timeout) {

@@ -5,9 +5,10 @@
  * What the rest of the machine tells a hart, from any thread.
  */
 
-use std::sync::OnceLock;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::thread::Thread;
+
+use crate::clock::{Clock, Waiter};
 
 pub const SOFTWARE: u32 = 1 << 3;
 pub const TIMER: u32 = 1 << 7;
@@ -20,10 +21,15 @@ pub struct Signals {
     /// Makes the hart look at the rest before its next jump.
     attention: AtomicBool,
     stop: AtomicBool,
-    thread: OnceLock<Thread>,
+    /// Of the thread that runs the hart.
+    waiter: Waiter,
 }
 
 impl Signals {
+    pub fn new(clock: Arc<Clock>) -> Self {
+        Self { waiter: Waiter::new(clock), ..Self::default() }
+    }
+
     pub fn set(&self, interrupt: u32, on: bool) {
         if !on {
             self.pending.fetch_and(!interrupt, Ordering::Release);
@@ -52,18 +58,14 @@ impl Signals {
 
     pub(crate) fn alert(&self) {
         self.attention.store(true, Ordering::Release);
-        if let Some(thread) = self.thread.get() {
-            thread.unpark();
-        }
+        self.waiter.wake();
     }
 
     pub(crate) fn attention(&self) -> &AtomicBool {
         &self.attention
     }
 
-    /// For the thread that runs the hart, before it waits with `park`. What
-    /// was set before is found by looking after this.
-    pub fn attach(&self) {
-        let _ = self.thread.set(std::thread::current());
+    pub(crate) fn waiter(&self) -> &Waiter {
+        &self.waiter
     }
 }

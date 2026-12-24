@@ -5,13 +5,12 @@
  * Timers and software interrupts of the harts (RISC-V ACLINT specification).
  */
 
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use super::Signals;
 use super::signals::{SOFTWARE, TIMER};
 use crate::bus::Device;
-use crate::clock::Clock;
+use crate::clock::{Clock, FOREVER, Waiter};
 use crate::protocol::{ACLINT_MSIP, ACLINT_MTIME, ACLINT_MTIMECMP};
 
 const MSIP: u32 = ACLINT_MSIP as u32;
@@ -30,13 +29,13 @@ pub struct Aclint {
     clock: Arc<Clock>,
     harts: Vec<Arc<Signals>>,
     timers: Mutex<Timers>,
-    changed: Condvar,
+    waiter: Waiter,
 }
 
 impl Aclint {
     pub fn new(clock: Arc<Clock>, harts: Vec<Arc<Signals>>) -> Self {
-        let timers = Timers { compare: vec![u64::MAX; harts.len()], wake: u64::MAX, stop: false };
-        Self { clock, harts, timers: Mutex::new(timers), changed: Condvar::new() }
+        let timers = Timers { compare: vec![FOREVER; harts.len()], wake: FOREVER, stop: false };
+        Self { waiter: Waiter::new(clock.clone()), clock, harts, timers: Mutex::new(timers) }
     }
 
     fn set_compare(&self, hart: usize, high: bool, value: u32) {
@@ -50,9 +49,9 @@ impl Aclint {
         let compare = *compare;
         self.harts[hart].set(TIMER, compare <= self.clock.now());
         if compare < timers.wake {
-            // Until `run` sets it again, so that it is not notified twice.
+            // Until `run` sets it again, so that it is not woken twice.
             timers.wake = compare;
-            self.changed.notify_all();
+            self.waiter.wake();
         }
     }
 }
@@ -85,26 +84,25 @@ impl Device for Aclint {
 
     /// Interrupts harts as their timers fall due.
     fn run(&self) {
-        let mut timers = self.timers.lock().unwrap();
-        while !timers.stop {
+        loop {
+            let mut timers = self.timers.lock().unwrap();
+            if timers.stop {
+                return;
+            }
             let now = self.clock.now();
             for (hart, &compare) in self.harts.iter().zip(&timers.compare) {
                 if compare <= now {
                     hart.set(TIMER, true);
                 }
             }
-            let wake = timers.compare.iter().copied().filter(|&c| c > now).min().unwrap_or(u64::MAX);
+            let wake = timers.compare.iter().copied().filter(|&c| c > now).min().unwrap_or(FOREVER);
             timers.wake = wake;
-            timers = if wake == u64::MAX {
-                self.changed.wait(timers).unwrap()
-            } else {
-                self.changed.wait_timeout(timers, Duration::from_micros(wake - now)).unwrap().0
-            };
+            self.waiter.wait(timers, wake);
         }
     }
 
     fn stop(&self) {
         self.timers.lock().unwrap().stop = true;
-        self.changed.notify_all();
+        self.waiter.wake();
     }
 }

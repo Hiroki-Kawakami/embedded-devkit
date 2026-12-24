@@ -9,6 +9,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use devkit_simulator::clock::Clock;
 use devkit_simulator::control::Exit;
 use devkit_simulator::elf::Elf;
 use devkit_simulator::image::Image;
@@ -22,7 +23,7 @@ fn result(path: &Path) -> Result<(), String> {
     let elf = std::fs::read(path).map_err(|e| e.to_string())?;
     let tohost = Elf::parse(&elf)?.symbol("tohost").ok_or("no symbol `tohost`")?;
     let image = Image { isa: "rv32imafc".parse()?, cores: 1, ram: vec![(RAM, 0x10_0000)], flash: None, elf };
-    let machine = Machine::new(&image, &[])?;
+    let machine = Machine::new(&image, &[], Clock::default())?;
     let exit = std::thread::scope(|scope| {
         scope.spawn(|| {
             let end = Instant::now() + TIMEOUT;

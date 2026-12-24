@@ -10,6 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
+use crate::clock::Clock;
 use crate::control::{Control, Exit};
 use crate::devices::{Devices, Output};
 use crate::image::Image;
@@ -40,6 +41,7 @@ struct Shared {
 }
 
 pub struct Session {
+    skip_idle: bool,
     devices: Devices,
     shared: Mutex<Shared>,
     changed: Condvar,
@@ -49,11 +51,12 @@ const COMMANDS: [(&str, &str); 3] = [("reset", ""), ("quit", ""), ("help", "")];
 
 impl Session {
     /// Without a program yet. The flash keeps its contents in `flash`, or
-    /// forgets them with the session.
-    pub fn new(output: Output, flash: Option<File>) -> Result<Arc<Self>, String> {
+    /// forgets them with the session. `skip_idle` is that of `Clock`.
+    pub fn new(output: Output, flash: Option<File>, skip_idle: bool) -> Result<Arc<Self>, String> {
         let state = State::Ended(Exit::Fault("there is no program".into()));
         let shared = Mutex::new(Shared { state, request: None, control: None });
-        let session = Arc::new(Self { devices: Devices::new(output, flash)?, shared, changed: Condvar::new() });
+        let devices = Devices::new(output, flash)?;
+        let session = Arc::new(Self { skip_idle, devices, shared, changed: Condvar::new() });
         thread::spawn({
             let session = session.clone();
             move || session.run()
@@ -147,6 +150,10 @@ impl Session {
         self.changed.notify_all();
     }
 
+    fn machine(&self, image: &Image) -> Result<Machine, String> {
+        Machine::new(image, self.devices.slots(), Clock::new(self.skip_idle))
+    }
+
     fn run(&self) {
         let mut image = None;
         loop {
@@ -159,10 +166,10 @@ impl Session {
                 Some(Request::Load(new)) => {
                     let applied = self.devices.flash.load(new.flash.as_ref());
                     let new = image.insert(new);
-                    applied.and_then(|()| Machine::new(new, self.devices.slots()))
+                    applied.and_then(|()| self.machine(new))
                 }
                 Some(Request::Reset) | None => match &image {
-                    Some(image) => Machine::new(image, self.devices.slots()),
+                    Some(image) => self.machine(image),
                     None => Err("there is no program".into()),
                 },
             };
@@ -202,7 +209,10 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
-    use crate::protocol::{CONSOLE, FLASH, FLASH_COMMAND, FLASH_ERASE, FLASH_OFFSET, SYSTEM, SYSTEM_EXIT, SYSTEM_RESET};
+    use crate::protocol::{
+        ACLINT, ACLINT_MTIMECMP, CONSOLE, FLASH, FLASH_COMMAND, FLASH_ERASE, FLASH_OFFSET, SYSTEM, SYSTEM_EXIT,
+        SYSTEM_RESET,
+    };
 
     const FLASH_START: usize = 0x4000_0000;
     const RAM: usize = 0x8000_0000;
@@ -225,6 +235,8 @@ mod tests {
     }
 
     const FOREVER: u32 = 0x6f;
+    const WFI: u32 = 0x1050_0073;
+    const CSRW_MIE_T1: u32 = 0x3043_1073;
 
     /// Writes `value` to a register of the device at `address`.
     fn write(address: usize, register: usize, value: u32) -> [u32; 4] {
@@ -258,7 +270,7 @@ mod tests {
 
     fn session() -> (Arc<Session>, Arc<Mutex<Vec<u8>>>) {
         let output = Arc::new(Mutex::new(Vec::new()));
-        (Session::new(output.clone(), None).unwrap(), output)
+        (Session::new(output.clone(), None, false).unwrap(), output)
     }
 
     const LONG: Option<Duration> = Some(Duration::from_secs(20));
@@ -300,6 +312,26 @@ mod tests {
         assert!(matches!(session.wait(Some(Duration::from_millis(50))), State::Starting | State::Running));
         session.quit();
         while session.wait(LONG) != State::Quit {}
+    }
+
+    #[test]
+    fn idle_time_can_be_skipped() {
+        // Waits for more than an hour, on hart 0 while hart 1 is not started.
+        let sleep = [
+            &write(ACLINT + ACLINT_MTIMECMP, 4, 1)[..],
+            &write(ACLINT + ACLINT_MTIMECMP, 0, 0),
+            &[lui(T1, 0), addi(T1, 0x80), CSRW_MIE_T1, WFI],
+            &write(SYSTEM, SYSTEM_EXIT, 5),
+        ]
+        .concat();
+        for (skip_idle, end) in [(true, State::Ended(Exit::Status(5))), (false, State::Running)] {
+            let session = Session::new(Arc::new(Mutex::new(Vec::new())), None, skip_idle).unwrap();
+            session.load(&file(&sleep, b"")).unwrap();
+            let timeout = if skip_idle { LONG } else { Some(Duration::from_millis(50)) };
+            assert_eq!(session.wait(timeout), end);
+            session.quit();
+            while session.wait(LONG) != State::Quit {}
+        }
     }
 
     #[test]

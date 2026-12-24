@@ -33,7 +33,7 @@ the time that the host needs for them.
 | harts | RV32I with the extensions of the target's arch out of M, A, F and C, Zicsr and Zifencei, in machine mode only |
 | interrupts | the ACLINT for timers and software interrupts, and the PLIC for devices |
 | memory protection | 16 entries of the PMP, with the rule locking bypass of Smepmp, by which `soc_sim` guards stacks |
-| time | `mtime` counts microseconds of real time |
+| time | `mtime` counts microseconds of real time, and of what is [skipped](#skipping-idle-time) |
 
 Each hart runs on a thread of the host, so harts run at the same time and in no
 fixed order. Accesses to memory are as weakly ordered as those of the host.
@@ -49,7 +49,7 @@ on them:
 
 Instructions are decoded once and kept, so that code that was written has no
 effect before `fence.i`. The PMP's permission to execute is only checked as
-instructions are decoded. `mcycle` counts nanoseconds of real time, and there is no
+instructions are decoded. `mcycle` counts the nanoseconds of `mtime`, and there is no
 `minstret`.
 
 An exception without a handler ends the program with an error.
@@ -106,9 +106,22 @@ The runner passes on what follows `--`, and sets `--flash`.
 | `--flash PATH` | keeps the contents of the flash in this file; without it, the flash is erased at first |
 | `--control PATH` | makes a Unix socket there, which takes [commands](#control) |
 | `--timeout SECONDS` | stops after this time, with exit status 124 |
+| `--skip-idle` | skips the time in which [nothing happens](#skipping-idle-time) |
 
 A program goes on until it calls `soc_sim::system::exit`, whose argument is the exit
 status, also after a panic.
+
+### Skipping idle time
+
+With `--skip-idle`, a program that sleeps for a minute is done at once. When all
+harts wait in `wfi` and no device works on anything, time goes on to the next
+timer, or to the next frame while the display is on. The program sees every timer
+and frame in the same order as without, and its clocks show the time that it
+waited for. While anything runs, time passes as it does for the host.
+
+`--timeout` is in real time, and so is the time between [commands](#control): more
+of the program's time passes in it, by as much as the program is idle. A
+program that never ends keeps the host busy.
 
 ## Control
 
@@ -159,7 +172,7 @@ file in `src/devices/`, of two sides:
 
 | | lasts | |
 |---|---|---|
-| `Device` | until a reset | the registers; raises and lowers its `Line` without knowing what that leads to, and may `run` on a thread of its own |
+| `Device` | until a reset | the registers; raises and lowers its `Line` without knowing what that leads to, and may `run` on a thread of its own, where it waits with a `Waiter`, by which the clock knows that it is idle |
 | `Part` | as long as the session | makes the `Device` for each start; has the state that a reset leaves as it is, what the device uses of the host, and commands |
 
 `Devices::new` lists them, with their addresses and interrupts. Nothing else has

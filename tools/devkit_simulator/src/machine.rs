@@ -40,7 +40,7 @@ pub struct Machine {
 impl Machine {
     /// Copies the segments of the program, also to the flash, but not to what
     /// keeps its contents.
-    pub fn new(image: &Image, slots: &[Slot]) -> Result<Self, String> {
+    pub fn new(image: &Image, slots: &[Slot], clock: Clock) -> Result<Self, String> {
         let mut memory = Memory::new();
         for &(start, len) in &image.ram {
             memory.add(start, len, true)?;
@@ -50,10 +50,10 @@ impl Machine {
         }
         let memory = Arc::new(memory);
 
-        let clock = Arc::new(Clock::new());
-        let signals: Vec<Arc<Signals>> = (0..image.cores).map(|_| Arc::default()).collect();
+        let clock = Arc::new(clock);
+        let signals: Vec<_> = (0..image.cores).map(|_| Arc::new(Signals::new(clock.clone()))).collect();
         let plic = Arc::new(Plic::new(signals.clone()));
-        let control = Arc::new(Control::new(image.cores));
+        let control = Arc::new(Control::new(signals.clone()));
 
         let mut bus = Bus::default();
         bus.add(ACLINT, ACLINT_LEN, Arc::new(Aclint::new(clock.clone(), signals.clone())));
@@ -104,9 +104,9 @@ impl Machine {
     }
 
     fn run_hart(&self, id: usize) {
-        let Some(entry) = self.control.wait_start(id) else { return };
         let signals = &self.signals[id];
-        signals.attach();
+        signals.waiter().attach();
+        let Some(entry) = self.control.wait_start(id) else { return };
         let (memory, bus, clock) = (self.memory.clone(), self.bus.clone(), self.clock.clone());
         let mut hart = Hart::new(id as u32, self.isa, entry, memory, bus, signals.clone(), clock);
         if let Stop::NoHandler { cause, pc, value } = hart.run() {

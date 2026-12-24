@@ -17,7 +17,7 @@ pub trait Device: Send + Sync {
     fn write(&self, offset: u32, value: u32) -> Option<()>;
 
     /// Called on a thread of its own as the machine starts, for what the device
-    /// does by itself until `stop`.
+    /// does by itself until `stop`. It has to wait with a `clock::Waiter`.
     fn run(&self) {}
 
     /// The machine ends. May come before `run`.
