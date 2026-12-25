@@ -16,7 +16,7 @@ def write_release(build):
     (build.dir / "all").write_bytes(b"".join(c.data for c in build.contents))
 
 
-EXAMPLE = Host(SimpleNamespace(bootloader_image=lambda resolved, elf: b"boot", write_release=write_release))
+EXAMPLE = Host([SimpleNamespace(bootloader_image=lambda resolved, elf: b"boot", write_release=write_release)])
 
 
 class Build(unittest.TestCase):

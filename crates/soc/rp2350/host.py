@@ -4,8 +4,6 @@ import struct
 from devkit_cli.host import flasher, rp2, runner
 from devkit_cli.openocd import OpenOcd
 
-USB_ID = "2e8a:0009"
-
 # The block that makes the boot ROM copy the bootloader to SRAM and start it
 # (RP2350 datasheet, chapter 5).
 BLOCK_START = 0xffffded3
@@ -41,8 +39,7 @@ WATCHDOG_CTRL_ENABLE = 0x40000000
 WATCHDOG_DELAY = 0x10000
 
 # Both kinds of cores, as the chip runs either.
-OPENOCD = OpenOcd("openocd-raspberrypi", "interface/cmsis-dap.cfg", "target/rp2350.cfg", speed=5000,
-                  variables={"USE_CORE": "{cm0 cm1 rv0 rv1}"})
+OPENOCD = OpenOcd("openocd-raspberrypi", "target/rp2350.cfg", variables={"USE_CORE": "{cm0 cm1 rv0 rv1}"})
 # Through the hart, a write that resets the chip leaves the debug module busy
 # for good.
 SELECT_CORE0 = (f"if {{[target_present {CORE0['armv8m']}]}} {{targets {CORE0['armv8m']}}} "

@@ -28,6 +28,7 @@ fun devkit => devkit.soc {
   partition_align = { app = 0x10000, data = 0x1000 },
   code_memory = { ram = "sram", tcm = "tcm" },
   code = { kernel = "ram", uart_isr = "normal" },
+  host.usb_id = "303a:1001",
 
   options.soc = {
     revision = devkit.choice ["v1"] { default = "v1" },

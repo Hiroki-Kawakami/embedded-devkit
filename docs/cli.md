@@ -113,8 +113,8 @@ checked again, and what clippy said about it is shown again.
 ## Runners
 
 A runner is a way to run an application on the SoC. Each SoC has its own, one of
-them the default, and its README describes them. The target's `runner` changes
-the default; `--runner` overrides both.
+them the default, and its README describes them; a board can add some. The
+target's `runner` changes the default; `--runner` overrides both.
 
 `run` starts the application in the way that its [boot mode](boot.md#boot-modes)
 calls for. What a runner writes on the way depends on that: it need not write to
@@ -130,8 +130,6 @@ by their names and marks:
 
 ```python
 from devkit_cli.host import flasher, runner
-
-USB_ID = "1234:5678"
 
 def bootloader_image(resolved, elf):
     return ...
@@ -155,7 +153,6 @@ def flash_usb(build, port):
 | `bootloader_image(resolved, elf)` | returns the bootloader's image, from its ELF as an `image.Elf` |
 | `write_release(build)` | writes `build.contents` to `build.dir` as one file |
 | `make_images(build)` | instead of these two, for a SoC without a bootloader: writes all that its runners need |
-| `USB_ID` | the vendor and product ID by which the serial port of a board is found |
 | `PORT_VARIABLE` | an environment variable that names the port, if `--port` does not |
 | `CONSOLE = "socket"` | the program is in a simulator, which shares it over a socket; its runner returns the process |
 
@@ -168,6 +165,12 @@ error for the others, and `scripted`, whether a script follows.
 While a runner or flasher works, nobody else has the serial port open, and it is
 `port`, or `None` if there is none. One that does not use it is marked with
 `uses_port=False`; it gets none, and the port stays open.
+
+A board can have a `host.py` too, for what [`host`](configuration.md#the-target)
+in its `devkit.ncl` cannot express. It comes after that of the SoC, and that of
+the board it `extends`. A function of the same name, or a runner or flasher with
+the same mark, takes the place of the earlier one. The last runner that is
+marked as the default is it.
 
 What is built does not change any more. `build` has:
 
@@ -188,7 +191,7 @@ these modules. For all of them, there are:
 | | |
 |---|---|
 | `image.Elf` | the entry point and segments of an ELF file |
-| `openocd.OpenOcd` | runs OpenOCD commands, with the OpenOCD of a host tool |
+| `openocd.OpenOcd` | runs OpenOCD commands, with the OpenOCD of a host tool and `build.resolved.debugger` |
 | `process.run` | runs a command, and turns a failure into an error message |
 | `process.tool(name)` | the path of a host tool |
 

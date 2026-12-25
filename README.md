@@ -96,11 +96,13 @@ devkit clippy pico devkit soc_rp2040 board_raspberrypi_pico
 devkit clippy --tests
 ```
 
-The rules of the evaluation of `devkit.ncl`, and what the CLI does for resources,
-have tests of their own:
+The rules of the evaluation of `devkit.ncl`, how `host.py` files are combined,
+and what the CLI does for images and resources, have tests of their own:
 
 ```sh
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_evaluate.py
+PYTHONPATH=tools python3 tools/devkit_cli/tests/test_host.py
+PYTHONPATH=tools python3 tools/devkit_cli/tests/test_images.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_resources.py
 ```
 

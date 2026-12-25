@@ -1,7 +1,7 @@
 # Flashing and running on the ESP32-P4, over its USB Serial/JTAG (esptool).
 from devkit_cli.error import Error
 from devkit_cli.host import espressif, flasher, runner
-from devkit_cli.host.espressif import PORT_VARIABLE, USB_ID, write_release
+from devkit_cli.host.espressif import PORT_VARIABLE, write_release
 from devkit_cli.image import Elf
 
 # Revisions before 3 differ, and need images of their own.

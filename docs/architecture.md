@@ -201,6 +201,9 @@ for the clocks and the console.
    its `init()` awaits that one's `init()` and then registers the board's own
    devices. Those that do not depend on each other are made with `join!`, so
    that one's waits for its hardware do not hold up the others.
+2. If its serial port or debugger differ from the SoC's, set
+   [`host`](configuration.md#the-target). Add a `host.py` only for another way
+   to [make images or run them](cli.md#adding-images-and-runners).
 
 A board for the [simulator](simulator.md) that stands for a real one is a board of
 its own, in the directory `sim` of the real one, as `board_m5stack_tab5_sim`.

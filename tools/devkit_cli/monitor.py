@@ -88,11 +88,11 @@ def execute(args):
 
 class Port:
     """To the program on the board at the serial port `path`, or at the only
-    one with the USB ID `usb_id`. Its `options` are those of devkit-monitor."""
+    one with one of `usb_ids`. Its `options` are those of devkit-monitor."""
 
-    def __init__(self, usb_id, path):
+    def __init__(self, usb_ids, path):
         self.path = path
-        self.options = ["--port", path] if path else ["--usb", usb_id]
+        self.options = ["--port", path] if path else ["--usb", ",".join(usb_ids)]
 
     def lend(self, uses_port):
         return Lent(self.options, not uses_port)

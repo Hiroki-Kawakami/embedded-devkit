@@ -87,8 +87,8 @@ def trigger_at_once(watchdog):
     )
 
 
-def openocd(chip, *commands):
-    chip.openocd.run(*chip.select_core0, *commands)
+def openocd(build, chip, *commands):
+    chip.openocd.run(build.resolved.debugger, *chip.select_core0, *commands)
 
 
 def watchdog_reset(chip, *scratch):
@@ -142,8 +142,8 @@ def swd_write(build, chip, contents):
     dir.mkdir(parents=True, exist_ok=True)
     partial = sorted(block for block, (_, covered) in blocks.items() if 0 in covered)
     if partial:
-        openocd(chip, "reset halt", *(f"flash read_bank 0 {{{dir / f'read-{b}.bin'}}} "
-                                      f"{b * ERASE_BLOCK:#x} {ERASE_BLOCK:#x}" for b in partial))
+        openocd(build, chip, "reset halt", *(f"flash read_bank 0 {{{dir / f'read-{b}.bin'}}} "
+                                             f"{b * ERASE_BLOCK:#x} {ERASE_BLOCK:#x}" for b in partial))
         for block in partial:
             old = (dir / f"read-{block}.bin").read_bytes()
             data, covered = blocks[block]
@@ -164,7 +164,7 @@ def swd_write(build, chip, contents):
 
 
 def flash_swd(build, chip):
-    openocd(chip, "reset halt", *swd_write(build, chip, build.contents))
+    openocd(build, chip, "reset halt", *swd_write(build, chip, build.contents))
 
 
 def run_swd(build, chip):
@@ -181,10 +181,10 @@ def run_swd(build, chip):
         # Reset needs only the PC. Bit 0 of the entry is the Thumb bit. Not
         # `resume` with the address: it starts all cores of an SMP group there,
         # also core 1, which waits in the boot ROM.
-        openocd(chip, "reset halt", *reset_to_wait_loop(chip), *write, *loads,
+        openocd(build, chip, "reset halt", *reset_to_wait_loop(chip), *write, *loads,
                 f"load_image {{{build.elf}}}", f"reg pc {bootloader.entry & ~1:#x}", "resume")
     else:
-        openocd(chip, "reset halt", *swd_write(build, chip, build.contents), *watchdog_reset(chip, 0))
+        openocd(build, chip, "reset halt", *swd_write(build, chip, build.contents), *watchdog_reset(chip, 0))
 
 
 def flash_usb(build):

@@ -9,13 +9,14 @@ from .error import Error, check_keys
 FIELDS = {
     "board", "soc", "arch", "archs", "triple", "toolchain", "custom_target", "has", "runner",
     "memory", "boot_modes", "boot_mode", "bootloader", "partition_table", "partition_align", "partitions",
-    "code_memory", "code", "max_cores", "cores", "main_stack_size", "interrupt_stack_size",
+    "code_memory", "code", "max_cores", "cores", "main_stack_size", "interrupt_stack_size", "host",
 }
-REQUIRED = FIELDS - {"custom_target", "has", "runner", "bootloader", "partition_table", "partitions"}
+REQUIRED = FIELDS - {"custom_target", "has", "runner", "bootloader", "partition_table", "partitions", "host"}
 
 NORMAL = "normal"
 CODE_GROUP = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
 RESERVED_CODE_GROUPS = {"ram"}
+USB_ID = re.compile(r"[0-9a-f]{4}:[0-9a-f]{4}")
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,13 @@ class Memory:
     @property
     def end(self):
         return self.origin + self.length
+
+
+@dataclass(frozen=True)
+class Debugger:
+    interface: str
+    # In kHz.
+    speed: int
 
 
 @dataclass(frozen=True)
@@ -67,6 +75,10 @@ class Resolved:
     places: list
     # The settings of each crate.
     config: dict
+    # What the serial port of the board may be, and what its debug port is
+    # connected to.
+    usb_ids: tuple
+    debugger: Debugger | None
 
 
 def integer(where, value, low, high=None):
@@ -87,6 +99,22 @@ def resolve_code(table, allowed):
         if place not in allowed:
             raise Error(f"code `{name}` is `{place}`; expected one of {', '.join(allowed)}")
     return table
+
+
+def resolve_host(table):
+    check_keys("host", table, {"usb_id", "debugger"})
+    ids = table.get("usb_id", [])
+    ids = ids if isinstance(ids, list) else [ids]
+    for id in ids:
+        if not isinstance(id, str) or not USB_ID.fullmatch(id):
+            raise Error(f"host.usb_id is `{id}`; expected <vendor>:<product>, each of 4 lowercase hexadecimal digits")
+    debugger = table.get("debugger")
+    if debugger is not None:
+        check_keys("host.debugger", debugger, {"interface", "speed"}, required={"interface", "speed"})
+        if not isinstance(debugger["interface"], str):
+            raise Error(f"host.debugger.interface is `{debugger['interface']}`; expected a string")
+        debugger = Debugger(debugger["interface"], integer("host.debugger.speed", debugger["speed"], 1))
+    return tuple(ids), debugger
 
 
 def section_group(name):
@@ -188,4 +216,4 @@ def resolve(evaluation, project_root):
         max_cores, cores,
         integer("main_stack_size", t["main_stack_size"], 1024, 131072),
         integer("interrupt_stack_size", t["interrupt_stack_size"], 512, 65536),
-        memories["ram"], ram_groups, other_places, evaluation.config)
+        memories["ram"], ram_groups, other_places, evaluation.config, *resolve_host(t.get("host", {})))

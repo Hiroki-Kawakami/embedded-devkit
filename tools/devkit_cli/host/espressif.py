@@ -8,7 +8,6 @@ from .. import process
 from ..error import Error
 from ..image import Elf
 
-USB_ID = "303a:1001"
 PORT_VARIABLE = "ESPTOOL_PORT"
 
 FLASH_MODE_DIO = 2

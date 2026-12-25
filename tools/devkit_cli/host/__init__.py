@@ -1,6 +1,6 @@
-# What runs on the host for a SoC: how to make the images of an application, and
-# to flash and run it. The functions are in host.py in the directory of the
-# SoC's crate. See docs/cli.md.
+# What runs on the host for a target: how to make the images of an application,
+# and to flash and run it. The functions are in host.py in the directories of
+# the crates of the SoC and of the boards. See docs/cli.md.
 import importlib.util
 import os
 import shutil
@@ -84,34 +84,43 @@ def with_port(function, port):
     return {"port": port} if function.uses_port else {}
 
 
-class Host:
-    """The functions of a host.py."""
+def marked(module, kind):
+    """The functions marked with `kind`, "runner" or "flasher"."""
+    return [f for f in vars(module).values() if callable(f) and hasattr(f, kind)]
 
-    def __init__(self, module):
-        self.module = module
-        functions = [f for f in vars(module).values() if callable(f)]
-        self.runners = {f.runner: f for f in functions if hasattr(f, "runner")}
-        self.flashers = {f.flasher: f for f in functions if hasattr(f, "flasher")}
+
+class Host:
+    """The functions of the host.py files `modules`. Those of a later one take
+    the place of others of the same name."""
+
+    def __init__(self, modules):
+        self.modules = modules
+        self.runners = {f.runner: f for m in modules for f in marked(m, "runner")}
+        self.flashers = {f.flasher: f for m in modules for f in marked(m, "flasher")}
 
     def find(self, name):
-        return getattr(self.module, name, None)
+        return next((getattr(m, name) for m in reversed(self.modules) if hasattr(m, name)), None)
 
     def runner_name(self, name):
         """`name`, checked, or the default runner."""
         if name is None:
-            name = next((n for n, f in self.runners.items() if f.default), None)
+            defaults = [f.runner for m in self.modules for f in marked(m, "runner") if f.default]
+            name = defaults[-1] if defaults else None
         if name not in self.runners:
             raise Error(f"no runner `{name}`; expected one of {', '.join(sorted(self.runners))}")
         return name
 
-    def connection(self, work, port):
+    def connection(self, resolved, work, port):
         """To the program of the target with the directory `work`, on the board
         at the serial port `port` or the only one there is."""
         if self.find("CONSOLE") == "socket":
             if port:
                 raise Error("the simulator has no serial port")
             return monitor.Socket(monitor.socket_path(work))
-        return monitor.Port(self.find("USB_ID"), port or os.environ.get(self.find("PORT_VARIABLE") or ""))
+        port = port or os.environ.get(self.find("PORT_VARIABLE") or "")
+        if not port and not resolved.usb_ids:
+            raise Error("the target has no `host.usb_id` to find the serial port by; name it with --port")
+        return monitor.Port(resolved.usb_ids, port)
 
     def make_images(self, resolved, elf, build_bootloader, dir, work):
         """What `devkit build` leaves besides the application `elf`."""
@@ -164,13 +173,21 @@ class Host:
                               function.uses_port, monitor.command(connection.options, build.elf, script, plain))
 
 
-def load(target):
-    """The host code of the soc of `target`."""
-    name = target.resolved.soc_name
-    path = target.project.index.get(f"soc_{name}").dir / FILE
-    if not path.is_file():
-        raise Error(f"soc `{name}` has no images or runners ({path} not found)")
-    spec = importlib.util.spec_from_file_location(f"devkit_host_soc_{name}", path)
+def load_file(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return Host(module)
+    return module
+
+
+def load(target):
+    """The host code of the soc of `target`, and of the boards that have some,
+    in the order of their layers."""
+    soc = f"soc_{target.resolved.soc_name}"
+    path = target.project.index.get(soc).dir / FILE
+    if not path.is_file():
+        raise Error(f"{soc} has no images or runners ({path} not found)")
+    layers = target.evaluation.layers
+    boards = sorted((name for name in layers if layers[name]["layer"] == "board"), key=lambda n: layers[n]["rank"])
+    files = {name: target.project.index.get(name).dir / FILE for name in [soc, *boards]}
+    return Host([load_file(path, f"devkit_host_{name}") for name, path in files.items() if path.is_file()])

@@ -26,6 +26,10 @@ fun devkit => devkit.soc {
   partition_align = { app = 0x1000, data = 0x1000 },
   code_memory = { ram = "sram" },
   code = { kernel = "ram", uart_isr = "normal" },
+  host = {
+    usb_id = "2e8a:0009",
+    debugger = { interface = "cmsis-dap", speed = 5000 },
+  },
 
   options.soc = {
     package = devkit.choice ["qfn60", "qfn80"] { default = "qfn60" },

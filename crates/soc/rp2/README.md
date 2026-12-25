@@ -26,7 +26,7 @@ an image. It is for one SoC, and on the RP2350 for one kind of cores.
 ## Runners
 
 They are in `tools/devkit_cli/host/rp2.py`. The `host.py` of each SoC gives them
-a `Chip`: OpenOCD's configuration and name of core 0, the addresses of the
+a `Chip`: OpenOCD's file for the chip and name of core 0, the addresses of the
 watchdog and of the power-on state machine's reset selection, how the watchdog
 is triggered, and the stack of the wait loop below. It also has the family of
 the UF2 files, and makes the image of the bootloader. A SoC with more than one
@@ -44,8 +44,9 @@ reset starts, and the code of the wait loop.
   leaves the board. Otherwise, hold its BOOTSEL button while connecting it to
   USB.
 - **`swd`** works with any CMSIS-DAP adapter, such as a Pico with Raspberry Pi's
-  debugprobe firmware. It uses 5 MHz. This is the only one that can run `lrun`
-  without writing the application to the flash.
+  debugprobe firmware, at 5 MHz. A board or a target can set another in
+  [`host.debugger`](../../../docs/configuration.md#the-target). This is the only
+  one that can run `lrun` without writing the application to the flash.
 
 ### How `swd` works
 

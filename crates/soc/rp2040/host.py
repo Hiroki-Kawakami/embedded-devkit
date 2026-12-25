@@ -5,12 +5,11 @@ from devkit_cli.error import Error
 from devkit_cli.host import flasher, rp2, runner
 from devkit_cli.openocd import OpenOcd
 
-USB_ID = "2e8a:000a"
 UF2_FAMILY = 0xe48bff56
 WATCHDOG = 0x40058000
 
 CHIP = rp2.Chip(
-    openocd=OpenOcd("openocd-raspberrypi", "interface/cmsis-dap.cfg", "target/rp2040.cfg", speed=5000),
+    openocd=OpenOcd("openocd-raspberrypi", "target/rp2040.cfg"),
     core0="rp2040.core0",
     watchdog=WATCHDOG,
     psm_wdsel=0x40010008,

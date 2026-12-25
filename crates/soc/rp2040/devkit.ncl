@@ -26,6 +26,10 @@ fun devkit => devkit.soc {
   partition_align = { app = 0x1000, data = 0x1000 },
   code_memory = { ram = "sram" },
   code = { kernel = "ram", uart_isr = "normal" },
+  host = {
+    usb_id = "2e8a:000a",
+    debugger = { interface = "cmsis-dap", speed = 5000 },
+  },
 
   options.soc = {
     flash_type = devkit.choice ["generic", "w25q"] { default = "generic" },

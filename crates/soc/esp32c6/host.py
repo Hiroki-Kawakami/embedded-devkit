@@ -1,6 +1,6 @@
 # Flashing and running on the ESP32-C6, over its USB Serial/JTAG (esptool).
 from devkit_cli.host import espressif, flasher, runner
-from devkit_cli.host.espressif import PORT_VARIABLE, USB_ID, write_release
+from devkit_cli.host.espressif import PORT_VARIABLE, write_release
 
 CHIP = espressif.Chip("esp32c6", id=0x000d, revisions=range(0, 0x10000))
 

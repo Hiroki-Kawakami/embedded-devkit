@@ -139,6 +139,7 @@ application set them like settings, in the same order.
 | `main_stack_size`, `interrupt_stack_size` | in bytes |
 | `has` | what it is capable of, as values of the `devkit_has` cfg (optional) |
 | `runner` | the [runner](cli.md#runners) to use instead of the SoC's default (optional) |
+| `host` | how the host reaches the board (optional): `usb_id`, the USB ID of its serial port as `"<vendor>:<product>"`, or a list if it may be one of several; and `debugger`, the adapter at its debug port, with the `interface`, a file of OpenOCD's `interface/`, and the `speed` in kHz |
 
 A memory has an `origin` and a `length` in bytes. `xip = true` is for those that
 code is stored in and runs from in place. They cannot be used for data, or for
@@ -155,6 +156,17 @@ boot_modes = {
 
 A board can add memories, and boot modes that use them. If a memory has to be
 initialized first, the crate of the layer that defines it does that.
+
+A SoC's `host` has the USB ID of its own serial port. A board whose USB connector
+is that of a converter sets the converter's, and one with another debugger only
+what differs:
+
+```nickel
+host = {
+  usb_id = "10c4:ea60",
+  debugger.speed = 1000,
+},
+```
 
 ## rustc
 

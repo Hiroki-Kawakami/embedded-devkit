@@ -79,7 +79,8 @@ def run(args):
         raise Error(f"there is no script {args.script}")
     host, made = build_target(args)
     runner = host.runner_name(args.runner or made.resolved.runner)
-    return host.run(runner, made, host.connection(made.work, args.port), args.rest, args.script, args.plain)
+    connection = host.connection(made.resolved, made.work, args.port)
+    return host.run(runner, made, connection, args.rest, args.script, args.plain)
 
 
 @command(PROJECT, "flash", TARGET, RUNNER, PORT, DEBUG)
@@ -87,14 +88,14 @@ def flash(args):
     """build, then write it to flash without starting it"""
     host, made = build_target(args)
     runner = host.runner_name(args.runner or made.resolved.runner)
-    host.flash(runner, made, host.connection(made.work, args.port))
+    host.flash(runner, made, host.connection(made.resolved, made.work, args.port))
     return 0
 
 
 def running(project, name, profile, port):
     """The options of devkit-monitor for the program that runs, and its ELF."""
     target = Target(project, project.target(name))
-    return load_host(target).connection(target.dir, port).options, target.elf(profile)
+    return load_host(target).connection(target.resolved, target.dir, port).options, target.elf(profile)
 
 
 @command(PROGRAM, "monitor", TARGET, PORT, PLAIN, DEBUG)
