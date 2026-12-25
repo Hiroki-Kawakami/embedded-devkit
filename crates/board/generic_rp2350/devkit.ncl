@@ -7,5 +7,6 @@ fun devkit => devkit.board {
   options = {
     board.console = devkit.choice ["uart0", "usb", "none"] { default = "uart0" },
   },
+  host.console = if devkit.config.board.console == "uart0" then "uart" else devkit.config.board.console,
   rustc.cfg.generic_rp2350_console = devkit.options.board.console,
 }

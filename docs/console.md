@@ -82,8 +82,8 @@ whole screen, with a line for input:
 
 With `--plain`, or if the output is not a terminal, it prints lines instead.
 
-The port is that with `--port`, or the only one with the USB IDs of the SoC. A
-UART behind an adapter always needs `--port`.
+The port is that with [`--port`](cli.md#commands), or the only one with the USB
+IDs of the board. A UART behind an adapter always needs `--port`.
 
 ## Sharing the port
 
@@ -99,9 +99,10 @@ reads the ELF file for itself.
 | a script, or several commands with one `devkit cmd` | see everything, but get an error if they send something |
 | `devkit flash`, and the writing of `devkit run` | wait for the program, and get an error if they send something |
 
-While the flash is written, the process closes the port. It opens it again after
-that, or if the tool is killed, and an open monitor goes on with the new program
-and its ELF file. A port that is gone, as USB is during a reset, is waited for.
+While a tool writes to the flash through the port, the process closes it. It
+opens it again after that, or if the tool is killed, and an open monitor goes on
+with the new program and its ELF file. A port that is gone, as USB is during a
+reset, is waited for.
 
 `devkit run sim` shares the simulator in the same way.
 

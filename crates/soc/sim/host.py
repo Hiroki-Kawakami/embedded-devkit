@@ -5,8 +5,6 @@ from devkit_cli import monitor, partitions, process
 from devkit_cli.error import Error
 from devkit_cli.host import runner
 
-CONSOLE = "socket"
-
 
 def app(build):
     return build.dir / "app.sim"

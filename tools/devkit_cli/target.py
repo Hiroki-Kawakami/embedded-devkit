@@ -11,11 +11,12 @@ FIELDS = {
     "memory", "boot_modes", "boot_mode", "bootloader", "partition_table", "partition_align", "partitions",
     "code_memory", "code", "max_cores", "cores", "main_stack_size", "interrupt_stack_size", "host",
 }
-REQUIRED = FIELDS - {"custom_target", "has", "runner", "bootloader", "partition_table", "partitions", "host"}
+REQUIRED = FIELDS - {"custom_target", "has", "runner", "bootloader", "partition_table", "partitions"}
 
 NORMAL = "normal"
 CODE_GROUP = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
 RESERVED_CODE_GROUPS = {"ram"}
+CONSOLES = ["usb", "uart", "none", "socket"]
 USB_ID = re.compile(r"[0-9a-f]{4}:[0-9a-f]{4}")
 
 
@@ -75,8 +76,9 @@ class Resolved:
     places: list
     # The settings of each crate.
     config: dict
-    # What the serial port of the board may be, and what its debug port is
-    # connected to.
+    # Where the host finds the console, what the serial port of the board may
+    # be, and what its debug port is connected to.
+    console: str
     usb_ids: tuple
     debugger: Debugger | None
 
@@ -102,7 +104,9 @@ def resolve_code(table, allowed):
 
 
 def resolve_host(table):
-    check_keys("host", table, {"usb_id", "debugger"})
+    check_keys("host", table, {"console", "usb_id", "debugger"}, required={"console"})
+    if table["console"] not in CONSOLES:
+        raise Error(f"host.console is `{table['console']}`; expected one of {', '.join(CONSOLES)}")
     ids = table.get("usb_id", [])
     ids = ids if isinstance(ids, list) else [ids]
     for id in ids:
@@ -114,7 +118,7 @@ def resolve_host(table):
         if not isinstance(debugger["interface"], str):
             raise Error(f"host.debugger.interface is `{debugger['interface']}`; expected a string")
         debugger = Debugger(debugger["interface"], integer("host.debugger.speed", debugger["speed"], 1))
-    return tuple(ids), debugger
+    return table["console"], tuple(ids), debugger
 
 
 def section_group(name):
@@ -216,4 +220,4 @@ def resolve(evaluation, project_root):
         max_cores, cores,
         integer("main_stack_size", t["main_stack_size"], 1024, 131072),
         integer("interrupt_stack_size", t["interrupt_stack_size"], 512, 65536),
-        memories["ram"], ram_groups, other_places, evaluation.config, *resolve_host(t.get("host", {})))
+        memories["ram"], ram_groups, other_places, evaluation.config, *resolve_host(t["host"]))

@@ -19,6 +19,7 @@ fun devkit => devkit.soc {
   partition_align = { app = 0x1000, data = 0x1000 },
   code_memory = { ram = "sram" },
   code = { kernel = "ram" },
+  host.console = "socket",
 
   options.soc = {
     psram_address = devkit.int {},

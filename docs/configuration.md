@@ -139,7 +139,7 @@ application set them like settings, in the same order.
 | `main_stack_size`, `interrupt_stack_size` | in bytes |
 | `has` | what it is capable of, as values of the `devkit_has` cfg (optional) |
 | `runner` | the [runner](cli.md#runners) to use instead of the SoC's default (optional) |
-| `host` | how the host reaches the board (optional): `usb_id`, the USB ID of its serial port as `"<vendor>:<product>"`, or a list if it may be one of several; and `debugger`, the adapter at its debug port, with the `interface`, a file of OpenOCD's `interface/`, and the `speed` in kHz |
+| `host` | [how the host reaches the board](#the-host) |
 
 A memory has an `origin` and a `length` in bytes. `xip = true` is for those that
 code is stored in and runs from in place. They cannot be used for data, or for
@@ -157,16 +157,29 @@ boot_modes = {
 A board can add memories, and boot modes that use them. If a memory has to be
 initialized first, the crate of the layer that defines it does that.
 
-A SoC's `host` has the USB ID of its own serial port. A board whose USB connector
-is that of a converter sets the converter's, and one with another debugger only
-what differs:
+### The host
+
+| field of `host` | |
+|---|---|
+| `console` | where the host finds the [console](console.md): `usb`, a serial port at the board's USB connector; `uart`, pins that an adapter is connected to; `none`; or `socket`, of the simulator |
+| `usb_id` | the USB ID of the serial port at the connector, as `"<vendor>:<product>"`, or a list if it may be one of several (optional) |
+| `debugger` | the adapter at the debug port: its `interface`, a file of OpenOCD's `interface/`, and the `speed` in kHz (optional) |
+
+`config.board.console` of the generic boards is another thing: what of the chip
+the program sends its console to. They set `host.console` from it, `uart` for
+`uart0`. A board that has a converter between that UART and its USB connector
+sets `usb`, and the converter's ID in place of the SoC's:
 
 ```nickel
+config.board.console = "uart0",
 host = {
+  console = "usb",
   usb_id = "10c4:ea60",
-  debugger.speed = 1000,
 },
 ```
+
+A board or a target with another debugger only sets what differs, such as
+`host.debugger.speed = 1000`.
 
 ## rustc
 

@@ -57,10 +57,24 @@ Without a target, they use the switched target, else `default_target`, else the
 only one. `switch` without one takes `default_target`. If nothing is switched to,
 the first build writes `rust-project.json` for its target.
 
-`--port` is the serial port of the board, for when several are connected. `run`
-ends with the exit status of the program in the simulator, or of the script. On a
-board, the program goes on after either. `monitor`, `script` and `cmd` need the
-ELF file of the last build, and build nothing.
+`run` ends with the exit status of the program in the simulator, or of the script.
+On a board, the program goes on after either. `monitor`, `script` and `cmd` need
+the ELF file of the last build, and build nothing.
+
+`--port` names a serial port, by its path or by the serial number of its USB
+device, which stays the same wherever it is connected. What it is depends on
+where the target has its console, [`host.console`](configuration.md#the-host):
+
+| `host.console` | without `--port` | with it |
+|---|---|---|
+| `usb` | the only port with the board's USB IDs; an error if there are several | the board, for the console and to write to |
+| `uart` | an error, before anything is built, except for `flash` | the port that the UART is connected to; tools write through the only port with the board's USB IDs |
+| `none` | `run` ends once the program is started; `monitor`, `script`, `cmd` and `run --script` are errors | the board to write to |
+| `socket` | the simulator | an error |
+
+Only runners that write through the serial port write to the board that `--port`
+names: `usb` of [Espressif's SoCs](../crates/soc/esp/README.md#runners), but none
+of [Raspberry Pi's](../crates/soc/rp2/README.md#runners).
 
 Builds are for release, unless `--debug`: with debug assertions and overflow
 checks, and without optimization, except in crates that set their own
@@ -153,8 +167,7 @@ def flash_usb(build, port):
 | `bootloader_image(resolved, elf)` | returns the bootloader's image, from its ELF as an `image.Elf` |
 | `write_release(build)` | writes `build.contents` to `build.dir` as one file |
 | `make_images(build)` | instead of these two, for a SoC without a bootloader: writes all that its runners need |
-| `PORT_VARIABLE` | an environment variable that names the port, if `--port` does not |
-| `CONSOLE = "socket"` | the program is in a simulator, which shares it over a socket; its runner returns the process |
+| `PORT_VARIABLE` | an environment variable that names the port to write through, if `--port` does not |
 
 The images are made before a runner is called. What differs between boot modes is
 part of the function, which has `build.boot_mode`, rather than a runner of its
@@ -162,11 +175,13 @@ own. A runner without a `@flasher` of the same name cannot be used with `flash`.
 One marked with `takes_args=True` gets what followed `--` as `args`, which is an
 error for the others, and `scripted`, whether a script follows.
 
-While a runner or flasher works, nobody else has the serial port open, and it is
-`port`, or `None` if there is none. One that does not use it is marked with
-`uses_port=False`; it gets none, and the port stays open.
+A runner or flasher gets the path of the board's serial port as `port`, and
+nobody else has it open meanwhile. One that does not open it is marked with
+`uses_port=False` and gets none: the console stays open, also if the USB device
+goes and comes back, but nobody can send anything to it. Where `host.console` is
+`socket`, the runner returns the process of the simulator.
 
-A board can have a `host.py` too, for what [`host`](configuration.md#the-target)
+A board can have a `host.py` too, for what [`host`](configuration.md#the-host)
 in its `devkit.ncl` cannot express. It comes after that of the SoC, and that of
 the board it `extends`. A function of the same name, or a runner or flasher with
 the same mark, takes the place of the earlier one. The last runner that is

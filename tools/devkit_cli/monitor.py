@@ -1,5 +1,6 @@
 # Calls devkit-monitor, which has the port of the board or the socket of the
 # simulator. See docs/console.md.
+import contextlib
 import hashlib
 import os
 import subprocess
@@ -86,29 +87,54 @@ def execute(args):
     return wait(popen(args))
 
 
-class Port:
-    """To the program on the board at the serial port `path`, or at the only
-    one with one of `usb_ids`. Its `options` are those of devkit-monitor."""
+def port_options(name, usb_ids=()):
+    """devkit-monitor's options for the port that is named, by its path or the
+    serial number of its device, or else the only one with one of `usb_ids`.
+    None if there is neither."""
+    if name:
+        return ["--port", name]
+    return ["--usb", ",".join(usb_ids)] if usb_ids else None
 
-    def __init__(self, usb_ids, path):
-        self.path = path
-        self.options = ["--port", path] if path else ["--usb", ",".join(usb_ids)]
 
-    def lend(self, uses_port):
-        return Lent(self.options, not uses_port)
+class Board:
+    """The connection to a board. `options` are devkit-monitor's for the port of
+    its console, and `usb` for that of its USB connector. None if it is not
+    known, or there is none."""
+
+    def __init__(self, options, usb):
+        self.options = options
+        self.usb = usb
+
+    @contextlib.contextmanager
+    def lent(self, uses_port):
+        """The path of the port for a tool that uses it, or None."""
+        with contextlib.ExitStack() as stack:
+            if self.options and not (uses_port and self.options == self.usb):
+                stack.enter_context(Lent(self.options, shared=True))
+            port = None
+            if uses_port:
+                if self.usb is None:
+                    raise Error("the target has no `host.usb_id` to find the serial port by; name it with --port")
+                port = stack.enter_context(Lent(self.usb, shared=False)).port
+                if port is None:
+                    kind, value = self.usb
+                    raise Error(f"there is no serial port {value if kind == '--port' else 'of the board'}")
+            yield port
 
     def flash(self, write, uses_port):
         """Calls `write` with the port."""
-        with self.lend(uses_port) as lent:
-            write(lent.port or self.path)
+        with self.lent(uses_port) as port:
+            write(port)
 
     def run(self, launch, uses_port, show):
         """Calls `launch` with the port, and starts `show`, a command of
         devkit-monitor, in time for all that the application sends. Returns the
-        status."""
-        with self.lend(uses_port) as lent:
-            launch(lent.port or self.path)
-            shown = start([*show, "--wait"])
+        status. Without a console, only calls `launch`."""
+        with self.lent(uses_port) as port:
+            launch(port)
+            if not self.options:
+                return 0
+            shown = start([*show(self.options), "--wait"])
         return wait(shown)
 
 
@@ -123,6 +149,6 @@ class Socket:
         `show`, which starts the program once it is connected."""
         simulator = launch(None)
         try:
-            return execute([*show, "--start"])
+            return execute([*show(self.options), "--start"])
         finally:
             wait(simulator)

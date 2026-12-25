@@ -13,7 +13,6 @@ PORT_VARIABLE = "ESPTOOL_PORT"
 FLASH_MODE_DIO = 2
 FLASH_FREQ_40M = 0
 FLASH_SIZES = {0x100000: 0, 0x200000: 1, 0x400000: 2, 0x800000: 3, 0x1000000: 4}
-ESPRESSIF_VID = 0x303a
 # What the boot ROM loads at most.
 MAX_SEGMENTS = 16
 
@@ -71,8 +70,7 @@ def write_release(build):
 
 
 def esptool(chip, port, *args, env=None):
-    port = ["--port", port] if port else ["--port-filter", f"vid={ESPRESSIF_VID:#x}"]
-    process.run([process.tool("esptool"), "--chip", chip.name, *port, *args], env=env)
+    process.run([process.tool("esptool"), "--chip", chip.name, "--port", port, *args], env=env)
 
 
 def write_flash(build, chip, port, contents, *options):

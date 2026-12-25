@@ -36,7 +36,8 @@ usage: devkit-monitor <command> [options]
                      stdin; says `none` if there is no port
   serve              share the port; the others start this
 
-  --port PATH        the serial port
+  --port NAME        the serial port, by its path or the serial number of its
+                     device; `serve` takes a path
   --usb VID:PID,...  what the port may be of, without --port
   --socket PATH      that of a simulator, instead of a port
   --elf PATH         the program, for the text of its logs
@@ -82,7 +83,7 @@ impl Options {
                 _ => {
                     let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
                     match arg.as_str() {
-                        "--port" => options.wanted.path = Some(value),
+                        "--port" => options.wanted.name = Some(value),
                         "--usb" => options.wanted.usb = value.split(',').map(str::parse).collect::<Result<_, _>>()?,
                         "--socket" => options.socket = Some(value.into()),
                         "--elf" => options.elf = Some(value.into()),
@@ -137,7 +138,7 @@ fn run() -> Result<ExitCode, String> {
         ("cmd", lines @ [_, ..]) => script::run_lines(&options, lines),
         ("lend", []) => lend::run(&options),
         ("serve", []) => {
-            serve::serve(options.wanted.path.as_deref().ok_or("serve needs --port")?);
+            serve::serve(options.wanted.name.as_deref().ok_or("serve needs --port")?);
             Ok(ExitCode::SUCCESS)
         }
         _ => Err(USAGE.into()),

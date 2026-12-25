@@ -132,13 +132,9 @@ impl Port {
                 ports.push(port);
             }
         }
-        ports.retain(|port| match (&wanted.path, port.usb) {
-            (Some(path), _) => port.path == *path,
-            (None, Some(usb)) => wanted.usb.is_empty() || wanted.usb.contains(&usb),
-            (None, None) => false,
-        });
+        ports.retain(|port| wanted.matches(port));
         if ports.is_empty()
-            && let Some(path) = wanted.path.as_ref().filter(|path| Path::new(path).exists())
+            && let Some(path) = wanted.name.as_ref().filter(|path| Path::new(path).exists())
         {
             ports.push(Self::at(path));
         }
@@ -149,8 +145,11 @@ impl Port {
     pub fn choose(wanted: &Wanted) -> Result<Option<Self>, String> {
         let mut ports = Self::wanted(wanted)?;
         if ports.len() > 1 {
-            let paths: Vec<_> = ports.iter().map(|port| format!("\n  {}", port.path)).collect();
-            return Err(format!("there are several serial ports; choose one with --port:{}", paths.concat()));
+            let names = ports.iter().map(|port| match port.serial.as_str() {
+                "" => format!("\n  {}", port.path),
+                serial => format!("\n  {} (serial number {serial})", port.path),
+            });
+            return Err(format!("there are several serial ports; choose one with --port:{}", names.collect::<String>()));
         }
         Ok(ports.pop())
     }
@@ -163,8 +162,8 @@ impl Port {
                 return Ok(port);
             }
             if timeout.is_some_and(|timeout| start.elapsed() >= timeout) {
-                return Err(match &wanted.path {
-                    Some(path) => format!("there is no serial port {path}"),
+                return Err(match &wanted.name {
+                    Some(name) => format!("there is no serial port {name}"),
                     None => "there is no serial port of the board".into(),
                 });
             }
@@ -221,12 +220,22 @@ impl Port {
 pub const READY: &str = "ready";
 pub const BUSY: &str = "busy";
 
-/// Which port is meant: the one at the path, or one with one of the IDs, or any
-/// USB device if there are none.
+/// Which port is meant: the one with the name, its path or the serial number of
+/// its device, or one with one of the IDs, or any USB device if there are none.
 #[derive(Default)]
 pub struct Wanted {
-    pub path: Option<String>,
+    pub name: Option<String>,
     pub usb: Vec<UsbId>,
+}
+
+impl Wanted {
+    fn matches(&self, port: &Port) -> bool {
+        match (&self.name, port.usb) {
+            (Some(name), _) => port.path == *name || !name.is_empty() && port.serial == *name,
+            (None, Some(usb)) => self.usb.is_empty() || self.usb.contains(&usb),
+            (None, None) => false,
+        }
+    }
 }
 
 /// Only for the user, as whoever connects controls the devices. Short, as the
@@ -257,6 +266,18 @@ mod tests {
     }
 
     #[test]
+    fn names_are_paths_or_serial_numbers() {
+        let port = |usb, serial: &str| Port { path: "/dev/a".into(), usb, serial: serial.into() };
+        let named = |name: &str| Wanted { name: Some(name.into()), usb: Vec::new() };
+        assert!(named("/dev/a").matches(&port(None, "")) && named("123").matches(&port(None, "123")));
+        assert!(!named("12").matches(&port(None, "123")) && !named("").matches(&port(None, "")));
+        let id = UsbId(0x303a, 0x1001);
+        let of = |usb| Wanted { name: None, usb };
+        assert!(of(vec![UsbId(1, 2), id]).matches(&port(Some(id), "")) && of(vec![]).matches(&port(Some(id), "")));
+        assert!(!of(vec![UsbId(1, 2)]).matches(&port(Some(id), "")) && !of(vec![]).matches(&port(None, "")));
+    }
+
+    #[test]
     fn files_are_those_of_the_device() {
         let port = |path: &str, serial: &str| Port { path: path.into(), usb: None, serial: serial.into() };
         let socket = |path, serial| port(path, serial).socket().unwrap();
@@ -270,7 +291,7 @@ mod tests {
     #[test]
     fn a_shared_port_is_found_while_it_is_gone() {
         let port = Port { path: format!("/dev/test-{}", std::process::id()), usb: None, serial: String::new() };
-        let wanted = Wanted { path: Some(port.path.clone()), usb: Vec::new() };
+        let wanted = Wanted { name: Some(port.path.clone()), usb: Vec::new() };
         port.note().unwrap();
         assert_eq!(Port::choose(&wanted), Ok(None));
         let lock = port.lock().unwrap().unwrap();

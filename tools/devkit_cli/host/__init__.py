@@ -51,8 +51,8 @@ class Build:
 def runner(name, default=False, takes_args=False, uses_port=True):
     """Marks a function that starts a `Build` as `devkit run --runner <name>`.
     With `takes_args`, it gets what followed `--` as `args`, and in `scripted`
-    whether a script follows. With `uses_port`, nobody else has the serial port
-    open meanwhile, and it gets it as `port`, or None if there is none."""
+    whether a script follows. With `uses_port`, it gets the path of the serial
+    port of the board as `port`, which nobody else has open meanwhile."""
     def mark(function):
         function.runner = name
         function.default = default
@@ -110,17 +110,31 @@ class Host:
             raise Error(f"no runner `{name}`; expected one of {', '.join(sorted(self.runners))}")
         return name
 
-    def connection(self, resolved, work, port):
-        """To the program of the target with the directory `work`, on the board
-        at the serial port `port` or the only one there is."""
-        if self.find("CONSOLE") == "socket":
+    def connection(self, target, port):
+        """To the program of `target`, on the board that `port` names, or the
+        only one there is. Its `options` are None if that does not tell where
+        the console is."""
+        kind, usb_ids = target.resolved.console, target.resolved.usb_ids
+        if kind == "socket":
             if port:
                 raise Error("the simulator has no serial port")
-            return monitor.Socket(monitor.socket_path(work))
-        port = port or os.environ.get(self.find("PORT_VARIABLE") or "")
-        if not port and not resolved.usb_ids:
-            raise Error("the target has no `host.usb_id` to find the serial port by; name it with --port")
-        return monitor.Port(resolved.usb_ids, port)
+            return monitor.Socket(monitor.socket_path(target.dir))
+        variable = os.environ.get(self.find("PORT_VARIABLE") or "")
+        if kind == "uart":
+            return monitor.Board(monitor.port_options(port), monitor.port_options(variable, usb_ids))
+        usb = monitor.port_options(port or variable, usb_ids)
+        return monitor.Board(usb if kind == "usb" else None, usb)
+
+    def console(self, target, port):
+        """The `connection`, for what needs the console."""
+        connection = self.connection(target, port)
+        if connection.options is None:
+            raise Error({
+                "none": "the target has no console",
+                "uart": "the console of the target is a UART; name the serial port that it is connected to with --port",
+                "usb": "the target has no `host.usb_id` to find the serial port by; name it with --port",
+            }[target.resolved.console])
+        return connection
 
     def make_images(self, resolved, elf, build_bootloader, dir, work):
         """What `devkit build` leaves besides the application `elf`."""
@@ -170,7 +184,7 @@ class Host:
             raise Error(f"runner `{name}` takes no arguments")
         options = {"args": args, "scripted": script is not None} if function.takes_args else {}
         return connection.run(lambda port: function(build, **with_port(function, port), **options),
-                              function.uses_port, monitor.command(connection.options, build.elf, script, plain))
+                              function.uses_port, lambda options: monitor.command(options, build.elf, script, plain))
 
 
 def load_file(path, name):

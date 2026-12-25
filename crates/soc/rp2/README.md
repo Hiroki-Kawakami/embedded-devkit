@@ -45,7 +45,7 @@ reset starts, and the code of the wait loop.
   USB.
 - **`swd`** works with any CMSIS-DAP adapter, such as a Pico with Raspberry Pi's
   debugprobe firmware, at 5 MHz. A board or a target can set another in
-  [`host.debugger`](../../../docs/configuration.md#the-target). This is the only
+  [`host.debugger`](../../../docs/configuration.md#the-host). This is the only
   one that can run `lrun` without writing the application to the flash.
 
 ### How `swd` works

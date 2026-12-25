@@ -114,13 +114,13 @@ def write_release(build):
     rp2.write_release(build, UF2_FAMILY[build.resolved.arch_name])
 
 
-@runner("usb", default=True)
-def run_usb(build, port):
+@runner("usb", default=True, uses_port=False)
+def run_usb(build):
     rp2.run_usb(build)
 
 
-@flasher("usb")
-def flash_usb(build, port):
+@flasher("usb", uses_port=False)
+def flash_usb(build):
     rp2.flash_usb(build)
 
 

@@ -17,7 +17,7 @@ CRATES = "crates"
 TARGET = arg("target", nargs="?", help="default: the switched target, or that of devkit.ncl")
 DEBUG = arg("--debug", action="store_true", help="the debug build")
 RUNNER = arg("--runner", metavar="R", help="default: that of the target, or of its soc")
-PORT = arg("--port", metavar="P", help="the serial port of the board, if there are several")
+PORT = arg("--port", metavar="P", help="the serial port of the board, by its path or serial number")
 PLAIN = arg("--plain", action="store_true", help="print lines rather than use the whole screen")
 
 
@@ -49,23 +49,26 @@ def switch(args):
     return 0
 
 
-def build_target(args):
+def named_target(args):
     project = Project.find(args.dir)
     target = Target(project, project.target(args.target))
+    return target, load_host(target)
+
+
+def build_target(args, target, host):
     elf, resolved = target.build_app(profile(args))
-    if project.switched() is None and not (project.root / "rust-project.json").exists():
+    if target.project.switched() is None and not (target.project.root / "rust-project.json").exists():
         rustproject.write(target, profile(args))
-    host = load_host(target)
     made = host.make_images(resolved, elf, target.build_bootloader, target.image_dir / profile(args), target.dir)
     print(f"    finished {elf}", flush=True)
-    return host, made
+    return made
 
 
 @command(PROJECT, "build", TARGET, DEBUG)
 def build(args):
     """build the application of the target, its bootloader and the images for
     the flash"""
-    build_target(args)
+    build_target(args, *named_target(args))
     return 0
 
 
@@ -77,25 +80,28 @@ def run(args):
     and show it as `monitor` does, or carry out a script and end"""
     if args.script and not Path(args.script).is_file():
         raise Error(f"there is no script {args.script}")
-    host, made = build_target(args)
+    target, host = named_target(args)
+    needs_console = args.script or target.resolved.console != "none"
+    connection = (host.console if needs_console else host.connection)(target, args.port)
+    made = build_target(args, target, host)
     runner = host.runner_name(args.runner or made.resolved.runner)
-    connection = host.connection(made.resolved, made.work, args.port)
     return host.run(runner, made, connection, args.rest, args.script, args.plain)
 
 
 @command(PROJECT, "flash", TARGET, RUNNER, PORT, DEBUG)
 def flash(args):
     """build, then write it to flash without starting it"""
-    host, made = build_target(args)
-    runner = host.runner_name(args.runner or made.resolved.runner)
-    host.flash(runner, made, host.connection(made.resolved, made.work, args.port))
+    target, host = named_target(args)
+    connection = host.connection(target, args.port)
+    made = build_target(args, target, host)
+    host.flash(host.runner_name(args.runner or made.resolved.runner), made, connection)
     return 0
 
 
 def running(project, name, profile, port):
     """The options of devkit-monitor for the program that runs, and its ELF."""
     target = Target(project, project.target(name))
-    return load_host(target).connection(target.resolved, target.dir, port).options, target.elf(profile)
+    return load_host(target).console(target, port).options, target.elf(profile)
 
 
 @command(PROGRAM, "monitor", TARGET, PORT, PLAIN, DEBUG)
