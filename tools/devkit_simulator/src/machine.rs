@@ -82,6 +82,10 @@ impl Machine {
         &self.memory
     }
 
+    pub fn clock(&self) -> &Arc<Clock> {
+        &self.clock
+    }
+
     pub fn control(&self) -> &Arc<Control> {
         &self.control
     }

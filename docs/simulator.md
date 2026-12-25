@@ -104,7 +104,8 @@ The runner passes on what follows `--`, and sets `--flash`.
 | option | |
 |---|---|
 | `--flash PATH` | keeps the contents of the flash in this file; without it, the flash is erased at first |
-| `--control PATH` | makes a Unix socket there, which takes [commands](#control) |
+| `--script PATH` | carries out the [commands](#commands) in this file, and stops; implies `--skip-idle` |
+| `--control PATH` | makes a Unix socket there, which takes [commands](#commands) |
 | `--timeout SECONDS` | stops after this time, with exit status 124 |
 | `--skip-idle` | skips the time in which [nothing happens](#skipping-idle-time) |
 
@@ -119,24 +120,20 @@ timer, or to the next frame while the display is on. The program sees every time
 and frame in the same order as without, and its clocks show the time that it
 waited for. While anything runs, time passes as it does for the host.
 
-`--timeout` is in real time, and so is the time between [commands](#control): more
-of the program's time passes in it, by as much as the program is idle. A
-program that never ends keeps the host busy.
+`--timeout` is in real time, and so is the time between commands that come over
+[the socket](#control): more of the program's time passes in it, by as much as the
+program is idle. A program that never ends keeps the host busy.
 
-## Control
+## Commands
 
-There is no window. With `--control`, another process uses the display and the
-touch panel, over a socket that stays across resets:
-
-```sh
-devkit run sim -- --control /tmp/sim.sock
-echo "down 360 400" | nc -U /tmp/sim.sock
-```
-
-Each line is a command, answered by a line: `ok`, or `error: ` and why.
+There is no window. Commands use the display and the touch panel instead, from
+a [script](#scripts) or [another process](#control). Each is a line. Empty lines and
+those that start with `#` do nothing.
 
 | command | |
 |---|---|
+| `tap X Y [ID]` | `down`, and `up` after 80 ms |
+| `wait MS` | waits for this many milliseconds |
 | `down X Y [ID]` | a finger touches the panel here, in its coordinates; `ID` tells it from others, and is 0 if left out |
 | `move X Y [ID]` | the finger is here now; the same as `down` |
 | `up [ID]` | it does not touch any more |
@@ -145,10 +142,51 @@ Each line is a command, answered by a line: `ok`, or `error: ` and why.
 | `quit` | ends the simulator, with exit status 0 |
 | `help` | lists the commands |
 
-A tap is `down` and `up`, a drag several `move` with some time in between. The
-program gets each of them, also if it is late. A reset lifts all fingers. A
-relative `PATH` is from where the simulator was started. Programs that draw in the
-buffer that is shown may be half done in a picture, as they are on a display.
+Times are those of the program, which go on faster while it is
+[idle](#skipping-idle-time) and stay the same for it. A command for a device that
+the program has not set up yet, such as after a reset, waits for that for up to
+5 seconds. It does not wait for what the program does then, such as an animation.
+
+A drag is several `move` with some time in between. The program gets each of them,
+also if it is late. A reset lifts all fingers. A relative `PATH` is from where the
+simulator was started. Programs that draw in the buffer that is shown may be half
+done in a picture, as they are on a display.
+
+### Scripts
+
+```
+# Opens the list.
+tap 360 400
+wait 500
+capture list.png
+```
+
+```sh
+devkit run sim -- --script list.txt
+```
+
+The simulator stops after the last line or `quit`, with exit status 0, or at the
+first error, which it prints with the number of the line. It is an error, too, if
+the program ends before the script. No time is skipped between two lines, or before
+the first one.
+
+A script starts with a program that has just started, but with the flash as the
+last one left it. `devkit-simulator --script list.txt app.sim` starts with an erased
+one.
+
+### Control
+
+With `--control`, another process gives commands, over a socket that stays across
+resets:
+
+```sh
+devkit run sim -- --control /tmp/sim.sock
+nc -U /tmp/sim.sock < list.txt
+```
+
+Each line is answered by a line: `ok`, or `error: ` and why. An error does not
+keep the next lines from being carried out. Nothing is reset: a script goes on
+from where the program is, unless its first line is `reset`.
 
 ## As a library
 
@@ -161,8 +199,11 @@ machine, across resets and other files, on a thread of its own.
 | `reset()` | starts the program again as it was loaded, also one that is over |
 | `quit()` | ends the session |
 | `state()`, `wait(timeout)` | whether the program runs, or how it ended |
-| `execute(line)` | carries out a [command](#control) |
+| `execute(line)` | carries out a [command](#commands) |
 | `devices()` | the devices that have more than commands, such as `display.screen()` and `touch.down(..)` |
+
+`operator::Operator` carries out several commands or a script. One that is made
+before `load` keeps time from being skipped before its first command.
 
 ## Devices
 

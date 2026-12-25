@@ -102,6 +102,10 @@ impl Part for Display {
         &[Command { name: "capture", usage: "PATH" }]
     }
 
+    fn is_ready(&self) -> bool {
+        self.panel.lock().unwrap().as_ref().is_some_and(|p| p.state.lock().unwrap().shown.is_some())
+    }
+
     fn execute(&self, command: &str, args: &[&str]) -> Result<String, String> {
         if args.is_empty() {
             return Err(format!("{command} needs the PATH of the file to write"));

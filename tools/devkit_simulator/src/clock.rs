@@ -5,7 +5,7 @@
  * The time of the machine, and waiting for it.
  */
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
@@ -15,24 +15,43 @@ pub const FOREVER: u64 = u64::MAX;
 
 #[derive(Default)]
 struct Party {
-    /// `None` while it has something to do.
+    /// `None` while it has something to do. Only kept if time is to be skipped.
     until: Option<u64>,
+    /// `None` until it is attached.
     thread: Option<Thread>,
 }
 
 pub struct Clock {
     start: Instant,
+    skip_idle: bool,
     /// In nanoseconds.
     skipped: AtomicU64,
-    /// Every `Waiter`, if time is to be skipped. Locked last.
-    parties: Option<Mutex<Vec<Party>>>,
+    is_over: AtomicBool,
+    /// Of each `Waiter`, by its id, or `None` for the next one. Locked last.
+    parties: Mutex<Vec<Option<Party>>>,
 }
 
 impl Clock {
     /// With `skip_idle`, time goes on to when the next `Waiter` waits for, once
     /// all of them wait. Else it is real time.
     pub fn new(skip_idle: bool) -> Self {
-        Self { start: Instant::now(), skipped: AtomicU64::new(0), parties: skip_idle.then(Mutex::default) }
+        Self {
+            start: Instant::now(),
+            skip_idle,
+            skipped: AtomicU64::new(0),
+            is_over: AtomicBool::new(false),
+            parties: Mutex::default(),
+        }
+    }
+
+    /// The machine has ended, and nothing is to wait for its time any more.
+    pub fn end(&self) {
+        self.is_over.store(true, Ordering::Release);
+        self.parties.lock().unwrap().iter().flatten().filter_map(|p| p.thread.as_ref()).for_each(Thread::unpark);
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.is_over.load(Ordering::Acquire)
     }
 
     /// Microseconds since the machine started.
@@ -44,14 +63,14 @@ impl Clock {
         self.start.elapsed().as_nanos() as u64 + self.skipped.load(Ordering::Acquire)
     }
 
-    fn skip(&self, parties: &mut [Party]) {
+    fn skip(&self, parties: &mut [Option<Party>]) {
         // `None`, of one that is busy, is less than any time.
-        let Some(Some(next)) = parties.iter().map(|p| p.until).min() else { return };
+        let Some(Some(next)) = parties.iter().flatten().map(|p| p.until).min() else { return };
         // Neither for `FOREVER` nor for what the clock cannot count to.
         let Some(end) = next.checked_mul(1000) else { return };
         let left = end.saturating_sub(self.nanoseconds());
         self.skipped.fetch_add(left, Ordering::AcqRel);
-        for party in parties.iter_mut().filter(|p| p.until == Some(next)) {
+        for party in parties.iter_mut().flatten().filter(|p| p.until == Some(next)) {
             party.until = None;
             party.thread.iter().for_each(Thread::unpark);
         }
@@ -64,9 +83,10 @@ impl Default for Clock {
     }
 }
 
-/// A thread of the machine that does something until it waits for a time or
-/// for others. Whoever gives it something to do calls `wake` after that, and
-/// before waiting itself, so that no time is skipped in between.
+/// A thread of the machine, or one that acts on it, that does something until
+/// it waits for a time or for others. Whoever gives it something to do calls
+/// `wake` after that, and before waiting itself, so that no time is skipped in
+/// between.
 pub struct Waiter {
     clock: Arc<Clock>,
     id: usize,
@@ -76,18 +96,28 @@ pub struct Waiter {
 impl Waiter {
     /// Has something to do until its first wait.
     pub fn new(clock: Arc<Clock>) -> Self {
-        let id = clock.parties.as_ref().map_or(0, |parties| {
-            let mut parties = parties.lock().unwrap();
-            parties.push(Party::default());
-            parties.len() - 1
-        });
+        let mut parties = clock.parties.lock().unwrap();
+        let id = parties.iter().position(Option::is_none).unwrap_or(parties.len());
+        if id == parties.len() {
+            parties.push(None);
+        }
+        parties[id] = Some(Party::default());
+        drop(parties);
         Self { clock, id, thread: OnceLock::new() }
+    }
+
+    pub fn clock(&self) -> &Arc<Clock> {
+        &self.clock
     }
 
     /// Of the calling thread, which is the only one to wait. `wake` has no
     /// effect before.
     pub fn attach(&self) {
-        self.thread.get_or_init(thread::current);
+        self.thread.get_or_init(|| {
+            let thread = thread::current();
+            self.change(|party| party.thread = Some(thread.clone()));
+            thread
+        });
     }
 
     /// Waits for `wake` or `until`, or for nothing at times. `state` is what
@@ -99,12 +129,12 @@ impl Waiter {
         self.park(until);
     }
 
-    /// As `wait`, for `wake` alone. Does not wait if `ready`, which is what
-    /// others change before they call `wake`.
-    pub fn wait_unless(&self, ready: impl Fn() -> bool) {
+    /// As `wait`, but does not wait if `ready`, which is what others change
+    /// before they call `wake`.
+    pub fn wait_unless(&self, ready: impl Fn() -> bool, until: u64) {
         self.attach();
-        if !self.begin(FOREVER, ready) {
-            self.park(FOREVER);
+        if !self.begin(until, ready) {
+            self.park(until);
         }
     }
 
@@ -116,13 +146,15 @@ impl Waiter {
     }
 
     fn begin(&self, until: u64, ready: impl Fn() -> bool) -> bool {
-        let Some(parties) = &self.clock.parties else { return ready() };
-        let mut parties = parties.lock().unwrap();
+        if !self.clock.skip_idle {
+            return ready();
+        }
+        let mut parties = self.clock.parties.lock().unwrap();
         // With the lock, so that a `wake` after this comes after the below.
         if ready() {
             return true;
         }
-        parties[self.id] = Party { until: Some(until), thread: self.thread.get().cloned() };
+        parties[self.id].as_mut().unwrap().until = Some(until);
         self.clock.skip(&mut parties);
         false
     }
@@ -137,8 +169,23 @@ impl Waiter {
     }
 
     fn set_busy(&self) {
-        if let Some(parties) = &self.clock.parties {
-            parties.lock().unwrap()[self.id].until = None;
+        if self.clock.skip_idle {
+            self.change(|party| party.until = None);
+        }
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Party)) {
+        change(self.clock.parties.lock().unwrap()[self.id].as_mut().unwrap());
+    }
+}
+
+impl Drop for Waiter {
+    fn drop(&mut self) {
+        let mut parties = self.clock.parties.lock().unwrap();
+        parties[self.id] = None;
+        if self.clock.skip_idle {
+            // It may have been the only one that was busy.
+            self.clock.skip(&mut parties);
         }
     }
 }
@@ -151,8 +198,6 @@ impl Default for Waiter {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
-
     use super::*;
 
     const HOUR: u64 = 3_600_000_000;
@@ -179,7 +224,7 @@ mod tests {
                 order.lock().unwrap().push(hour);
             }
             while !over.load(Ordering::Acquire) {
-                waiter.wait_unless(|| over.load(Ordering::Acquire));
+                waiter.wait_unless(|| over.load(Ordering::Acquire), FOREVER);
             }
         };
         thread::scope(|scope| {
@@ -232,6 +277,37 @@ mod tests {
         let waiter = Waiter::default();
         assert!(wait_for(&waiter, 20_000) >= 20_000);
         assert!(waiter.clock.start.elapsed() >= Duration::from_millis(20));
-        waiter.wait_unless(|| true);
+        waiter.wait_unless(|| true, FOREVER);
+    }
+
+    #[test]
+    fn time_is_skipped_once_a_busy_waiter_is_gone() {
+        let clock = Arc::new(Clock::new(true));
+        let [sleeper, busy] = [(); 2].map(|()| Waiter::new(clock.clone()));
+        thread::scope(|scope| {
+            let sleep = scope.spawn(|| wait_for(&sleeper, HOUR));
+            thread::sleep(Duration::from_millis(20));
+            assert!(clock.now() < HOUR);
+            drop(busy);
+            assert!(sleep.join().unwrap() >= HOUR);
+        });
+        assert_eq!(Waiter::new(clock).id, 1);
+    }
+
+    #[test]
+    fn the_end_of_the_machine_ends_waiting() {
+        for skip_idle in [false, true] {
+            let clock = Arc::new(Clock::new(skip_idle));
+            let [waiter, _busy] = [(); 2].map(|()| Waiter::new(clock.clone()));
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    while !clock.is_over() {
+                        waiter.wait_unless(|| clock.is_over(), HOUR);
+                    }
+                });
+                thread::sleep(Duration::from_millis(5));
+                clock.end();
+            });
+        }
     }
 }

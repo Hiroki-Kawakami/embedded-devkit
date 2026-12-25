@@ -8,7 +8,7 @@ Touch::register(SimTouch::new(size, Some(mapping))?)?;
 ```
 
 The board chooses the size, and so the coordinates that the
-[control socket](../../../../docs/simulator.md#control) takes. There is one such
+[commands](../../../../docs/simulator.md#commands) take. There is one such
 panel, so a second `new` is `InUse`.
 
 `src/protocol.rs` has the registers, which the simulator shares. Samples wait in

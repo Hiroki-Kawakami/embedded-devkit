@@ -64,6 +64,10 @@ impl Part for Touch {
         ]
     }
 
+    fn is_ready(&self) -> bool {
+        self.panel.lock().unwrap().as_ref().is_some_and(|p| p.state.lock().unwrap().enabled)
+    }
+
     fn execute(&self, command: &str, args: &[&str]) -> Result<String, String> {
         let number = |text: &&str| text.parse::<u32>().map_err(|_| format!("`{text}` is not a number"));
         let numbers = args.iter().map(number).collect::<Result<Vec<_>, _>>()?;

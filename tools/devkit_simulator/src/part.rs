@@ -34,6 +34,12 @@ pub trait Part: Send + Sync {
         &[]
     }
 
+    /// Whether the program has set the device up, so that `execute` can have an
+    /// effect. Commands wait for it for a while.
+    fn is_ready(&self) -> bool {
+        true
+    }
+
     /// Carries out one of `commands`, and returns what to answer, in a line.
     fn execute(&self, command: &str, _args: &[&str]) -> Result<String, String> {
         Err(format!("there is no command {command}"))

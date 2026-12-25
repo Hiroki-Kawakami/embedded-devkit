@@ -13,6 +13,7 @@ pub mod elf;
 pub mod image;
 pub mod machine;
 pub mod memory;
+pub mod operator;
 pub mod part;
 pub mod pixels;
 pub mod png;

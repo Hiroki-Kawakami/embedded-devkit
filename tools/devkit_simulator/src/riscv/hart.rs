@@ -15,7 +15,7 @@ use super::float::{self, Rounding};
 use super::pmp::Access;
 use super::{Isa, Signals, signals};
 use crate::bus::Bus;
-use crate::clock::Clock;
+use crate::clock::{Clock, FOREVER};
 use crate::memory::{Memory, PAGE_BITS, PAGE_SIZE};
 
 /// The bit of `mcause` that tells interrupts from exceptions.
@@ -177,7 +177,7 @@ impl Hart {
     fn wait(&self) {
         let ready = || self.signals.pending() & self.csrs.enabled != 0 || self.signals.is_stopped();
         while !ready() {
-            self.signals.waiter().wait_unless(ready);
+            self.signals.waiter().wait_unless(ready, FOREVER);
         }
     }
 

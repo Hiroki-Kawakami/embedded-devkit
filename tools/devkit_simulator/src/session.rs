@@ -5,16 +5,18 @@
  * Runs machine after machine, across resets and changes of the program.
  */
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
-use crate::clock::Clock;
+use crate::clock::{Clock, Waiter};
 use crate::control::{Control, Exit};
 use crate::devices::{Devices, Output};
 use crate::image::Image;
 use crate::machine::Machine;
+use crate::operator::Operator;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum State {
@@ -37,7 +39,10 @@ struct Shared {
     state: State,
     request: Option<Request>,
     /// Of the machine that runs.
-    control: Option<Arc<Control>>,
+    machine: Option<(Arc<Control>, Arc<Clock>)>,
+    /// Those of the last machine, by the id of the `Operator`.
+    waiters: HashMap<u64, Option<Arc<Waiter>>>,
+    next_id: u64,
 }
 
 pub struct Session {
@@ -47,14 +52,13 @@ pub struct Session {
     changed: Condvar,
 }
 
-const COMMANDS: [(&str, &str); 3] = [("reset", ""), ("quit", ""), ("help", "")];
-
 impl Session {
     /// Without a program yet. The flash keeps its contents in `flash`, or
     /// forgets them with the session. `skip_idle` is that of `Clock`.
     pub fn new(output: Output, flash: Option<File>, skip_idle: bool) -> Result<Arc<Self>, String> {
         let state = State::Ended(Exit::Fault("there is no program".into()));
-        let shared = Mutex::new(Shared { state, request: None, control: None });
+        let shared = Shared { state, request: None, machine: None, waiters: HashMap::new(), next_id: 0 };
+        let shared = Mutex::new(shared);
         let devices = Devices::new(output, flash)?;
         let session = Arc::new(Self { skip_idle, devices, shared, changed: Condvar::new() });
         thread::spawn({
@@ -100,29 +104,39 @@ impl Session {
         shared.state.clone()
     }
 
-    /// Carries out a line of text: a command of the session or of a part, with
-    /// its arguments. Returns what to answer, in a line.
+    /// Carries out a line of text: a command with its arguments, or nothing if
+    /// it is empty or a comment. Returns what to answer, in a line. `Operator`
+    /// is for several.
     pub fn execute(&self, line: &str) -> Result<String, String> {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let (command, args) = words.split_first().unwrap_or((&"", &[]));
-        for slot in self.devices.slots() {
-            if slot.part.commands().iter().any(|c| c.name == *command) {
-                return slot.part.execute(command, args);
-            }
-        }
-        match (*command, args) {
-            ("reset", []) => self.reset(),
-            ("quit", []) => self.quit(),
-            ("help", []) => return Ok(self.usage()),
-            _ => return Err(format!("`{line}` is none of: {}", self.usage())),
-        }
-        Ok(String::new())
+        Operator::new(self).execute(line)
     }
 
-    fn usage(&self) -> String {
-        let parts = self.devices.slots().iter().flat_map(|slot| slot.part.commands()).map(|c| (c.name, c.usage));
-        let usages = parts.chain(COMMANDS).map(|(name, usage)| format!("{name} {usage}").trim_end().to_string());
-        usages.collect::<Vec<_>>().join(", ")
+    /// Returns the id of the operator.
+    pub(crate) fn enter(&self) -> u64 {
+        let mut shared = self.shared.lock().unwrap();
+        let id = shared.next_id;
+        shared.next_id += 1;
+        let waiter = shared.machine.as_ref().map(|(_, clock)| Arc::new(Waiter::new(clock.clone())));
+        shared.waiters.insert(id, waiter);
+        id
+    }
+
+    pub(crate) fn leave(&self, id: u64) {
+        self.shared.lock().unwrap().waiters.remove(&id);
+    }
+
+    /// Of an operator for the machine that runs, after the start if there is
+    /// one. Without a machine it is the state.
+    pub(crate) fn waiter(&self, id: u64) -> Result<Arc<Waiter>, State> {
+        let shared = self.shared.lock().unwrap();
+        let shared = self.changed.wait_while(shared, |s| s.state == State::Starting).unwrap();
+        let waiter = shared.machine.as_ref().and(shared.waiters[&id].as_ref());
+        waiter.cloned().ok_or_else(|| shared.state.clone())
+    }
+
+    pub(crate) fn is_quitting(&self) -> bool {
+        let shared = self.shared.lock().unwrap();
+        shared.state == State::Quit || matches!(shared.request, Some(Request::Quit))
     }
 
     fn request(&self, request: Request) {
@@ -136,7 +150,7 @@ impl Session {
             shared.request = Some(request);
         }
         shared.state = State::Starting;
-        if let Some(control) = shared.control.take() {
+        if let Some((control, _)) = shared.machine.take() {
             control.end(Exit::Interrupted);
         }
         self.changed.notify_all();
@@ -185,12 +199,18 @@ impl Session {
                     continue;
                 }
             };
-            shared.control = Some(machine.control().clone());
+            // Before it runs, so that it skips no time that an operator is busy in.
+            for waiter in shared.waiters.values_mut() {
+                *waiter = Some(Arc::new(Waiter::new(machine.clock().clone())));
+            }
+            shared.machine = Some((machine.control().clone(), machine.clock().clone()));
             self.set(shared, State::Running);
             let exit = machine.run();
 
             let mut shared = self.shared.lock().unwrap();
-            shared.control = None;
+            shared.machine = None;
+            // With the lock, so that who waited finds what came of it.
+            machine.clock().end();
             if shared.request.is_some() {
                 continue;
             }
@@ -206,7 +226,7 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::time::Instant;
 
     use super::*;
     use crate::protocol::{
@@ -235,6 +255,8 @@ mod tests {
     }
 
     const FOREVER: u32 = 0x6f;
+    /// Jumps to the instruction before.
+    const BACK: u32 = 0xffdf_f06f;
     const WFI: u32 = 0x1050_0073;
     const CSRW_MIE_T1: u32 = 0x3043_1073;
 
@@ -374,15 +396,54 @@ mod tests {
     }
 
     #[test]
-    fn commands_have_names_of_their_own() {
+    fn scripts_end_at_an_error_or_with_the_program() {
+        let session = Session::new(Arc::new(Mutex::new(Vec::new())), None, true).unwrap();
+        let begin = Instant::now();
+        let run = |program: &[u8], script: &str| {
+            let mut operator = Operator::new(&session);
+            session.load(program).unwrap();
+            // Time that is not to be skipped.
+            thread::sleep(Duration::from_millis(5));
+            operator.run(script)
+        };
+        let idle = file(&[WFI, BACK], b"");
+        assert_eq!(run(&idle, "# hours\nwait 3600000\n\nreset\nwait 3600000"), Ok(()));
+        assert_eq!(session.state(), State::Running);
+        let error = session.execute("jump").unwrap_err();
+        assert_eq!(run(&idle, "wait 1\n\njump\nquit"), Err(format!("line 3: {error}")));
+        // The device is waited for, but not used.
+        assert_eq!(run(&idle, "tap 1 2"), Err("line 1: the program uses no touch panel".into()));
+        assert_eq!(run(&idle, "capture x"), Err("line 1: the screen is off".into()));
+
+        // Ends after almost a second.
+        let sleep = [
+            &[lui(T0, ACLINT + ACLINT_MTIMECMP), lui(T1, 1_000_000), sw(0)][..],
+            &write(ACLINT + ACLINT_MTIMECMP, 4, 0),
+            &[lui(T1, 0), addi(T1, 0x80), CSRW_MIE_T1, WFI],
+            &write(SYSTEM, SYSTEM_EXIT, 5),
+        ]
+        .concat();
+        let program = file(&sleep, b"");
+        for script in ["wait 500\nwait 600", "wait 500\nwait 600\nreset"] {
+            assert_eq!(run(&program, script), Err("line 2: the program ended with status 5".into()));
+        }
+        assert_eq!(run(&program, "wait 900\nreset\nwait 900\nquit\njump"), Ok(()));
+        assert_eq!(session.wait(LONG), State::Quit);
+        assert!(begin.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_wait_goes_on_after_the_program_resets_itself() {
         let (session, _) = session();
-        let parts = session.devices.slots().iter().flat_map(|slot| slot.part.commands()).map(|c| c.name);
-        let names: Vec<_> = parts.chain(COMMANDS.map(|(name, _)| name)).collect();
-        assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len());
-        let help = session.execute("help").unwrap();
-        assert!(names.iter().all(|name| help.contains(name)));
-        assert_eq!(session.execute("jump 3"), Err(format!("`jump 3` is none of: {help}")));
-        assert!(session.execute("").is_err() && session.execute("reset now").is_err());
-        session.quit();
+        session.load(&file(&write(SYSTEM, SYSTEM_RESET, 0), b"")).unwrap();
+        let begin = Instant::now();
+        thread::scope(|scope| {
+            let script = scope.spawn(|| Operator::new(&session).run("wait 100000"));
+            thread::sleep(Duration::from_millis(50));
+            assert!(!script.is_finished());
+            session.quit();
+            assert_eq!(script.join().unwrap(), Ok(()));
+        });
+        assert!(begin.elapsed() < Duration::from_secs(10));
     }
 }

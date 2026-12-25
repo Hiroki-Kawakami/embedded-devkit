@@ -5,6 +5,7 @@
  * Starting harts, and ending the program.
  */
 
+use std::fmt::{self, Display, Formatter};
 use std::sync::{Arc, Condvar, Mutex};
 
 use crate::bus::Device;
@@ -27,6 +28,17 @@ pub enum Exit {
     Fault(String),
     /// Something else is to run instead.
     Interrupted,
+}
+
+impl Display for Exit {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        match self {
+            Self::Status(status) => write!(f, "the program ended with status {status}"),
+            Self::Reset => write!(f, "the program was reset"),
+            Self::Fault(what) => write!(f, "{what}"),
+            Self::Interrupted => write!(f, "the program was stopped"),
+        }
+    }
 }
 
 struct State {
