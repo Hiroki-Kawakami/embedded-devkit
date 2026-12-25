@@ -51,6 +51,8 @@ targets for the same board.
 | `test [crate...] [--target T] [-- args]` | build and run the tests of crates |
 | `clippy --tests [crate...] [-- args]` | check crates with their tests, for the host |
 
+`devkit <command> --help` describes the arguments, which can come in any order.
+
 Without a target, they use the switched target, else `default_target`, else the
 only one. `switch` without one takes `default_target`. If nothing is switched to,
 the first build writes `rust-project.json` for its target.
