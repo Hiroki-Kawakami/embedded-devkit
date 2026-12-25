@@ -70,7 +70,7 @@ impl Control {
     /// `None` if there is no such hart. Has no effect on one that was started.
     pub fn start(&self, hart: usize, entry: u32) -> Option<()> {
         self.state.lock().unwrap().entries.get_mut(hart)?.get_or_insert(entry);
-        self.harts[hart].waiter().wake();
+        self.harts[hart].set_started();
         Some(())
     }
 

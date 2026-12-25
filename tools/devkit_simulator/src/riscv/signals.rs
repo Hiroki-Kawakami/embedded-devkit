@@ -20,7 +20,9 @@ pub struct Signals {
     pending: AtomicU32,
     /// Makes the hart look at the rest before its next jump.
     attention: AtomicBool,
+    started: AtomicBool,
     stop: AtomicBool,
+    halting: AtomicBool,
     /// Of the thread that runs the hart.
     waiter: Waiter,
 }
@@ -46,6 +48,16 @@ impl Signals {
         self.pending() & interrupt != 0
     }
 
+    /// The hart runs from now on, even if its thread is yet to find out.
+    pub fn set_started(&self) {
+        self.started.store(true, Ordering::Release);
+        self.waiter.wake();
+    }
+
+    pub fn is_started(&self) -> bool {
+        self.started.load(Ordering::Acquire)
+    }
+
     /// Makes `Hart::run` return.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
@@ -54,6 +66,18 @@ impl Signals {
 
     pub fn is_stopped(&self) -> bool {
         self.stop.load(Ordering::Acquire)
+    }
+
+    /// Makes `Hart::run` return, too, but to go on later.
+    pub fn set_halting(&self, on: bool) {
+        self.halting.store(on, Ordering::Release);
+        if on {
+            self.alert();
+        }
+    }
+
+    pub fn is_halting(&self) -> bool {
+        self.halting.load(Ordering::Acquire)
     }
 
     pub(crate) fn alert(&self) {

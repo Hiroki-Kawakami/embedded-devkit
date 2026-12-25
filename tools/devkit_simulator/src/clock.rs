@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 /// Waits until it is woken.
 pub const FOREVER: u64 = u64::MAX;
 
+const NOT_PAUSED: u64 = u64::MAX;
+
 #[derive(Default)]
 struct Party {
     /// `None` while it has something to do. Only kept if time is to be skipped.
@@ -24,8 +26,10 @@ struct Party {
 pub struct Clock {
     start: Instant,
     skip_idle: bool,
-    /// In nanoseconds.
+    /// In nanoseconds, wrapping: less than 0 if it was paused for longer.
     skipped: AtomicU64,
+    /// The time while it is paused, or `NOT_PAUSED`.
+    paused: AtomicU64,
     is_over: AtomicBool,
     /// Of each `Waiter`, by its id, or `None` for the next one. Locked last.
     parties: Mutex<Vec<Option<Party>>>,
@@ -39,6 +43,7 @@ impl Clock {
             start: Instant::now(),
             skip_idle,
             skipped: AtomicU64::new(0),
+            paused: AtomicU64::new(NOT_PAUSED),
             is_over: AtomicBool::new(false),
             parties: Mutex::default(),
         }
@@ -47,6 +52,28 @@ impl Clock {
     /// The machine has ended, and nothing is to wait for its time any more.
     pub fn end(&self) {
         self.is_over.store(true, Ordering::Release);
+        self.wake_all();
+    }
+
+    /// Stops the time. No hart may run, as time could go back a little for it.
+    pub fn pause(&self) {
+        self.paused.store(self.nanoseconds(), Ordering::Release);
+    }
+
+    pub fn resume(&self) {
+        let paused = self.paused.load(Ordering::Acquire);
+        if paused != NOT_PAUSED {
+            self.skipped.store(paused.wrapping_sub(self.elapsed()), Ordering::Release);
+            self.paused.store(NOT_PAUSED, Ordering::Release);
+            self.wake_all();
+        }
+    }
+
+    fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Acquire) != NOT_PAUSED
+    }
+
+    fn wake_all(&self) {
         self.parties.lock().unwrap().iter().flatten().filter_map(|p| p.thread.as_ref()).for_each(Thread::unpark);
     }
 
@@ -60,7 +87,14 @@ impl Clock {
     }
 
     pub fn nanoseconds(&self) -> u64 {
-        self.start.elapsed().as_nanos() as u64 + self.skipped.load(Ordering::Acquire)
+        match self.paused.load(Ordering::Acquire) {
+            NOT_PAUSED => self.elapsed().wrapping_add(self.skipped.load(Ordering::Acquire)),
+            paused => paused,
+        }
+    }
+
+    fn elapsed(&self) -> u64 {
+        self.start.elapsed().as_nanos() as u64
     }
 
     fn skip(&self, parties: &mut [Option<Party>]) {
@@ -160,7 +194,8 @@ impl Waiter {
     }
 
     fn park(&self, until: u64) {
-        if until == FOREVER {
+        // `resume` wakes it.
+        if until == FOREVER || self.clock.is_paused() {
             thread::park();
         } else {
             thread::park_timeout(Duration::from_micros(until.saturating_sub(self.clock.now())));
@@ -292,6 +327,23 @@ mod tests {
             assert!(sleep.join().unwrap() >= HOUR);
         });
         assert_eq!(Waiter::new(clock).id, 1);
+    }
+
+    #[test]
+    fn nobody_waits_for_less_while_it_is_paused() {
+        let clock = Arc::new(Clock::new(false));
+        let waiter = Waiter::new(clock.clone());
+        clock.pause();
+        let paused = clock.nanoseconds();
+        thread::scope(|scope| {
+            let wait = scope.spawn(|| wait_for(&waiter, paused / 1000 + 20_000));
+            thread::sleep(Duration::from_millis(40));
+            assert!(!wait.is_finished());
+            assert_eq!(clock.nanoseconds(), paused);
+            clock.resume();
+            wait.join().unwrap();
+        });
+        assert!(clock.start.elapsed() >= Duration::from_millis(60));
     }
 
     #[test]

@@ -31,8 +31,10 @@ pub struct Pmp {
     config: [u8; ENTRIES],
     address: [u32; ENTRIES],
     security: u32,
-    /// From the first address that an entry applies to on, and how many
-    /// bytes. What is outside needs no check.
+    /// The first address and the one after the last.
+    watched: Option<(u64, u64)>,
+    /// From the first address that is watched or that an entry applies to on,
+    /// and how many bytes. What is outside needs no check.
     start: u32,
     len: u32,
 }
@@ -42,6 +44,13 @@ impl Pmp {
     #[inline(always)]
     pub fn applies(&self, address: u32) -> bool {
         address.wrapping_sub(self.start) < self.len
+    }
+
+    /// Makes `applies` true for more than the entries need, to have accesses
+    /// checked for something else, too.
+    pub fn watch(&mut self, range: Option<(u64, u64)>) {
+        self.watched = range;
+        self.update();
     }
 
     pub fn config(&self, register: usize) -> u32 {
@@ -107,7 +116,7 @@ impl Pmp {
 
     fn update(&mut self) {
         let entries = (0..ENTRIES).filter(|&e| self.config[e] & LOCKED != 0);
-        let ranges = entries.filter_map(|e| self.range(e));
+        let ranges = entries.filter_map(|e| self.range(e)).chain(self.watched);
         let (start, end) = ranges.fold((u64::MAX, 0), |(start, end), r| (start.min(r.0), end.max(r.1)));
         let end = end.min(1 << 32);
         if start < end {

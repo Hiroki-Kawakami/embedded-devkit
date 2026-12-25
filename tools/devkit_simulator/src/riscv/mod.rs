@@ -16,7 +16,7 @@ mod pmp;
 mod signals;
 
 pub use aclint::Aclint;
-pub use hart::{Hart, Stop};
+pub use hart::{Hart, Points, Register, Stop, Watchpoint};
 pub use isa::Isa;
 pub use plic::{Plic, Source};
 pub use signals::Signals;

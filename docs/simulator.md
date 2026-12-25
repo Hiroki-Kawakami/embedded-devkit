@@ -108,6 +108,7 @@ The runner passes on what follows `--`, and sets `--flash`.
 | `--control PATH` | makes a Unix socket there, which takes [commands](#commands) |
 | `--timeout SECONDS` | stops after this time, with exit status 124 |
 | `--skip-idle` | skips the time in which [nothing happens](#skipping-idle-time) |
+| `--gdb PORT` | halts at the first instruction, and waits for [GDB](#gdb) at this TCP port |
 
 A program goes on until it calls `soc_sim::system::exit`, whose argument is the exit
 status, also after a panic.
@@ -188,6 +189,38 @@ Each line is answered by a line: `ok`, or `error: ` and why. An error does not
 keep the next lines from being carried out. Nothing is reset: a script goes on
 from where the program is, unless its first line is `reset`.
 
+## GDB
+
+With `--gdb`, the program halts at its first instruction until a GDB that knows
+`riscv:rv32` connects. Only programs on the same computer can.
+
+```sh
+devkit run sim -- --gdb 3333
+nix-shell -p gdb --run "gdb -ex 'target remote :3333' target/devkit/sim/release/hello"
+```
+
+| | |
+|---|---|
+| harts | threads, from 1 on, once they are started; they halt together, and `set scheduler-locking on` lets only one go on |
+| breakpoints | any number, also in the flash; `break` and `hbreak` are the same |
+| watchpoints | any number, for writes, reads or both; only for accesses by harts, not by devices |
+| registers | those of the hart, of the FPU if the target has F, and the CSRs for traps |
+| memory | without regard to the PMP; registers of devices as whole words, which may have effects |
+
+While all harts are halted, the program's time stands still, also for devices. A
+single step takes no interrupt, and goes past `wfi` without waiting.
+
+`detach`, and a GDB that is gone, let the program go on without breakpoints. GDB
+can connect again, which halts the program. `kill` ends the simulator.
+`--timeout` goes on while the program is halted.
+
+A reset keeps the breakpoints. If the program is halted, it halts at its first
+instruction again, and GDB finds out as it next asks. The thread that it has
+selected may be gone then: `thread 1` selects one that is there.
+
+GDB steps through the program to watch an expression with registers or local
+variables, which is slow. `watch -l` watches the address instead.
+
 ## As a library
 
 `devkit_simulator::session::Session` is what lasts: it runs machine after
@@ -201,6 +234,7 @@ machine, across resets and other files, on a thread of its own.
 | `state()`, `wait(timeout)` | whether the program runs, or how it ended |
 | `execute(line)` | carries out a [command](#commands) |
 | `devices()` | the devices that have more than commands, such as `display.screen()` and `touch.down(..)` |
+| `debugger()` | halts and steps harts, and reads and writes their registers and memory |
 
 `operator::Operator` carries out several commands or a script. One that is made
 before `load` keeps time from being skipped before its first command.

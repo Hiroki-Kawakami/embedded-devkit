@@ -11,6 +11,7 @@ use std::thread;
 use crate::bus::{Bus, Line};
 use crate::clock::Clock;
 use crate::control::{Control, Exit, System};
+use crate::debugger::{Cause, Debugger, Go};
 use crate::elf::Elf;
 use crate::image::Image;
 use crate::memory::Memory;
@@ -35,12 +36,13 @@ pub struct Machine {
     bus: Arc<Bus>,
     signals: Vec<Arc<Signals>>,
     control: Arc<Control>,
+    debugger: Arc<Debugger>,
 }
 
 impl Machine {
     /// Copies the segments of the program, also to the flash, but not to what
     /// keeps its contents.
-    pub fn new(image: &Image, slots: &[Slot], clock: Clock) -> Result<Self, String> {
+    pub fn new(image: &Image, slots: &[Slot], clock: Clock, debugger: Arc<Debugger>) -> Result<Self, String> {
         let mut memory = Memory::new();
         for &(start, len) in &image.ram {
             memory.add(start, len, true)?;
@@ -75,7 +77,8 @@ impl Machine {
                 .write(start, segment.data)
                 .ok_or_else(|| format!("the segment of {len:#x} bytes at {start:#x} is in no memory"))?;
         }
-        Ok(Self { isa: image.isa, entry: elf.entry, clock, memory, bus: Arc::new(bus), signals, control })
+        let bus = Arc::new(bus);
+        Ok(Self { isa: image.isa, entry: elf.entry, clock, memory, bus, signals, control, debugger })
     }
 
     pub fn memory(&self) -> &Memory {
@@ -93,6 +96,7 @@ impl Machine {
     /// Starts hart 0, and stops all once the program ends.
     pub fn run(&self) -> Exit {
         self.control.start(0, self.entry);
+        self.debugger.start(self.signals.clone(), self.clock.clone());
         thread::scope(|scope| {
             for device in self.bus.devices() {
                 scope.spawn(|| device.run());
@@ -102,6 +106,7 @@ impl Machine {
             }
             let exit = self.control.wait_end();
             self.signals.iter().for_each(|s| s.stop());
+            self.debugger.finish();
             self.bus.devices().for_each(|d| d.stop());
             exit
         })
@@ -113,10 +118,26 @@ impl Machine {
         let Some(entry) = self.control.wait_start(id) else { return };
         let (memory, bus, clock) = (self.memory.clone(), self.bus.clone(), self.clock.clone());
         let mut hart = Hart::new(id as u32, self.isa, entry, memory, bus, signals.clone(), clock);
-        if let Stop::NoHandler { cause, pc, value } = hart.run() {
-            self.control.end(Exit::Fault(format!(
-                "hart {id} has no trap handler: exception {cause} at {pc:#010x}, mtval {value:#010x}"
-            )));
+        self.debugger.enter(&mut hart);
+        let mut go = Go::Run;
+        loop {
+            let stop = if go == Go::Step { hart.step() } else { hart.run() };
+            let cause = match stop {
+                Stop::Requested if signals.is_stopped() => return,
+                Stop::Requested => None,
+                Stop::Stepped => Some(Cause::Step),
+                Stop::Breakpoint => Some(Cause::Breakpoint),
+                Stop::Watchpoint(address) => Some(Cause::Watchpoint(address)),
+                Stop::NoHandler { cause, pc, value } => {
+                    return self.control.end(Exit::Fault(format!(
+                        "hart {id} has no trap handler: exception {cause} at {pc:#010x}, mtval {value:#010x}"
+                    )));
+                }
+            };
+            match self.debugger.keep(id, &mut hart, cause) {
+                Some(next) => go = next,
+                None => return,
+            }
         }
     }
 }

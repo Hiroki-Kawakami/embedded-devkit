@@ -14,6 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use devkit_simulator::control::Exit;
+use devkit_simulator::gdb::Gdb;
 use devkit_simulator::operator::Operator;
 use devkit_simulator::remote::Remote;
 use devkit_simulator::session::{Session, State};
@@ -26,7 +27,8 @@ usage: devkit-simulator [options] <file>
   --script PATH      carry out the commands in this file, and stop; implies
                      --skip-idle
   --timeout SECONDS  stop after this time, with exit status 124
-  --skip-idle        do not wait for the time that the program only waits for";
+  --skip-idle        do not wait for the time that the program only waits for
+  --gdb PORT         halt at the start, and wait for GDB at this port";
 
 const TIMEOUT_STATUS: u8 = 124;
 
@@ -38,6 +40,7 @@ struct Options {
     timeout: Option<Duration>,
     skip_idle: bool,
     script: Option<PathBuf>,
+    gdb: Option<u16>,
 }
 
 fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -58,6 +61,9 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--flash" => options.flash = Some(value.into()),
             "--control" => options.control = Some(value.into()),
             "--script" => options.script = Some(value.into()),
+            "--gdb" => {
+                options.gdb = Some(value.parse().map_err(|_| format!("--gdb: `{value}` is not a port"))?);
+            }
             "--timeout" => {
                 let seconds = value.parse().ok().and_then(|s| Duration::try_from_secs_f64(s).ok());
                 options.timeout = Some(seconds.ok_or_else(|| format!("--timeout: `{value}` is not a time"))?);
@@ -88,6 +94,14 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     let flash = options.flash.as_ref().map(open_flash).transpose()?;
     let skip_idle = options.skip_idle || script.is_some();
     let session = Session::new(Arc::new(Mutex::new(std::io::stdout())), flash, skip_idle)?;
+    let _gdb = match options.gdb {
+        Some(port) => {
+            let gdb = Gdb::listen(port, session.clone())?;
+            eprintln!("simulator: waits for GDB: target remote :{}", gdb.port());
+            Some(gdb)
+        }
+        None => None,
+    };
     let _remote = options.control.as_deref().map(|path| Remote::listen(path, session.clone())).transpose()?;
     if let Some((path, text)) = script {
         let mut operator = Operator::new(&session);

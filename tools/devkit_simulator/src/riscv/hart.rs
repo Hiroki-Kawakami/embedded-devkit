@@ -5,6 +5,7 @@
  * Executes instructions.
  */
 
+use std::collections::BTreeSet;
 use std::ptr::with_exposed_provenance_mut;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering, fence};
@@ -31,6 +32,10 @@ const STORE_MISALIGNED: u32 = 6;
 const STORE_FAULT: u32 = 7;
 const ECALL: u32 = 11;
 
+// Not exceptions, but as those they leave the instruction undone.
+const HIT_BREAKPOINT: u32 = !0;
+const HIT_WATCHPOINT: u32 = !1;
+
 const SIGN: u32 = 1 << 31;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,11 +48,43 @@ fn trap(cause: u32, value: u32) -> Trap {
     Trap { cause, value }
 }
 
-/// Why `Hart::run` returned.
+/// Accesses that a hart stops before.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Watchpoint {
+    pub address: u32,
+    pub len: u32,
+    pub reads: bool,
+    pub writes: bool,
+}
+
+/// Where a hart stops for a debugger.
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
+pub struct Points {
+    pub breakpoints: BTreeSet<u32>,
+    pub watchpoints: BTreeSet<Watchpoint>,
+    /// Goes up when the debugger has written to memory.
+    pub writes: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Register {
+    X(usize),
+    Pc,
+    F(usize),
+    Csr(u32),
+}
+
+/// Why `Hart::run` or `Hart::step` returned.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stop {
-    /// `Signals::stop` was called.
+    /// `Signals::stop` or `Signals::set_halting` was called.
     Requested,
+    Stepped,
+    /// The instruction at `pc` has not run, and will not as long as the
+    /// breakpoint is there.
+    Breakpoint,
+    /// As for `Breakpoint`, for the instruction that would access this address.
+    Watchpoint(u32),
     /// There is no code at the trap handler, so nothing can go on.
     NoHandler { cause: u32, pc: u32, value: u32 },
 }
@@ -101,10 +138,12 @@ pub struct Hart {
     /// The bits that addresses of instructions do not have.
     misaligned: u32,
     cache: Cache,
-    // Of `_memory`, which keeps them.
+    /// Not in place, which measurably slows down `execute`.
+    points: Box<Points>,
+    // Of `memory`, which keeps them.
     readable: *const usize,
     writable: *const usize,
-    _memory: Arc<Memory>,
+    memory: Arc<Memory>,
     bus: Arc<Bus>,
     signals: Arc<Signals>,
     clock: Arc<Clock>,
@@ -129,9 +168,10 @@ impl Hart {
             isa,
             misaligned: if isa.c { 1 } else { 3 },
             cache: Cache::new(),
+            points: Box::default(),
             readable: memory.readable(),
             writable: memory.writable(),
-            _memory: memory,
+            memory,
             bus,
             signals,
             clock,
@@ -140,16 +180,114 @@ impl Hart {
 
     /// Runs on the calling thread, which the waiter of its signals is attached to.
     pub fn run(&mut self) -> Stop {
+        // For interrupts that `step` left.
+        self.signals.attention().store(true, Ordering::Relaxed);
         loop {
-            let Err(Trap { cause, value }) = self.execute() else {
-                return Stop::Requested;
-            };
-            if cause == FETCH_FAULT && self.pc == self.csrs.handler(cause) {
-                let pc = self.csrs.epc;
-                return Stop::NoHandler { cause: self.csrs.cause, pc, value: self.csrs.value };
+            let Err(trap) = self.execute::<false>() else { return Stop::Requested };
+            if let Some(stop) = self.take(trap) {
+                return stop;
             }
-            self.enter(cause, value);
         }
+    }
+
+    /// Runs one instruction, as `run` does, but does not take interrupts.
+    pub fn step(&mut self) -> Stop {
+        match self.execute::<true>() {
+            Ok(()) => Stop::Stepped,
+            Err(trap) => self.take(trap).unwrap_or(Stop::Stepped),
+        }
+    }
+
+    fn take(&mut self, Trap { cause, value }: Trap) -> Option<Stop> {
+        match cause {
+            HIT_BREAKPOINT => Some(Stop::Breakpoint),
+            HIT_WATCHPOINT => Some(Stop::Watchpoint(value)),
+            FETCH_FAULT if self.pc == self.csrs.handler(cause) => {
+                Some(Stop::NoHandler { cause: self.csrs.cause, pc: self.csrs.epc, value: self.csrs.value })
+            }
+            _ => {
+                self.enter(cause, value);
+                None
+            }
+        }
+    }
+
+    pub(crate) fn signals(&self) -> &Signals {
+        &self.signals
+    }
+
+    pub fn set_points(&mut self, points: &Points) {
+        if *self.points == *points {
+            return;
+        }
+        *self.points = points.clone();
+        self.cache.clear();
+        let watched = |w: &Watchpoint| (u64::from(w.address) & !3, u64::from(w.address) + u64::from(w.len));
+        let ranges = self.points.watchpoints.iter().map(watched);
+        self.csrs.pmp.watch(ranges.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))));
+    }
+
+    /// `None` if there is no such register, or it cannot be read now.
+    pub fn register(&self, register: Register) -> Option<u32> {
+        match register {
+            Register::X(n) => self.x[..32].get(n).copied(),
+            Register::Pc => Some(self.pc),
+            Register::F(n) => self.f.get(n).copied(),
+            Register::Csr(n) => self.csrs.read(n, self.signals.pending(), || self.clock.nanoseconds()),
+        }
+    }
+
+    pub fn set_register(&mut self, register: Register, value: u32) -> Option<()> {
+        match register {
+            Register::X(0) => {}
+            Register::X(n) => *self.x[..32].get_mut(n)? = value,
+            Register::Pc => self.pc = value & !self.misaligned,
+            Register::F(n) => *self.f.get_mut(n)? = value,
+            Register::Csr(n) => self.csrs.write(n, value)?,
+        }
+        Some(())
+    }
+
+    /// Reads without regard to memory protection. Devices only have whole words,
+    /// and reading them may have effects.
+    pub fn peek(&self, address: u32, out: &mut [u8]) -> Option<()> {
+        if self.memory.read(address, out).is_some() {
+            return Some(());
+        }
+        let (words, rest) = out.as_chunks_mut::<4>();
+        if !address.is_multiple_of(4) || !rest.is_empty() {
+            return None;
+        }
+        for (i, word) in words.iter_mut().enumerate() {
+            *word = self.bus.read(address.checked_add(i as u32 * 4)?)?.to_le_bytes();
+        }
+        Some(())
+    }
+
+    /// As `peek`, also to memory that harts cannot write to.
+    pub fn poke(&self, address: u32, data: &[u8]) -> Option<()> {
+        if self.memory.write(address, data).is_some() {
+            return Some(());
+        }
+        let (words, rest) = data.as_chunks::<4>();
+        if !address.is_multiple_of(4) || !rest.is_empty() {
+            return None;
+        }
+        for (i, word) in words.iter().enumerate() {
+            self.bus.write(address.checked_add(i as u32 * 4)?, u32::from_le_bytes(*word))?;
+        }
+        Some(())
+    }
+
+    /// Before an access that is allowed.
+    fn check_watchpoints(&self, address: u32, len: u32, access: Access) -> Result<(), Trap> {
+        let (start, end) = (u64::from(address), u64::from(address) + u64::from(len));
+        let hit = self.points.watchpoints.iter().find(|w| {
+            let first = u64::from(w.address);
+            (if access == Access::Write { w.writes } else { w.reads }) && start < first + u64::from(w.len) && first < end
+        });
+        // An address that is in what is watched.
+        hit.map_or(Ok(()), |w| Err(trap(HIT_WATCHPOINT, address.max(w.address))))
     }
 
     fn enter(&mut self, cause: u32, value: u32) {
@@ -175,7 +313,8 @@ impl Hart {
     }
 
     fn wait(&self) {
-        let ready = || self.signals.pending() & self.csrs.enabled != 0 || self.signals.is_stopped();
+        let signals = &self.signals;
+        let ready = || signals.pending() & self.csrs.enabled != 0 || signals.is_stopped() || signals.is_halting();
         while !ready() {
             self.signals.waiter().wait_unless(ready, FOREVER);
         }
@@ -207,6 +346,7 @@ impl Hart {
         if !self.csrs.pmp.allows(address, Access::Read) {
             return Err(fault);
         }
+        self.check_watchpoints(address, T::SIZE, Access::Read)?;
         let at = Self::host(self.readable, address);
         if !at.is_null() {
             return Ok(unsafe { T::load(at) });
@@ -239,6 +379,7 @@ impl Hart {
         if !self.csrs.pmp.allows(address, Access::Write) {
             return Err(fault);
         }
+        self.check_watchpoints(address, T::SIZE, Access::Write)?;
         let at = Self::host(self.writable, address);
         if !at.is_null() {
             unsafe { value.store(at) };
@@ -266,6 +407,7 @@ impl Hart {
         if at.is_null() || !self.csrs.pmp.allows(address, access) {
             return Err(trap(fault, address));
         }
+        self.check_watchpoints(address, 4, access)?;
         Ok(unsafe { AtomicU32::from_ptr(at.cast()) })
     }
 
@@ -282,6 +424,9 @@ impl Hart {
         };
         let low = half(pc)?;
         let raw = if is_compressed(low) { low } else { low | half(pc.wrapping_add(2))? << 16 };
+        if self.points.breakpoints.contains(&pc) {
+            return Ok(Insn::new(Op::Halt));
+        }
         Ok(decode(raw, pc, self.isa))
     }
 
@@ -320,14 +465,20 @@ impl Hart {
         self.csrs.status |= MSTATUS_FS;
     }
 
-    /// Until an exception, with `pc` at its instruction, or `Signals::stop`.
-    fn execute(&mut self) -> Result<(), Trap> {
+    /// Until an exception, with `pc` at its instruction, or a request to stop.
+    /// With `STEP`, for one instruction, and without interrupts.
+    fn execute<const STEP: bool>(&mut self) -> Result<(), Trap> {
         let signals = self.signals.clone();
         let attention = signals.attention();
+        let mut is_done = false;
         'page: loop {
-            if attention.load(Ordering::Relaxed) {
+            if STEP {
+                if is_done {
+                    return Ok(());
+                }
+            } else if attention.load(Ordering::Relaxed) {
                 attention.swap(false, Ordering::AcqRel);
-                if signals.is_stopped() {
+                if signals.is_stopped() || signals.is_halting() {
                     // For the next `run`, if there is one.
                     attention.store(true, Ordering::Relaxed);
                     return Ok(());
@@ -342,14 +493,22 @@ impl Hart {
             let mut at = (self.pc - base) as usize / 2;
 
             loop {
-                // `at` is at most the first `PageEnd`s, which leave this loop.
-                let insn = unsafe { *(*page).0.get_unchecked(at) };
-
                 macro_rules! pc {
                     () => {
                         base.wrapping_add(at as u32 * 2)
                     };
                 }
+
+                if STEP {
+                    if is_done {
+                        self.pc = pc!();
+                        return Ok(());
+                    }
+                    is_done = true;
+                }
+                // `at` is at most the first `PageEnd`s, which leave this loop.
+                let insn = unsafe { *(*page).0.get_unchecked(at) };
+
                 macro_rules! rs1 {
                     () => {
                         self.x[usize::from(insn.rs1 & 31)]
@@ -444,8 +603,10 @@ impl Hart {
                     Op::Decode => {
                         let insn = check!(self.fetch(pc!()));
                         unsafe { (*page).0[at] = insn };
+                        is_done = false;
                         continue;
                     }
+                    Op::Halt => fail!(HIT_BREAKPOINT, 0),
                     Op::PageEnd => {
                         self.pc = pc!();
                         continue 'page;
@@ -533,13 +694,17 @@ impl Hart {
                         let on = if status & MSTATUS_MPIE != 0 { MSTATUS_MIE } else { 0 };
                         self.csrs.status = status & !MSTATUS_MIE | MSTATUS_MPIE | on;
                         self.pc = self.csrs.epc;
-                        self.interrupt();
+                        if !STEP {
+                            self.interrupt();
+                        }
                         continue 'page;
                     }
                     Op::Wfi => {
-                        self.wait();
                         self.pc = pc!().wrapping_add(4);
-                        self.interrupt();
+                        if !STEP {
+                            self.wait();
+                            self.interrupt();
+                        }
                         continue 'page;
                     }
                     Op::Csr => {
@@ -547,7 +712,7 @@ impl Hart {
                             fail!(ILLEGAL, insn.imm);
                         }
                         self.pc = pc!().wrapping_add(4);
-                        if self.interrupt() {
+                        if !STEP && self.interrupt() {
                             continue 'page;
                         }
                     }
@@ -679,7 +844,7 @@ impl Hart {
     }
 }
 
-// The pointers are to tables of `_memory`, which is `Sync`.
+// The pointers are to tables of `memory`, which is `Sync`.
 unsafe impl Send for Hart {}
 
 #[cfg(test)]
@@ -705,7 +870,7 @@ mod tests {
         let mut hart = hart(&[code, &[EBREAK]].concat());
         hart.x[1..4].copy_from_slice(&x);
         hart.csrs.status |= MSTATUS_FS;
-        assert_eq!(hart.execute(), Err(trap(BREAKPOINT, hart.pc)));
+        assert_eq!(hart.execute::<false>(), Err(trap(BREAKPOINT, hart.pc)));
         hart
     }
 
@@ -753,7 +918,7 @@ mod tests {
         ] {
             let mut hart = hart(&[code]);
             hart.x[1] = address;
-            assert_eq!(hart.execute(), Err(trap(cause, address)));
+            assert_eq!(hart.execute::<false>(), Err(trap(cause, address)));
             assert_eq!(hart.pc, CODE);
         }
     }
@@ -762,7 +927,77 @@ mod tests {
     fn float_instructions_need_the_fpu_on() {
         // fadd.s f0, f1, f2
         let mut hart = hart(&[0x0020_f053]);
-        assert_eq!(hart.execute(), Err(trap(ILLEGAL, 0)));
+        assert_eq!(hart.execute::<false>(), Err(trap(ILLEGAL, 0)));
+    }
+
+    #[test]
+    fn steps_over_every_kind_of_instruction() {
+        // c.addi x4, 1; jal x0, 4; csrwi mstatus, 8; csrwi mie, 8; wfi; ecall
+        let code = [0x006f_0205, 0x5073_0040, 0x5073_3004, 0x0073_3044, 0x0073_1050, 0];
+        let mut hart = hart(&code);
+        hart.csrs.vector = DATA;
+        hart.signals.set(signals::SOFTWARE, true);
+        let stops: Vec<_> = (0..6).map(|_| (hart.step(), hart.pc)).collect();
+        let pcs = [CODE + 2, CODE + 6, CODE + 10, CODE + 14, CODE + 18, DATA];
+        assert_eq!(stops, pcs.map(|pc| (Stop::Stepped, pc)));
+        assert_eq!((hart.x[4], hart.csrs.cause), (1, ECALL));
+    }
+
+    #[test]
+    fn steps_into_the_next_page() {
+        let mut hart = hart(&[]);
+        // c.nop, and an instruction that is in both pages.
+        hart.memory.write(DATA - 4, &[0x01, 0, 0x13, 0x02, 0x12, 0]).unwrap();
+        hart.pc = DATA - 4;
+        assert_eq!([hart.step(), hart.step()], [Stop::Stepped; 2]);
+        assert_eq!((hart.pc, hart.x[4]), (DATA + 2, 1));
+    }
+
+    #[test]
+    fn an_interrupt_waits_for_the_next_run() {
+        // nop; j .
+        let mut hart = hart(&[0x13, 0x6f]);
+        hart.csrs.status |= MSTATUS_MIE;
+        hart.csrs.enabled = signals::SOFTWARE;
+        hart.csrs.vector = DATA;
+        hart.signals.set(signals::SOFTWARE, true);
+        assert_eq!((hart.step(), hart.pc), (Stop::Stepped, CODE + 4));
+        let points = Points { breakpoints: [DATA].into(), ..Default::default() };
+        hart.set_points(&points);
+        assert_eq!((hart.run(), hart.pc, hart.csrs.epc), (Stop::Breakpoint, DATA, CODE + 4));
+    }
+
+    #[test]
+    fn stops_before_what_a_point_is_for() {
+        // addi x4, x4, 1; sb x2, 1(x1); lw x5, 0(x1); amoadd.w x6, x2, (x1); j .
+        let code = [0x0012_0213, 0x0020_80a3, 0x0000_a283, 0x0020_a32f, 0x6f];
+        let mut hart = hart(&code);
+        hart.x[1] = DATA;
+        hart.x[2] = 7;
+        assert_eq!((hart.step(), hart.x[4]), (Stop::Stepped, 1));
+        hart.pc = CODE;
+        hart.set_points(&Points { breakpoints: [CODE].into(), ..Default::default() });
+        assert_eq!([hart.run(), hart.step()], [Stop::Breakpoint; 2]);
+        assert_eq!((hart.pc, hart.x[4]), (CODE, 1));
+
+        let watch = |address, len, reads, writes| Points {
+            watchpoints: [Watchpoint { address, len, reads, writes }].into(),
+            ..Default::default()
+        };
+        for (points, pc) in [
+            (watch(DATA + 1, 1, false, true), 4),
+            (watch(DATA, 1, false, true), 12),
+            (watch(DATA + 3, 1, true, false), 8),
+            (watch(DATA + 1, 3, true, true), 4),
+        ] {
+            hart.pc = CODE;
+            hart.set_points(&points);
+            let address = points.watchpoints.first().unwrap().address;
+            assert_eq!((hart.run(), hart.pc), (Stop::Watchpoint(address), CODE + pc));
+        }
+        // Only the `sb` was done.
+        hart.set_points(&Points::default());
+        assert_eq!(hart.load::<u32>(DATA), Ok(0x700));
     }
 
     #[test]
@@ -784,7 +1019,7 @@ mod tests {
         let signals = hart.signals.clone();
         let thread = std::thread::spawn(move || {
             hart.signals.waiter().attach();
-            hart.execute()
+            hart.execute::<false>()
         });
         std::thread::sleep(std::time::Duration::from_millis(20));
         assert!(!thread.is_finished());

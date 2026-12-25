@@ -8,8 +8,10 @@
 pub mod bus;
 pub mod clock;
 pub mod control;
+pub mod debugger;
 pub mod devices;
 pub mod elf;
+pub mod gdb;
 pub mod image;
 pub mod machine;
 pub mod memory;

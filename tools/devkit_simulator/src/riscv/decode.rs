@@ -20,6 +20,8 @@ pub enum Op {
     Decode,
     /// What follows the last instruction of a page.
     PageEnd,
+    /// In place of an instruction with a breakpoint.
+    Halt,
     /// `imm` is the instruction.
     Illegal,
     Li,
@@ -126,7 +128,7 @@ pub struct Insn {
 }
 
 impl Insn {
-    const fn new(op: Op) -> Self {
+    pub const fn new(op: Op) -> Self {
         Self { op, rd: DISCARD, rs1: 0, rs2: 0, imm: 0 }
     }
 

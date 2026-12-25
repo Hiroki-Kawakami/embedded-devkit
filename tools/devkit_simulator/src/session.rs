@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use crate::clock::{Clock, Waiter};
 use crate::control::{Control, Exit};
+use crate::debugger::Debugger;
 use crate::devices::{Devices, Output};
 use crate::image::Image;
 use crate::machine::Machine;
@@ -48,6 +49,7 @@ struct Shared {
 pub struct Session {
     skip_idle: bool,
     devices: Devices,
+    debugger: Arc<Debugger>,
     shared: Mutex<Shared>,
     changed: Condvar,
 }
@@ -60,7 +62,8 @@ impl Session {
         let shared = Shared { state, request: None, machine: None, waiters: HashMap::new(), next_id: 0 };
         let shared = Mutex::new(shared);
         let devices = Devices::new(output, flash)?;
-        let session = Arc::new(Self { skip_idle, devices, shared, changed: Condvar::new() });
+        let debugger = Arc::default();
+        let session = Arc::new(Self { skip_idle, devices, debugger, shared, changed: Condvar::new() });
         thread::spawn({
             let session = session.clone();
             move || session.run()
@@ -70,6 +73,10 @@ impl Session {
 
     pub fn devices(&self) -> &Devices {
         &self.devices
+    }
+
+    pub fn debugger(&self) -> &Arc<Debugger> {
+        &self.debugger
     }
 
     /// Ends the program, and starts that of `file`, the contents of a file as
@@ -160,12 +167,17 @@ impl Session {
     }
 
     fn set(&self, mut shared: MutexGuard<Shared>, state: State) {
+        match &state {
+            State::Ended(exit) => self.debugger.end(exit.clone()),
+            State::Quit => self.debugger.end(Exit::Interrupted),
+            State::Starting | State::Running => {}
+        }
         shared.state = state;
         self.changed.notify_all();
     }
 
     fn machine(&self, image: &Image) -> Result<Machine, String> {
-        Machine::new(image, self.devices.slots(), Clock::new(self.skip_idle))
+        Machine::new(image, self.devices.slots(), Clock::new(self.skip_idle), self.debugger.clone())
     }
 
     fn run(&self) {
@@ -225,7 +237,7 @@ impl Session {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::Instant;
 
     use super::*;
@@ -265,7 +277,8 @@ mod tests {
         [lui(T0, address), lui(T1, 0), addi(T1, value), sw(register)]
     }
 
-    fn file(code: &[u32], data: &[u8]) -> Vec<u8> {
+    /// A file of a program at the start of the RAM, with `data` in the flash.
+    pub(crate) fn file(code: &[u32], data: &[u8]) -> Vec<u8> {
         let code: Vec<u8> = code.iter().flat_map(|word| word.to_le_bytes()).collect();
         let mut elf = vec![0; 0x54];
         elf[..6].copy_from_slice(b"\x7fELF\x01\x01");
