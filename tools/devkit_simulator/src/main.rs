@@ -6,15 +6,22 @@
  */
 
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use devkit_console::decoder::{Decoder, Program};
+use devkit_console::hub::{Hub, Socket};
+use devkit_console::printer::Printer;
+use devkit_console::wire::Event;
 use devkit_simulator::control::Exit;
+use devkit_simulator::devices::Output;
 use devkit_simulator::gdb::Gdb;
+use devkit_simulator::image::Image;
 use devkit_simulator::operator::Operator;
 use devkit_simulator::remote::Remote;
 use devkit_simulator::session::{Session, State};
@@ -23,7 +30,9 @@ const USAGE: &str = "\
 usage: devkit-simulator [options] <file>
 
   --flash PATH       keep the contents of the flash in this file
-  --control PATH     a Unix socket to make, which takes commands
+  --socket PATH      a Unix socket to make, for devkit-monitor
+  --attached         start the program once a client of the socket asks for it,
+                     print nothing, and stop once the last client is gone
   --script PATH      carry out the commands in this file, and stop; implies
                      --skip-idle
   --timeout SECONDS  stop after this time, with exit status 124
@@ -31,12 +40,15 @@ usage: devkit-simulator [options] <file>
   --gdb PORT         halt at the start, and wait for GDB at this port";
 
 const TIMEOUT_STATUS: u8 = 124;
+/// How long `--attached` waits for its first client.
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct Options {
     file: PathBuf,
     flash: Option<PathBuf>,
-    control: Option<PathBuf>,
+    socket: Option<PathBuf>,
+    attached: bool,
     timeout: Option<Duration>,
     skip_idle: bool,
     script: Option<PathBuf>,
@@ -52,14 +64,19 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             }
             continue;
         }
-        if arg == "--skip-idle" {
-            options.skip_idle = true;
+        let flag = match arg.as_str() {
+            "--skip-idle" => Some(&mut options.skip_idle),
+            "--attached" => Some(&mut options.attached),
+            _ => None,
+        };
+        if let Some(flag) = flag {
+            *flag = true;
             continue;
         }
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
         match arg.as_str() {
             "--flash" => options.flash = Some(value.into()),
-            "--control" => options.control = Some(value.into()),
+            "--socket" => options.socket = Some(value.into()),
             "--script" => options.script = Some(value.into()),
             "--gdb" => {
                 options.gdb = Some(value.parse().map_err(|_| format!("--gdb: `{value}` is not a port"))?);
@@ -70,6 +87,9 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             }
             _ => return Err(format!("there is no option {arg}")),
         }
+    }
+    if options.attached && (options.socket.is_none() || options.script.is_some()) {
+        return Err("--attached needs --socket, and takes no --script".into());
     }
     options.file = file.ok_or("which file?")?.into();
     Ok(options)
@@ -86,6 +106,63 @@ fn open_flash(path: &PathBuf) -> Result<File, String> {
     }
 }
 
+/// Prints on stdout, and tells the hub if there is one.
+fn output(elf: &[u8], hub: Option<Arc<Hub>>, prints: bool) -> Result<Output, String> {
+    let stdout = std::io::stdout();
+    let has_color = stdout.is_terminal();
+    let printer = Printer::new(stdout, Decoder::new(Program::parse(elf)?), has_color);
+    let printer = prints.then(|| Mutex::new(printer));
+    Ok(Arc::new(move |event: &Event| {
+        if let Some(printer) = &printer {
+            // The program goes on if nobody reads its output.
+            let _ = printer.lock().unwrap().event(event);
+        }
+        if let Some(hub) = &hub {
+            hub.publish(event);
+        }
+    }))
+}
+
+/// Until the last client is gone, or one ends it.
+fn run_attached(options: &Options, session: &Arc<Session>, remote: &Remote, hub: &Hub, file: &[u8]) -> Result<(), String> {
+    println!("ready");
+    if !remote.wait_start(CLIENT_TIMEOUT) {
+        return Err("nobody uses the simulator".into());
+    }
+    let tell = |status: u8, text: String| hub.publish(&Event::Ended { status, text });
+    if let Some(timeout) = options.timeout {
+        thread::spawn({
+            let session = session.clone();
+            move || {
+                thread::sleep(timeout);
+                session.quit();
+            }
+        });
+    }
+    let start = Instant::now();
+    session.load(file)?;
+    remote.set_started();
+    let mut state = session.state();
+    loop {
+        match &state {
+            State::Ended(Exit::Status(status)) => tell(*status as u8, format!("the program ended with status {status}")),
+            State::Ended(exit) => tell(1, exit.to_string()),
+            State::Quit if options.timeout.is_some_and(|timeout| start.elapsed() >= timeout) => {
+                tell(TIMEOUT_STATUS, "stopped after the timeout".into());
+                break;
+            }
+            State::Quit => {
+                tell(0, "the simulator ended".into());
+                break;
+            }
+            State::Starting | State::Running => {}
+        }
+        state = session.wait_change(&state);
+    }
+    hub.end();
+    Ok(())
+}
+
 fn run(options: &Options) -> Result<ExitCode, String> {
     let error = |e: String| format!("{}: {e}", options.file.display());
     let file = std::fs::read(&options.file).map_err(|e| error(e.to_string()))?;
@@ -93,7 +170,10 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     let script = options.script.as_ref().map(|path| Ok::<_, String>((path, read(path)?))).transpose()?;
     let flash = options.flash.as_ref().map(open_flash).transpose()?;
     let skip_idle = options.skip_idle || script.is_some();
-    let session = Session::new(Arc::new(Mutex::new(std::io::stdout())), flash, skip_idle)?;
+    let elf = Image::parse(&file).map_err(error)?.elf;
+    let socket = options.socket.as_deref().map(Socket::listen).transpose()?;
+    let hub = socket.is_some().then(|| Hub::new("the simulator", options.attached));
+    let session = Session::new(output(&elf, hub.clone(), !options.attached).map_err(error)?, flash, skip_idle)?;
     let _gdb = match options.gdb {
         Some(port) => {
             let gdb = Gdb::listen(port, session.clone())?;
@@ -102,7 +182,17 @@ fn run(options: &Options) -> Result<ExitCode, String> {
         }
         None => None,
     };
-    let _remote = options.control.as_deref().map(|path| Remote::listen(path, session.clone())).transpose()?;
+    let _socket = match (&hub, socket) {
+        (Some(hub), Some(socket)) => {
+            let remote = Arc::new(Remote::new(session.clone()));
+            let socket = hub.serve(socket, remote.clone())?;
+            if options.attached {
+                return run_attached(options, &session, &remote, hub, &file).map_err(error).map(|()| ExitCode::SUCCESS);
+            }
+            Some(socket)
+        }
+        _ => None,
+    };
     if let Some((path, text)) = script {
         let mut operator = Operator::new(&session);
         session.load(&file).map_err(error)?;

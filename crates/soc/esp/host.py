@@ -1,6 +1,7 @@
 # Flashing and running on Espressif SoCs, over their USB Serial/JTAG with
 # esptool: the base of their soc.py.
 import hashlib
+import os
 import struct
 
 from devkit_cli import process
@@ -48,8 +49,14 @@ class EspSoc(Soc):
     """Subclasses set `CHIP`, esptool's name of it, `CHIP_ID` of the image and
     the `REVISIONS` it runs on."""
 
+    USB_ID = "303a:1001"
+
+    def connection(self, port):
+        return super().connection(port or os.environ.get("ESPTOOL_PORT"))
+
     def esptool(self, *args, env=None):
-        process.run([process.tool("esptool"), "--chip", self.CHIP, "--port-filter", f"vid={ESPRESSIF_VID:#x}", *args], env=env)
+        port = ["--port", self.port] if self.port else ["--port-filter", f"vid={ESPRESSIF_VID:#x}"]
+        process.run([process.tool("esptool"), "--chip", self.CHIP, *port, *args], env=env)
 
     @property
     def flash_size(self):

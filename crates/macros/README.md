@@ -1,8 +1,9 @@
 # devkit_macros
 
 Procedural macros, which need a crate of their own. `devkit` exports them, so
-other crates do not depend on this one. Besides `#[code]`, it has the helper of
-`devkit::reg_fields!`, which is not used directly.
+other crates do not depend on this one. Besides `#[code]`, it has the helpers of
+`devkit::reg_fields!` and of the [log macros](../devkit/README.md#logging), which
+are not used directly.
 
 ## `#[code(group)]`
 

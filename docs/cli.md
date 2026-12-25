@@ -42,16 +42,23 @@ targets for the same board.
 | `targets` | list the targets |
 | `switch [target]` | make the target the one to use, and write `rust-project.json` for rust-analyzer |
 | `build [target] [--debug]` | build the application of the target, its bootloader and the [images](#images) for the flash |
-| `run [target] [--runner R] [--debug] [-- args]` | build, then start it with a runner, which may take arguments |
-| `flash [target] [--runner R] [--debug]` | build, then write it to flash without starting it |
+| `run [target] [--runner R] [--port P] [--script FILE] [--plain] [--debug] [-- args]` | build, then start it with a runner, which may take arguments, and show it as `monitor` does, or carry out a script and end |
+| `flash [target] [--runner R] [--port P] [--debug]` | build, then write it to flash without starting it |
+| `monitor [target] [--port P] [--plain] [--debug]` | show the logs and output of the program that runs, and send it [commands and input](console.md) |
+| `script [target] FILE [--port P] [--debug]` | have it carry out the commands in a file |
+| `cmd [target] LINE... [--port P]` | have it carry out commands, each of them quoted |
 | `clippy [target] [crate...] [--debug] [-- args]` | check the application, or the named crates of the target, with clippy |
 | `test [crate...] [--target T] [-- args]` | build and run the tests of crates |
 | `clippy --tests [crate...] [-- args]` | check crates with their tests, for the host |
 
-Without a target, `build`, `run` and `flash` use the switched target, else
-`default_target`, else the only one. `switch` without one takes
-`default_target`. If nothing is switched to, the first build writes
-`rust-project.json` for its target.
+Without a target, they use the switched target, else `default_target`, else the
+only one. `switch` without one takes `default_target`. If nothing is switched to,
+the first build writes `rust-project.json` for its target.
+
+`--port` is the serial port of the board, for when several are connected. `run`
+ends with the exit status of the program in the simulator, or of the script. On a
+board, the program goes on after either. `monitor`, `script` and `cmd` need the
+ELF file of the last build, and build nothing.
 
 Builds are for release, unless `--debug`: with debug assertions and overflow
 checks, and without optimization, except in crates that set their own
@@ -121,6 +128,8 @@ runner may not be able to.
 
 ```python
 class Example(Soc):
+    USB_ID = "1234:5678"
+
     def bootloader_image(self, elf):
         return ...
 
@@ -144,6 +153,11 @@ of the method, which has `self.boot_mode`, rather than a runner of its own. A
 runner without a `@flasher` of the same name cannot be used with `flash`. One
 marked with `takes_args=True` finds what followed `--` in `self.args`; for the
 others, it is an error.
+
+`USB_ID` is the vendor and product ID by which the serial port of a board is
+found. While a runner or flasher works, nobody else has the port open, and it is
+`self.port`, or `None` if there is none. One that does not use it is marked with
+`uses_port=False`, so that it stays open.
 
 | helper | |
 |---|---|

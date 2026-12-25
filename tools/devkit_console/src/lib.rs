@@ -1,0 +1,22 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * The host's side of the console: what a program sends, and sharing it between
+ * processes. See docs/console.md.
+ */
+
+pub mod client;
+pub mod decoder;
+pub mod elf;
+mod format;
+pub mod hub;
+pub mod link;
+pub mod printer;
+pub mod splitter;
+pub mod wire;
+
+// Shared with the firmware side, which uses parts that this does not.
+#[allow(dead_code)]
+#[path = "../../../crates/devkit/src/console/protocol.rs"]
+pub mod protocol;

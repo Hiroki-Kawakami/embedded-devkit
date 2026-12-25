@@ -12,7 +12,7 @@ use devkit::platform::Platform;
 
 use arch::{interrupt, thread};
 use crate::cores::{self, core};
-use crate::{sync, time};
+use crate::{reboot, sync, time};
 
 struct Rp2350;
 
@@ -61,6 +61,10 @@ unsafe impl Platform for Rp2350 {
 
     fn turn_off_interrupts() {
         interrupt::turn_off();
+    }
+
+    fn reset() -> ! {
+        reboot::into_application()
     }
 
     fn hold_interrupts() -> usize {

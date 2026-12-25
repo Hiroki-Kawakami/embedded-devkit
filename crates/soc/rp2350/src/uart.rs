@@ -10,7 +10,7 @@ use core::fmt;
 use devkit::claim::{Claim, Claims, InUse};
 use devkit::hal::{self, Error};
 use driver_arm::pl011;
-pub use driver_arm::pl011::{BufferError, Errors};
+pub use driver_arm::pl011::{BufferError, Errors, SerialPort};
 
 use crate::clocks::{self, PERI_CLOCK_HZ};
 use crate::gpio::{self, Function, Pin};

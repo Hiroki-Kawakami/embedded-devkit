@@ -13,7 +13,7 @@ use devkit::platform::Platform;
 use devkit_config::soc::{PSRAM_ADDRESS, PSRAM_SIZE};
 
 use crate::cores::{self, CORES, core};
-use crate::{pmp, sync, time};
+use crate::{pmp, sync, system, time};
 
 struct Sim;
 
@@ -62,6 +62,10 @@ unsafe impl Platform for Sim {
 
     fn turn_off_interrupts() {
         interrupt::turn_off();
+    }
+
+    fn reset() -> ! {
+        system::reset()
     }
 
     // The flash can be read while it is written.

@@ -277,7 +277,7 @@ impl Input {
 /// Inspects and drives the UI from another thread, for test harnesses.
 #[derive(Clone)]
 pub struct Probe {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
 }
 
 impl Probe {
@@ -480,6 +480,8 @@ impl<C: Screen> AppState<C> {
             _root: PhantomData,
         });
         let _ = app.tree.link.set(app.shared.clone());
+        #[cfg(devkit_console_format = "packet")]
+        crate::settle::add_command(&app.shared);
         for plugin in &mut app.plugins {
             plugin.start(&app.context);
         }

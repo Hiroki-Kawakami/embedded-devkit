@@ -5,6 +5,6 @@ fun devkit => devkit.crate {
   toolchain = "nightly",
   rustc = {
     link_search = ["."],
-    link_args = ["--nmagic", "-Tlink.x"],
+    link_args = ["--nmagic", "--build-id", "-Tlink.x"],
   },
 }

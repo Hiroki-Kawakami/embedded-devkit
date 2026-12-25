@@ -8,7 +8,7 @@ and owns them; see [the shared IPs](../../../../docs/architecture.md#shared-ips)
 |---|---|
 | `gpio` | the GPIO matrix and the IO MUX |
 | `uart` | UARTs, by polling or with buffers |
-| `usb_serial_jtag` | the serial port of the USB Serial/JTAG controller, for transmitting |
+| `usb_serial_jtag` | the serial port of the USB Serial/JTAG controller, by polling or with buffers |
 | `i2c` | the I2C controller as a master |
 | `ledc` | the LED PWM controller: timers and channels of its low-speed group |
 | `systimer` | the SYSTIMER: time, and alarms from its comparators |
@@ -60,10 +60,11 @@ Those are dropped first, so the interrupt has stopped before the buffers go.
 | `write_async` | `read_async` | for futures |
 | `flush`, `flush_async` | | wait until everything is transmitted |
 | `write_polled` | | from any context: moves the buffer to the FIFO itself while it is full |
+| `try_write_all` | | takes all or nothing, as one piece |
 | `write_after_stop` | | for reports after a panic or a fault |
 
-`UartTx` is a [serial device](../../../devkit/docs/device.md#serial) driver, which can
-also write from any context and after a stop.
+`SerialPort` makes both halves a [serial device](../../../devkit/docs/device.md#serial)
+driver, which can also write from any context and after a stop.
 
 `BufferConfig` has the sizes of both buffers, 256 bytes each by default. Reading,
 writing, sharing, reports after a stop, a full receive buffer and dropping work
@@ -92,13 +93,15 @@ packets once it is sent. While it is full, writing waits up to 50 ms. Then it
 drops output, until the FIFO has room again, so that nothing waits for good
 without a terminal.
 
-`BufferedTx` adds a buffer that the interrupt moves to the FIFO whenever the host
-has read it. Once all is sent, the interrupt sends a packet of 0 bytes, which
-ends the transfer: the host keeps a last packet that filled the endpoint from
-the program that reads the port until then, as ESP-IDF's driver notes. `write`
-waits while the buffer is full, up to 50 ms, and then drops the rest in the same
-way. `write_polled` and `write_after_stop` are as for UARTs, and it is a serial
-device driver as `UartTx` is.
+`BufferedPort` adds buffers for both directions, and is a serial device driver as
+that of UARTs is. The interrupt moves the transmit buffer to the FIFO whenever
+the host has read it. Once all is sent, the interrupt sends a packet of 0 bytes,
+which ends the transfer: the host keeps a last packet that filled the endpoint
+from the program that reads the port until then, as ESP-IDF's driver notes.
+`write` waits while the buffer is full, up to 50 ms, and then drops the rest in
+the same way. `try_write_all` and `write_after_stop` are as for UARTs. While the
+receive buffer is full, received bytes stay in the FIFO, which keeps the host
+from sending more, so none are lost.
 
 After power-on, the FIFO was seen to stay full while the host asked for it,
 without the interrupt, until it was flushed again; why is not known. Each write

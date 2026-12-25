@@ -31,13 +31,16 @@ generator. Without it, nothing of the radio is linked in.
 - **`uart0`** is UART0 at 115200 baud, 8N1: TX on GPIO16, RX on GPIO17. The
   grounds have to be connected as well.
 
+What goes over it is that of [the console](../../../docs/console.md).
+
 The bootloader starts the port, without owning it, and writes to it by polling,
 as the application does until `init`. That takes the port, once what is
-in its FIFO is sent, and registers it as a serial device with a buffer of 1 KB,
-which the interrupt empties. Threads wait while it is full, one at a time, so
-that their lines are not mixed. Interrupt handlers and code with interrupts off
-do not wait: while the buffer is full, they move it to the FIFO themselves. On a
-panic or a fault, what is in the buffer comes out first, then the report.
+in its FIFO is sent, and registers it as a serial device with a buffer of 1 KB
+to the host and one of 256 bytes from it, which the interrupt empties and fills.
+Threads wait while there is no room, one at a time, so that their lines are not
+mixed. Interrupt handlers and code with interrupts off do not wait: what does not
+fit is dropped. On a panic or a fault, what is in the buffer comes out first,
+then the report.
 
 Once the devices start, the console keeps the port. Applications get `InUse` for
 its interrupt, and with `uart0` for `Uart0`, GPIO16 and GPIO17.

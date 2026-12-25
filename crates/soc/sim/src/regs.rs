@@ -40,7 +40,9 @@ pub(crate) const fn plic_claim(hart: usize) -> Reg<u32, RW> {
     reg(PLIC + PLIC_CLAIM + hart * PLIC_CONTEXT_STRIDE)
 }
 
-pub(crate) const CONSOLE_TX: Reg<u32, W> = reg(CONSOLE + crate::protocol::CONSOLE_TX);
+pub(crate) const CONSOLE_SEND: Reg<u32, W> = reg(CONSOLE + crate::protocol::CONSOLE_SEND);
+pub(crate) const CONSOLE_RX: Reg<u32, R> = reg(CONSOLE + crate::protocol::CONSOLE_RX);
+pub(crate) const CONSOLE_INTERRUPT_ENABLE: Reg<u32, W> = reg(CONSOLE + crate::protocol::CONSOLE_INTERRUPT_ENABLE);
 
 pub(crate) const EXIT: Reg<u32, W> = reg(SYSTEM + SYSTEM_EXIT);
 pub(crate) const RESET: Reg<u32, W> = reg(SYSTEM + SYSTEM_RESET);

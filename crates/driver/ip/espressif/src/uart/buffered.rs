@@ -7,7 +7,9 @@
  */
 
 use alloc::sync::Arc;
+use core::pin::pin;
 use core::sync::atomic::{AtomicBool, Ordering};
+use core::task::{Context, Poll, ready};
 
 use devkit::device::serial;
 use devkit::sync::{Signal, Spinlock};
@@ -305,6 +307,17 @@ impl<K> UartTx<K> {
         written
     }
 
+    /// Puts all of `data` into the buffer as one piece, or nothing if there is
+    /// not enough space for it, and returns false.
+    pub fn try_write_all(&self, data: &[u8]) -> bool {
+        let shared = &*self.port.shared;
+        let (written, transmitting) = shared.state.with(|state| (state.tx.try_write_all(data), state.transmitting));
+        if written && !transmitting {
+            while shared.fill_fifo() {}
+        }
+        written
+    }
+
     /// Returns once all of `data` is in the buffer. Blocks the calling thread,
     /// and so every future of an executor it runs.
     pub fn write(&self, data: &[u8]) {
@@ -420,6 +433,10 @@ pub struct UartRx<K> {
 impl<K> UartRx<K> {
     /// Reads what there is. Returns 0 if that is nothing.
     pub fn try_read(&mut self, buffer: &mut [u8]) -> Result<usize, Errors> {
+        self.take(buffer)
+    }
+
+    fn take(&self, buffer: &mut [u8]) -> Result<usize, Errors> {
         let shared = &*self.port.shared;
         let mut read = 0;
         for chunk in buffer.chunks_mut(COPY_BATCH) {
@@ -494,32 +511,68 @@ impl<K> UartRx<K> {
     }
 }
 
-impl<K: Send + Sync + 'static> serial::Driver for UartTx<K> {
+/// Both halves as a serial device driver.
+pub struct SerialPort<K> {
+    tx: UartTx<K>,
+    rx: UartRx<K>,
+}
+
+impl<K> SerialPort<K> {
+    pub fn new(tx: UartTx<K>, rx: UartRx<K>) -> Self {
+        Self { tx, rx }
+    }
+}
+
+impl<K: Send + Sync + 'static> serial::Driver for SerialPort<K> {
     fn info(&self) -> &serial::Info {
         &serial::Info {}
     }
 
-    fn write(&self, bytes: &[u8]) {
-        UartTx::write(self, bytes);
+    fn write(&self, bytes: &[u8]) -> bool {
+        let shared = &*self.tx.port.shared;
+        let size = shared.state.with(|state| state.tx.capacity());
+        for piece in bytes.chunks(size) {
+            while !self.tx.try_write_all(piece) {
+                shared.writable.wait();
+            }
+        }
+        true
     }
 
-    fn polled(&self) -> Option<&dyn serial::WritePolled> {
+    fn at_once(&self) -> Option<&dyn serial::WriteAtOnce> {
         Some(self)
     }
 
     fn after_stop(&self) -> Option<&dyn serial::WriteAfterStop> {
         Some(self)
     }
-}
 
-impl<K> serial::WritePolled for UartTx<K> {
-    fn write_polled(&self, bytes: &[u8]) {
-        UartTx::write_polled(self, bytes);
+    fn reader(&self) -> Option<&dyn serial::Read> {
+        Some(self)
     }
 }
 
-impl<K> serial::WriteAfterStop for UartTx<K> {
+impl<K: Send + Sync> serial::WriteAtOnce for SerialPort<K> {
+    fn try_write(&self, bytes: &[u8]) -> bool {
+        self.tx.try_write_all(bytes)
+    }
+}
+
+impl<K: Send + Sync> serial::WriteAfterStop for SerialPort<K> {
     fn write_after_stop(&self, bytes: &[u8]) {
-        UartTx::write_after_stop(self, bytes);
+        self.tx.write_after_stop(bytes);
+    }
+}
+
+impl<K: Send + Sync> serial::Read for SerialPort<K> {
+    fn poll_read(&self, cx: &mut Context, buffer: &mut [u8]) -> Poll<usize> {
+        loop {
+            match self.rx.take(buffer) {
+                Ok(0) => ready!(pin!(self.rx.port.shared.readable.wait_async()).poll(cx)),
+                Ok(len) => return Poll::Ready(len),
+                // Reading goes on after them.
+                Err(_) => {}
+            }
+        }
     }
 }

@@ -26,13 +26,16 @@ reg_fields! {
     pub struct Ep1Conf {
         wr_done[0],
         serial_in_ep_data_free[1],
+        serial_out_ep_data_avail[2],
     }
 
     pub struct IntEna {
+        serial_out_recv_pkt_int_ena[2],
         serial_in_empty_int_ena[3],
     }
 
     pub struct IntClr {
+        serial_out_recv_pkt_int_clr[2],
         serial_in_empty_int_clr[3],
     }
 }

@@ -1,9 +1,8 @@
 # Running on the host, in the simulator.
 import subprocess
-import sys
 from pathlib import Path
 
-from devkit_cli import partitions, process
+from devkit_cli import monitor, partitions, process
 from devkit_cli.error import Error
 from devkit_cli.soc import Soc, runner
 
@@ -48,18 +47,34 @@ class Sim(Soc):
             new.replace(self.app)
         print(f"    images in {self.image_dir}", flush=True)
 
+    @property
+    def socket(self):
+        return monitor.socket_path(self.target.dir)
+
+    def connection(self, port):
+        if port:
+            raise Error("the simulator has no serial port")
+        return ["--socket", self.socket]
+
     @runner("simulator", default=True, takes_args=True)
     def run_simulator(self, elf):
-        args = [process.tool("devkit-simulator"), "--flash", str(self.target.dir / "flash.bin")]
+        """Returns the simulator, which waits for a client to start the
+        program."""
+        child = monitor.popen([process.tool("devkit-simulator"), "--flash", self.target.dir / "flash.bin",
+                               "--socket", self.socket, "--attached", *self.args, self.app], stdout=subprocess.PIPE)
+        if not child.stdout.readline():
+            child.wait()
+            raise Error("the simulator did not start")
+        return child
+
+    def start(self, method, elf, port, show):
+        if self.script:
+            self.args = ["--skip-idle", *self.args]
+        simulator = method(self, elf)
         try:
-            status = subprocess.run([*args, *self.args, str(self.app)]).returncode
-        except FileNotFoundError:
-            raise Error(f"{args[0]} is not in this devShell")
-        except KeyboardInterrupt:
-            status = 130
-        # The program's own, which need not mean that it failed.
-        if status:
-            sys.exit(status)
+            return monitor.execute([*show, "--start"])
+        finally:
+            monitor.wait(simulator)
 
 
 SOC = Sim

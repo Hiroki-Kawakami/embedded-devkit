@@ -3,5 +3,5 @@ fun devkit => devkit.crate {
   dependencies = ["arch_riscv"],
   triple = "riscv32imafc-unknown-none-elf",
   toolchain = "nightly",
-  rustc.link_args = ["--nmagic", "-Tlink.x"],
+  rustc.link_args = ["--nmagic", "--build-id", "-Tlink.x"],
 }

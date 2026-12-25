@@ -8,7 +8,9 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
+use core::pin::pin;
 use core::sync::atomic::{AtomicBool, Ordering};
+use core::task::{Context, Poll, ready};
 
 use devkit::device::serial;
 use devkit::executor::join;
@@ -142,22 +144,34 @@ impl<C: DeviceController> Cdc<C> {
         written
     }
 
+    /// Puts all of `data` into the buffer as one piece, or nothing if there is
+    /// not enough space for it, and returns false.
+    pub fn try_write_all(&self, data: &[u8]) -> bool {
+        let written = self.tx.with(|tx| tx.try_write_all(data));
+        if written {
+            self.to_send.signal(());
+        }
+        written
+    }
+
     /// From one thread at a time. Returns once all of `data` is in the buffer,
-    /// or is dropped: at once while the host has not configured the device,
-    /// and after waiting 50 ms for room while it does not read, until it reads
-    /// again.
-    pub fn write(&self, data: &[u8]) {
+    /// or false if some of it is dropped: at once while the host has not
+    /// configured the device, and after waiting 50 ms for room while it does
+    /// not read, until it reads again. What fits in the buffer is one piece.
+    pub fn write(&self, data: &[u8]) -> bool {
         if !self.is_configured() {
-            return;
+            return false;
         }
-        let mut written = self.try_write(data);
-        while written < data.len() {
-            if self.dropping.load(Ordering::Relaxed) || self.writable.wait_timeout(TIMEOUT).is_none() {
-                self.dropping.store(true, Ordering::Relaxed);
-                return;
+        let size = self.tx.with(|tx| tx.capacity());
+        for piece in data.chunks(size) {
+            while !self.try_write_all(piece) {
+                if self.dropping.load(Ordering::Relaxed) || self.writable.wait_timeout(TIMEOUT).is_none() {
+                    self.dropping.store(true, Ordering::Relaxed);
+                    return false;
+                }
             }
-            written += self.try_write(&data[written..]);
         }
+        true
     }
 
     /// Returns what there was of what the host sent, up to `buffer`'s length.
@@ -302,7 +316,32 @@ impl<C: DeviceController> serial::Driver for SerialPort<C> {
         &serial::Info {}
     }
 
-    fn write(&self, bytes: &[u8]) {
-        self.0.write(bytes);
+    fn write(&self, bytes: &[u8]) -> bool {
+        self.0.write(bytes)
+    }
+
+    fn at_once(&self) -> Option<&dyn serial::WriteAtOnce> {
+        Some(self)
+    }
+
+    fn reader(&self) -> Option<&dyn serial::Read> {
+        self.0.rx.as_ref().map(|_| self as &dyn serial::Read)
+    }
+}
+
+impl<C: DeviceController> serial::WriteAtOnce for SerialPort<C> {
+    fn try_write(&self, bytes: &[u8]) -> bool {
+        self.0.is_configured() && self.0.try_write_all(bytes)
+    }
+}
+
+impl<C: DeviceController> serial::Read for SerialPort<C> {
+    fn poll_read(&self, cx: &mut Context, buffer: &mut [u8]) -> Poll<usize> {
+        loop {
+            match self.0.try_read(buffer) {
+                0 => ready!(pin!(self.0.readable.wait_async()).poll(cx)),
+                len => return Poll::Ready(len),
+            }
+        }
     }
 }

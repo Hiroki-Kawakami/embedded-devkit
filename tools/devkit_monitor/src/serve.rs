@@ -1,0 +1,276 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * The process that shares a serial port, until nobody uses it any more.
+ */
+
+use std::io::{self, Write};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use devkit_console::hub::{Hub, Machine, Socket};
+use devkit_console::link::{self, Link};
+use devkit_console::splitter::IDLE;
+use devkit_console::wire::{Event, Port as PortState};
+use serialport::{ClearBuffer, SerialPort};
+
+use crate::port::{BUSY, Port, READY};
+
+/// That of the boards' UARTs. USB devices do not care.
+const BAUD_RATE: u32 = 115_200;
+const OPEN_INTERVAL: Duration = Duration::from_millis(100);
+/// How long a port is tried that is there but does not open.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(1);
+const READY_TIMEOUT: Duration = Duration::from_secs(10);
+const STATUS_INTERVAL: Duration = Duration::from_millis(500);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
+/// Until the old program is gone after it answered `reset`.
+const RESET_DELAY: Duration = Duration::from_millis(300);
+
+struct State {
+    link: Link,
+    is_open: bool,
+    /// Another process uses the port.
+    is_lent: bool,
+    is_quitting: bool,
+}
+
+struct Serial {
+    port: Port,
+    hub: Arc<Hub>,
+    state: Mutex<State>,
+    changed: Condvar,
+    writer: Mutex<Option<Box<dyn SerialPort>>>,
+}
+
+fn open(path: &str) -> Result<Box<dyn SerialPort>, String> {
+    let error = |e: serialport::Error| format!("{path}: {e}");
+    let mut port = serialport::new(path, BAUD_RATE).timeout(IDLE).open().map_err(error)?;
+    // Both, or neither, let the chips run that are reset through them.
+    port.write_data_terminal_ready(true).map_err(error)?;
+    port.write_request_to_send(true).map_err(error)?;
+    Ok(port)
+}
+
+impl Serial {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    fn write(&self, bytes: &[u8]) -> Result<(), String> {
+        match &mut *self.writer.lock().unwrap() {
+            Some(writer) => writer.write_all(bytes).map_err(|e| match e.kind() {
+                io::ErrorKind::TimedOut => "the program does not read the console".into(),
+                _ => e.to_string(),
+            }),
+            None => Err("the port is gone".into()),
+        }
+    }
+
+    /// Tells the hub with the lock, which keeps the order.
+    fn tell(&self, events: impl FnOnce(&mut Link) -> Vec<Event>) {
+        let mut state = self.lock();
+        events(&mut state.link).iter().for_each(|event| self.hub.publish(event));
+        self.changed.notify_all();
+    }
+
+    fn set_open(&self, is_open: bool) {
+        let mut state = self.lock();
+        if state.is_open && !is_open {
+            state.link.idle().iter().for_each(|event| self.hub.publish(event));
+        }
+        state.is_open = is_open;
+        state.link.lost();
+        if !state.is_lent {
+            self.hub.publish(&Event::Port(if is_open { PortState::Open } else { PortState::Gone }));
+        }
+        self.changed.notify_all();
+    }
+
+    fn run(&self, mut first: Option<Box<dyn SerialPort>>) {
+        loop {
+            {
+                let state = self.changed.wait_while(self.lock(), |s| s.is_lent && !s.is_quitting).unwrap();
+                if state.is_quitting {
+                    return;
+                }
+            }
+            let port = first.take().or_else(|| self.port.find().and_then(|path| open(&path).ok()));
+            let Some(mut port) = port else {
+                thread::sleep(OPEN_INTERVAL);
+                continue;
+            };
+            let Ok(writer) = port.try_clone() else { continue };
+            *self.writer.lock().unwrap() = Some(writer);
+            self.set_open(true);
+            let _ = self.write(&link::status_request());
+            self.read(&mut *port);
+            *self.writer.lock().unwrap() = None;
+            drop(port);
+            self.set_open(false);
+        }
+    }
+
+    /// Until the port is gone, or somebody else wants it.
+    fn read(&self, port: &mut dyn SerialPort) {
+        let mut buffer = [0; 4096];
+        loop {
+            match port.read(&mut buffer) {
+                Ok(0) => return,
+                Ok(len) => self.tell(|link| link.received(&buffer[..len])),
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => self.tell(Link::idle),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+            let state = self.lock();
+            if state.is_lent || state.is_quitting {
+                return;
+            }
+        }
+    }
+
+    /// Waits until `find` finds something, or `timeout`.
+    fn wait<T>(&self, timeout: Duration, mut find: impl FnMut(&mut State) -> Option<T>) -> Option<T> {
+        let end = Instant::now() + timeout;
+        let mut state = self.lock();
+        loop {
+            let found = find(&mut state);
+            let left = end.saturating_duration_since(Instant::now());
+            if found.is_some() || left.is_zero() || state.is_quitting {
+                return found;
+            }
+            state = self.changed.wait_timeout(state, left).unwrap().0;
+        }
+    }
+
+    fn wait_ready(&self) -> Result<(), String> {
+        let end = Instant::now() + READY_TIMEOUT;
+        while self.wait(STATUS_INTERVAL, |state| state.link.is_ready().then_some(())).is_none() {
+            if self.lock().is_quitting || Instant::now() >= end {
+                return Err("the program does not take commands: does it run, with `console.format` \"packet\"?".into());
+            }
+            // Fails while the port is gone, which it may be after a reset.
+            let _ = self.write(&link::status_request());
+        }
+        Ok(())
+    }
+
+    fn ask(&self, line: &str) -> Result<String, String> {
+        self.wait_ready()?;
+        let bytes = self.lock().link.request(line);
+        self.write(&bytes)?;
+        self.wait(ANSWER_TIMEOUT, |state| state.link.answer())
+            .unwrap_or_else(|| Err(format!("the program did not answer `{line}` in time")))
+    }
+}
+
+impl Machine for Serial {
+    fn input(&self, bytes: &[u8]) -> Result<(), String> {
+        if !self.lock().link.is_ready() {
+            return Err("the program does not read the console".into());
+        }
+        self.write(&link::input(bytes))
+    }
+
+    fn execute(&self, line: &str) -> Result<String, String> {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words[..] {
+            [] | ["quit"] => Ok(String::new()),
+            [first, ..] if first.starts_with('#') => Ok(String::new()),
+            ["wait", time] => {
+                let time = time.parse().map_err(|_| format!("`{line}` has no time in milliseconds"))?;
+                self.wait(Duration::from_millis(time), |_| None::<()>);
+                Ok(String::new())
+            }
+            ["help"] => Ok(self.ask(line)? + ", wait MS, quit"),
+            ["reset"] => {
+                self.ask(line)?;
+                self.wait(RESET_DELAY, |_| None::<()>);
+                self.lock().link.lost();
+                self.wait_ready().map(|()| String::new())
+            }
+            _ => self.ask(line),
+        }
+    }
+
+    fn begin_flash(&self, close: bool) -> Result<(), String> {
+        let mut state = self.lock();
+        state.is_lent = close;
+        state.link.lost();
+        self.hub.publish(&Event::Port(PortState::Flashing));
+        drop(self.changed.wait_while(state, |state| close && state.is_open && !state.is_quitting).unwrap());
+        Ok(())
+    }
+
+    fn end_flash(&self) {
+        let mut state = self.lock();
+        let was_closed = std::mem::take(&mut state.is_lent);
+        // Another program may run.
+        state.link.lost();
+        if !was_closed {
+            let is_open = state.is_open;
+            self.hub.publish(&Event::Port(if is_open { PortState::Open } else { PortState::Gone }));
+        }
+        self.changed.notify_all();
+        drop(state);
+        if !was_closed {
+            let _ = self.write(&link::status_request());
+        }
+    }
+
+    fn quit(&self) {
+        self.lock().is_quitting = true;
+        self.changed.notify_all();
+    }
+}
+
+/// Says `READY`, `BUSY` or an error on stdout first.
+pub fn serve(path: &str) {
+    match start(path) {
+        Ok(Some((serial, port, socket))) => {
+            println!("{READY}");
+            serial.run(port);
+            serial.hub.end();
+            serial.port.remove_note();
+            drop(socket);
+        }
+        Ok(None) => println!("{BUSY}"),
+        Err(error) => println!("{error}"),
+    }
+}
+
+type Started = (Arc<Serial>, Option<Box<dyn SerialPort>>, (Socket, std::fs::File));
+
+fn start(path: &str) -> Result<Option<Started>, String> {
+    let port = Port::at(path);
+    let Some(lock) = port.lock()? else { return Ok(None) };
+    // It may just come or go.
+    let begin = Instant::now();
+    let opened = loop {
+        match port.find().map(|path| open(&path)) {
+            None => break None,
+            Some(Ok(opened)) => break Some(opened),
+            Some(Err(error)) if begin.elapsed() > OPEN_TIMEOUT => return Err(error),
+            Some(Err(_)) => thread::sleep(OPEN_INTERVAL),
+        }
+    };
+    if let Some(opened) = &opened {
+        // What came while nobody was there may be cut off.
+        let _ = opened.clear(ClearBuffer::Output);
+    }
+    let hub = Hub::new(path, true);
+    let state = State { link: Link::default(), is_open: false, is_lent: false, is_quitting: false };
+    let serial = Arc::new(Serial {
+        port,
+        hub: hub.clone(),
+        state: Mutex::new(state),
+        changed: Condvar::new(),
+        writer: Mutex::new(None),
+    });
+    let socket = Socket::listen(&serial.port.socket()?)?;
+    serial.port.note()?;
+    let socket = hub.serve(socket, serial.clone())?;
+    Ok(Some((serial, opened, (socket, lock))))
+}

@@ -8,7 +8,7 @@
 mod buffered;
 pub mod regs;
 
-pub use buffered::{BufferConfig, BufferError, Errors, Port, UartRx, UartTx, buffered};
+pub use buffered::{BufferConfig, BufferError, Errors, Port, SerialPort, UartRx, UartTx, buffered};
 
 pub const FIFO_LEN: u32 = 128;
 const WORD_LENGTH_8: u32 = 3;

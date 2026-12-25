@@ -111,10 +111,16 @@ impl Session {
         shared.state.clone()
     }
 
+    /// Waits until the state is not `state` any more.
+    pub fn wait_change(&self, state: &State) -> State {
+        let shared = self.shared.lock().unwrap();
+        self.changed.wait_while(shared, |shared| shared.state == *state).unwrap().state.clone()
+    }
+
     /// Carries out a line of text: a command with its arguments, or nothing if
     /// it is empty or a comment. Returns what to answer, in a line. `Operator`
     /// is for several.
-    pub fn execute(&self, line: &str) -> Result<String, String> {
+    pub fn execute(self: &Arc<Self>, line: &str) -> Result<String, String> {
         Operator::new(self).execute(line)
     }
 
@@ -240,10 +246,12 @@ impl Session {
 pub(crate) mod tests {
     use std::time::Instant;
 
+    use devkit_console::wire::Event;
+
     use super::*;
     use crate::protocol::{
-        ACLINT, ACLINT_MTIMECMP, CONSOLE, FLASH, FLASH_COMMAND, FLASH_ERASE, FLASH_OFFSET, SYSTEM, SYSTEM_EXIT,
-        SYSTEM_RESET,
+        ACLINT, ACLINT_MTIMECMP, CONSOLE, CONSOLE_TX, FLASH, FLASH_COMMAND, FLASH_ERASE, FLASH_OFFSET, SYSTEM,
+        SYSTEM_EXIT, SYSTEM_RESET,
     };
 
     const FLASH_START: usize = 0x4000_0000;
@@ -303,9 +311,11 @@ pub(crate) mod tests {
         file
     }
 
-    fn session() -> (Arc<Session>, Arc<Mutex<Vec<u8>>>) {
-        let output = Arc::new(Mutex::new(Vec::new()));
-        (Session::new(output.clone(), None, false).unwrap(), output)
+    fn session() -> (Arc<Session>, Arc<Mutex<Vec<Event>>>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let output = events.clone();
+        let output = Arc::new(move |event: &Event| output.lock().unwrap().push(event.clone()));
+        (Session::new(output, None, false).unwrap(), events)
     }
 
     const LONG: Option<Duration> = Some(Duration::from_secs(20));
@@ -313,12 +323,12 @@ pub(crate) mod tests {
     #[test]
     fn a_program_that_ended_can_be_reset() {
         let (session, output) = session();
-        let code = [write(CONSOLE, 0, u32::from(b'x')), write(SYSTEM, SYSTEM_EXIT, 7)].concat();
+        let code = [write(CONSOLE, CONSOLE_TX, u32::from(b'x')), write(SYSTEM, SYSTEM_EXIT, 7)].concat();
         session.load(&file(&code, b"")).unwrap();
         assert_eq!(session.wait(LONG), State::Ended(Exit::Status(7)));
         session.reset();
         assert_eq!(session.wait(LONG), State::Ended(Exit::Status(7)));
-        assert_eq!(*output.lock().unwrap(), b"xx");
+        assert_eq!(*output.lock().unwrap(), [b"x"; 2].map(|text| Event::Raw(text.to_vec())));
         session.quit();
         while session.state() != State::Quit {
             thread::yield_now();
@@ -360,7 +370,7 @@ pub(crate) mod tests {
         ]
         .concat();
         for (skip_idle, end) in [(true, State::Ended(Exit::Status(5))), (false, State::Running)] {
-            let session = Session::new(Arc::new(Mutex::new(Vec::new())), None, skip_idle).unwrap();
+            let session = Session::new(Arc::new(|_| {}), None, skip_idle).unwrap();
             session.load(&file(&sleep, b"")).unwrap();
             let timeout = if skip_idle { LONG } else { Some(Duration::from_millis(50)) };
             assert_eq!(session.wait(timeout), end);
@@ -410,7 +420,7 @@ pub(crate) mod tests {
 
     #[test]
     fn scripts_end_at_an_error_or_with_the_program() {
-        let session = Session::new(Arc::new(Mutex::new(Vec::new())), None, true).unwrap();
+        let session = Session::new(Arc::new(|_| {}), None, true).unwrap();
         let begin = Instant::now();
         let run = |program: &[u8], script: &str| {
             let mut operator = Operator::new(&session);

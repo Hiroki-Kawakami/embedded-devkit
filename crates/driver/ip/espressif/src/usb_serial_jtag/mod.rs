@@ -2,14 +2,16 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * The serial port of the USB Serial/JTAG controller, for transmitting. Output
- * is dropped while the host does not read.
+ * The serial port of the USB Serial/JTAG controller. Output is dropped while
+ * the host does not read.
  */
 
 pub mod regs;
 
 use alloc::sync::Arc;
+use core::pin::pin;
 use core::sync::atomic::{AtomicBool, Ordering};
+use core::task::{Context, Poll, ready};
 
 use devkit::device::serial;
 use devkit::sync::{Signal, Spinlock};
@@ -84,10 +86,20 @@ impl SerialPort {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct BufferConfig {
+    /// The size of the transmit buffer, in bytes.
+    pub tx: usize,
+    /// The size of the receive buffer, in bytes.
+    pub rx: usize,
+}
+
 struct Shared {
     port: SerialPort,
     tx: Spinlock<RingBuffer>,
+    rx: Spinlock<RingBuffer>,
     writable: Signal<()>,
+    readable: Signal<()>,
     emptied_after_stop: AtomicBool,
 }
 
@@ -122,44 +134,68 @@ impl Shared {
             self.port.flush();
         }
     }
+
+    /// Leaves in the FIFO what the buffer has no room for, which keeps the host
+    /// from sending more.
+    #[code(kernel)]
+    fn empty_fifo(&self) {
+        let regs = self.port.regs;
+        let received = self.rx.with(|rx| {
+            let mut received = false;
+            while regs.ep1_conf().read().serial_out_ep_data_avail() && !rx.is_full() {
+                rx.push(regs.ep1().read().rdwr_byte() as u8);
+                received = true;
+            }
+            regs.int_ena().modify(|w| w.set_serial_out_recv_pkt_int_ena(!rx.is_full()));
+            received
+        });
+        if received {
+            self.readable.signal(());
+        }
+    }
 }
 
 #[code(kernel)]
 unsafe fn handler(shared: *mut ()) {
     let shared = unsafe { &*shared.cast::<Shared>() };
-    shared.port.regs.int_clr().write(|w| w.set_serial_in_empty_int_clr(true));
+    shared.port.regs.int_clr().write(|w| {
+        w.set_serial_in_empty_int_clr(true);
+        w.set_serial_out_recv_pkt_int_clr(true);
+    });
+    shared.empty_fifo();
     shared.fill_fifo();
 }
 
-/// The port with a buffer that its interrupt empties as the host reads. Its
-/// owner keeps what the SoC gives it, the interrupt among them, in `keep`,
-/// which is dropped first.
-pub struct BufferedTx<K> {
+/// The port with buffers that its interrupt empties and fills. Its owner keeps
+/// what the SoC gives it, the interrupt among them, in `keep`, which is dropped
+/// first.
+pub struct BufferedPort<K> {
     keep: K,
     shared: Arc<Shared>,
 }
 
-impl<K> BufferedTx<K> {
+impl<K> BufferedPort<K> {
     /// `register` makes the controller's interrupt call the handler it is given
     /// with its argument, and returns what has to be kept. `None` if there is
-    /// no memory for a buffer of `size` bytes, or `register` fails.
+    /// no memory for the buffers, or `register` fails.
     pub fn new<E>(
         port: SerialPort,
-        size: usize,
+        config: &BufferConfig,
         register: impl FnOnce(unsafe fn(*mut ()), *mut ()) -> Result<K, E>,
     ) -> Option<Self> {
         let shared = Shared {
             port,
-            tx: Spinlock::new(RingBuffer::new(size).ok()?),
+            tx: Spinlock::new(RingBuffer::new(config.tx).ok()?),
+            rx: Spinlock::new(RingBuffer::new(config.rx).ok()?),
             writable: Signal::new(),
+            readable: Signal::new(),
             emptied_after_stop: AtomicBool::new(false),
         };
         let shared = Arc::try_new(shared).ok()?;
-        // The ROM leaves the interrupt for received bytes enabled, which the
-        // handler does not clear.
         port.regs.int_ena().write(|w| w.0 = 0);
         port.regs.int_clr().write(|w| w.0 = u32::MAX);
         let keep = register(handler, Arc::as_ptr(&shared).cast_mut().cast()).ok()?;
+        shared.empty_fifo();
         Some(Self { keep, shared })
     }
 
@@ -167,37 +203,38 @@ impl<K> BufferedTx<K> {
         &self.keep
     }
 
-    /// Returns how much of `data` there was space for in the buffer.
-    pub fn try_write(&self, data: &[u8]) -> usize {
-        let written = self.shared.tx.with(|tx| tx.write(data));
+    /// Puts all of `data` into the buffer as one piece, or nothing if there is
+    /// not enough space for it, and returns false. From any context.
+    pub fn try_write_all(&self, data: &[u8]) -> bool {
+        let written = self.shared.tx.with(|tx| tx.try_write_all(data));
         self.shared.fill_fifo();
         written
     }
 
-    /// Returns once all of `data` is in the buffer, or is dropped as the host
-    /// does not read.
-    pub fn write(&self, data: &[u8]) {
-        let mut written = self.try_write(data);
-        while written < data.len() {
-            if DROPPING.load(Ordering::Relaxed) || self.shared.writable.wait_timeout(TIMEOUT).is_none() {
-                DROPPING.store(true, Ordering::Relaxed);
-                return;
+    /// Returns once all of `data` is in the buffer, or false if some of it is
+    /// dropped, as the host does not read. What fits in the buffer is one
+    /// piece. From one thread at a time.
+    pub fn write(&self, data: &[u8]) -> bool {
+        let size = self.shared.tx.with(|tx| tx.capacity());
+        for piece in data.chunks(size) {
+            while !self.try_write_all(piece) {
+                if DROPPING.load(Ordering::Relaxed) || self.shared.writable.wait_timeout(TIMEOUT).is_none() {
+                    DROPPING.store(true, Ordering::Relaxed);
+                    return false;
+                }
             }
-            written += self.try_write(&data[written..]);
         }
+        true
     }
 
-    /// As `write`, from any context: while the buffer is full, it moves bytes
-    /// to the FIFO itself rather than waiting for the interrupt to.
-    pub fn write_polled(&self, data: &[u8]) {
-        let mut written = self.try_write(data);
-        while written < data.len() {
-            if !self.shared.port.wait_room() {
-                return;
-            }
-            self.shared.fill_fifo();
-            written += self.try_write(&data[written..]);
+    /// Reads what there is. Returns 0 if that is nothing.
+    fn take(&self, buffer: &mut [u8]) -> usize {
+        let len = self.shared.rx.with(|rx| rx.read(buffer));
+        if len > 0 {
+            // There may be more, for which there was no room.
+            self.shared.empty_fifo();
         }
+        len
     }
 
     /// For reports after `thread::is_stopped`: sends what was in the buffer,
@@ -235,32 +272,47 @@ impl<K> BufferedTx<K> {
     }
 }
 
-impl<K: Send + Sync + 'static> serial::Driver for BufferedTx<K> {
+impl<K: Send + Sync + 'static> serial::Driver for BufferedPort<K> {
     fn info(&self) -> &serial::Info {
         &serial::Info {}
     }
 
-    fn write(&self, bytes: &[u8]) {
-        BufferedTx::write(self, bytes);
+    fn write(&self, bytes: &[u8]) -> bool {
+        BufferedPort::write(self, bytes)
     }
 
-    fn polled(&self) -> Option<&dyn serial::WritePolled> {
+    fn at_once(&self) -> Option<&dyn serial::WriteAtOnce> {
         Some(self)
     }
 
     fn after_stop(&self) -> Option<&dyn serial::WriteAfterStop> {
         Some(self)
     }
-}
 
-impl<K> serial::WritePolled for BufferedTx<K> {
-    fn write_polled(&self, bytes: &[u8]) {
-        BufferedTx::write_polled(self, bytes);
+    fn reader(&self) -> Option<&dyn serial::Read> {
+        Some(self)
     }
 }
 
-impl<K> serial::WriteAfterStop for BufferedTx<K> {
+impl<K: Send + Sync> serial::WriteAtOnce for BufferedPort<K> {
+    fn try_write(&self, bytes: &[u8]) -> bool {
+        self.try_write_all(bytes)
+    }
+}
+
+impl<K: Send + Sync> serial::WriteAfterStop for BufferedPort<K> {
     fn write_after_stop(&self, bytes: &[u8]) {
-        BufferedTx::write_after_stop(self, bytes);
+        BufferedPort::write_after_stop(self, bytes);
+    }
+}
+
+impl<K: Send + Sync> serial::Read for BufferedPort<K> {
+    fn poll_read(&self, cx: &mut Context, buffer: &mut [u8]) -> Poll<usize> {
+        loop {
+            match self.take(buffer) {
+                0 => ready!(pin!(self.shared.readable.wait_async()).poll(cx)),
+                len => return Poll::Ready(len),
+            }
+        }
     }
 }

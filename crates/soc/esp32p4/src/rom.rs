@@ -57,6 +57,7 @@ soc_esp::rom! {
     fn Cache_FLASH_MMU_Set(sensitive: u32, vaddr: u32, paddr: u32, psize: u32, num: u32, fixed: u32) -> i32 = 0x4fc0_0518;
     fn ets_set_appcpu_boot_addr(address: u32) = 0x4fc0_00a8;
     fn ets_update_cpu_frequency(ticks_per_us: u32) = 0x4fc0_0044;
+    fn software_reset() = 0x4fc0_0094;
     fn esp_rom_spiflash_config_clk(div: u8, spi: u8) -> i32 = 0x4fc0_0180;
     fn esp_rom_spiflash_attach(ishspi: u32, legacy: bool) = 0x4fc0_01e8;
 }

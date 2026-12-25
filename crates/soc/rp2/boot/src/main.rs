@@ -65,7 +65,7 @@ fn start(entry: usize) -> ! {
 }
 
 fn fail(error: Error) -> ! {
-    devkit::error!("cannot start the application: {error:?}");
+    devkit::console::write_text(format_args!("ERROR {}: cannot start the application: {error:?}\n", module_path!()));
     unsafe { (&raw mut BOOT_ERROR).write_volatile(error as u32) };
     loop {
         core::hint::spin_loop();

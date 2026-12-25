@@ -689,19 +689,18 @@ pub fn can_wait() -> bool {
 /// newline.
 pub fn fault(sp: usize, in_handler: bool, what: Arguments) -> ! {
     stop();
-    let limit = match current() {
-        Some(tcb) if !in_handler => {
-            crate::log::write(format_args!("fault in thread `{}`", tcb.name.as_str()));
-            tcb.stack.start()
-        }
+    let report = |limit: usize, place: Arguments| {
+        let overflow = if sp < limit + STACK_GUARD + NEAR_LIMIT { ", probably a stack overflow" } else { "" };
+        crate::console::write_text(format_args!("fault in {place}{overflow}\n{what}"));
+    };
+    match current() {
+        Some(tcb) if !in_handler => report(tcb.stack.start(), format_args!("thread `{}`", tcb.name.as_str())),
         _ => {
             let core = platform::core();
-            crate::log::write(format_args!("fault in an interrupt handler on core {core}"));
-            INTERRUPT_STACKS[core].load(Ordering::Relaxed)
+            let limit = INTERRUPT_STACKS[core].load(Ordering::Relaxed);
+            report(limit, format_args!("an interrupt handler on core {core}"));
         }
-    };
-    let overflow = if sp < limit + STACK_GUARD + NEAR_LIMIT { ", probably a stack overflow" } else { "" };
-    crate::log::write(format_args!("{overflow}\n{what}"));
+    }
     loop {
         core::hint::spin_loop();
     }

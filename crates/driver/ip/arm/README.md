@@ -32,11 +32,12 @@ interrupt has stopped before the buffers go.
 | `write_async` | `read_async` | for futures |
 | `flush`, `flush_async` | | wait until everything is transmitted |
 | `write_polled` | | from any context: moves the buffer to the FIFO itself while it is full |
+| `try_write_all` | | takes all or nothing, as one piece |
 | `write_after_stop` | | for reports after a panic or a fault |
 
-`UartTx` is a [serial device](../../../devkit/docs/device.md#serial) driver, which can
-also write from any context and after a stop. `BufferConfig` has the sizes of
-both buffers, 256 bytes each by default.
+`SerialPort` makes both halves a [serial device](../../../devkit/docs/device.md#serial)
+driver, which can also write from any context and after a stop. `BufferConfig`
+has the sizes of both buffers, 256 bytes each by default.
 
 - **Reading** returns what there is, and waits for at least one byte or an error.
 - **Writing** returns once all data is in the buffer, not once it is transmitted.

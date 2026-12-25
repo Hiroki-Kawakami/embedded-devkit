@@ -13,6 +13,7 @@ extern crate alloc;
 mod bitflags;
 pub mod cache;
 pub mod claim;
+pub mod console;
 pub mod device;
 pub mod executor;
 pub mod hal;
@@ -73,7 +74,7 @@ macro_rules! raw_entry {
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     thread::kernel::stop();
-    log::write(format_args!("{info}\n"));
+    console::write_text(format_args!("{info}\n"));
     loop {
         core::hint::spin_loop();
     }

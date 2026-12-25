@@ -52,6 +52,13 @@ SECTIONS
     . = ALIGN(4);
   } > CODE
 
+  .note.gnu.build-id : ALIGN(4)
+  {
+    __build_id = .;
+    KEEP(*(.note.gnu.build-id));
+    __ebuild_id = .;
+  } > CODE
+
   .data : ALIGN(4)
   {
     __sdata = .;
@@ -70,6 +77,9 @@ SECTIONS
     __ebss = .;
   } > RAM
   _heap_start = ALIGN(8);
+
+  /* Only in the ELF file, for the host. */
+  .devkit_log 0 (INFO) : { *(.devkit_log); }
 
   /DISCARD/ :
   {

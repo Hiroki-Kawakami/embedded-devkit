@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 
-from . import rustproject, test
+from . import monitor, rustproject, test
 from .context import Target
 from .error import Error
 from .index import Index
@@ -18,13 +18,23 @@ project (the nearest devkit.ncl of an app):
                                    rust-project.json for it
   build   [target] [--debug]       build the application of the target, its
                                    bootloader and the images for the flash
-  run     [target] [--runner R] [--debug] [-- args]
-                                   build, then start it with a runner of the
+  run     [target] [--runner R] [--port P] [--script FILE] [--plain] [--debug]
+          [-- args]                build, then start it with a runner of the
                                    soc (default: the target's `runner`), which
-                                   may take arguments
-  flash   [target] [--runner R] [--debug]
+                                   may take arguments, and show it as `monitor`
+                                   does, or carry out a script and end
+  flash   [target] [--runner R] [--port P] [--debug]
                                    build, then write it to flash without
                                    starting it
+
+the program that runs on the board or in the simulator:
+  monitor [target] [--port P] [--plain] [--debug]
+                                   show its logs and output, and send it
+                                   commands and input
+  script  [target] FILE [--port P] [--debug]
+                                   carry out the commands in a file
+  cmd     [target] LINE... [--port P]
+                                   carry out commands, each of them quoted
 
   clippy  [target] [crate...] [--debug] [-- args]
                                    check the application, or the crates of the
@@ -125,10 +135,62 @@ def clippy(dir, rest):
     return 0
 
 
-def execute(project, name, runner, debug, flash, args):
-    soc, elf = build_target(project, name, debug)
-    soc.execute("flasher" if flash else "runner", soc.runner_name(runner or soc.resolved.runner), elf, args)
+def flash(dir, rest):
+    debug, rest = take(rest, "--debug")
+    runner, rest = take(rest, "--runner", value=True)
+    port, rest = take(rest, "--port", value=True)
+    name = one_target(rest, "flash [target] [--runner R] [--port P] [--debug]")
+    soc, elf = build_target(Project.find(dir), name, debug)
+    soc.flash(soc.runner_name(runner or soc.resolved.runner), elf, port)
     return 0
+
+
+def run_target(dir, rest):
+    rest, args = split_args(rest)
+    debug, rest = take(rest, "--debug")
+    plain, rest = take(rest, "--plain")
+    runner, rest = take(rest, "--runner", value=True)
+    port, rest = take(rest, "--port", value=True)
+    script, rest = take(rest, "--script", value=True)
+    name = one_target(rest, "run [target] [--runner R] [--port P] [--script FILE] [--plain] [--debug] [-- args]")
+    if script and not Path(script).is_file():
+        raise Error(f"there is no script {script}")
+    soc, elf = build_target(Project.find(dir), name, debug)
+    return soc.run(soc.runner_name(runner or soc.resolved.runner), elf, args, port, script, plain)
+
+
+def running(project, name, debug, port):
+    """The options of devkit-monitor for the program that runs, and its ELF."""
+    target = Target(project, project.target(name))
+    profile = "debug" if debug else "release"
+    return load_soc(target, profile).connection(port), target.elf(profile)
+
+
+def show(dir, rest):
+    debug, rest = take(rest, "--debug")
+    plain, rest = take(rest, "--plain")
+    port, rest = take(rest, "--port", value=True)
+    name = one_target(rest, "monitor [target] [--port P] [--plain] [--debug]")
+    return monitor.execute(monitor.command(*running(Project.find(dir), name, debug, port), plain=plain))
+
+
+def script(dir, rest):
+    debug, rest = take(rest, "--debug")
+    port, rest = take(rest, "--port", value=True)
+    if not 1 <= len(rest) <= 2 or any(a.startswith("-") for a in rest):
+        raise Error("usage: devkit script [target] FILE [--port P] [--debug]")
+    name = rest[0] if len(rest) == 2 else None
+    return monitor.execute(monitor.command(*running(Project.find(dir), name, debug, port), script=rest[-1]))
+
+
+def cmd(dir, rest):
+    port, rest = take(rest, "--port", value=True)
+    project = Project.find(dir)
+    name, lines = (rest[0], rest[1:]) if rest and rest[0] in project.app.targets else (None, rest)
+    if not lines:
+        raise Error("usage: devkit cmd [target] LINE... [--port P]")
+    connection, _ = running(project, name, False, port)
+    return monitor.execute([monitor.tool(), "cmd", *connection, "--", *lines])
 
 
 def run(args):
@@ -150,13 +212,9 @@ def run(args):
         debug, rest = take(rest, "--debug")
         build_target(Project.find(dir), one_target(rest, "build [target] [--debug]"), debug)
         return 0
-    if command in ("run", "flash"):
-        flash = command == "flash"
-        rest, runner_args = (rest, []) if flash else split_args(rest)
-        debug, rest = take(rest, "--debug")
-        runner, rest = take(rest, "--runner", value=True)
-        name = one_target(rest, f"{command} [target] [--runner R] [--debug]" + ("" if flash else " [-- args]"))
-        return execute(Project.find(dir), name, runner, debug, flash, runner_args)
+    for_program = {"run": run_target, "flash": flash, "monitor": show, "script": script, "cmd": cmd}
+    if command in for_program:
+        return for_program[command](dir, rest)
     if command == "test":
         rest, test_args = split_args(rest)
         only, rest = take(rest, "--target", value=True)

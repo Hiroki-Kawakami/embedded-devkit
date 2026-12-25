@@ -1,0 +1,86 @@
+# Calls devkit-monitor, which has the port of the board or the socket of the
+# simulator. See docs/console.md.
+import hashlib
+import os
+import subprocess
+from pathlib import Path
+
+from . import process
+from .error import Error
+
+
+def popen(args, **options):
+    try:
+        return subprocess.Popen([str(a) for a in args], **options)
+    except FileNotFoundError:
+        raise Error(f"{args[0]} is not in this devShell")
+
+
+def wait(child):
+    """The status of `child`, which a Ctrl-C also ends."""
+    while True:
+        try:
+            status = child.wait()
+            return status if status >= 0 else 128 - status
+        except KeyboardInterrupt:
+            pass
+
+
+def tool():
+    return process.tool("devkit-monitor")
+
+
+def socket_path(target_dir):
+    """Of the simulator of a target. In a directory of the user's own as those of
+    devkit-monitor, as paths of sockets are limited in length."""
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    dir = Path(base) / "devkit" if base else Path(f"/tmp/devkit-{os.getuid()}")
+    dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    found = dir.lstat()
+    if found.st_uid != os.getuid() or found.st_mode & 0o077:
+        raise Error(f"{dir} is not a directory that only the user can use")
+    name = hashlib.sha256(str(Path(target_dir).resolve()).encode()).hexdigest()[:16]
+    return dir / f"sim-{name}.sock"
+
+
+class Lent:
+    """The port of the board, kept free for another tool within `with`. `port`
+    is its path, or None if there is none."""
+
+    def __init__(self, connection, shared):
+        """`shared` if the tool does not use the port itself."""
+        args = [tool(), "lend", *connection, *(["--shared"] if shared else [])]
+        self.child = popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        said = self.child.stdout.readline().split(maxsplit=1)
+        if not said:
+            self.child.wait()
+            raise Error("cannot use the port of the board")
+        self.port = said[1].strip() if said[0] == "ready" else None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.child.stdin.close()
+        self.child.wait()
+
+
+def command(connection, elf, script=None, plain=False):
+    """The command line of what shows the program, or carries out `script`."""
+    what = ["script", str(Path(script).resolve())] if script else ["monitor"]
+    return [tool(), *what, *connection, "--elf", elf, *(["--plain"] if plain else [])]
+
+
+def start(args):
+    """Starts `args`, and returns once it is connected."""
+    read, write = os.pipe()
+    child = popen([*args, "--ready-fd", write], pass_fds=[write])
+    os.close(write)
+    with os.fdopen(read) as ready:
+        ready.read()
+    return child
+
+
+def execute(args):
+    """Runs `args`, and returns its status."""
+    return wait(popen(args))

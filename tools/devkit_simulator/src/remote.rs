@@ -2,62 +2,93 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * Commands from other processes, through a Unix socket: lines, each answered by
- * one. See docs/simulator.md.
+ * The session for other processes, through a hub. See docs/simulator.md.
  */
 
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::FileTypeExt;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::thread;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 
+use devkit_console::hub::Machine;
+
+use crate::operator::Operator;
 use crate::session::Session;
 
-/// Listens until the process ends, and removes the socket when it is dropped.
 pub struct Remote {
-    path: PathBuf,
+    session: Arc<Session>,
+    /// That of the script that runs.
+    script: Mutex<Option<Operator>>,
+    start: Mutex<Start>,
+    changed: Condvar,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    Waiting,
+    Wanted,
+    Done,
 }
 
 impl Remote {
-    /// Takes the place of a socket that nobody listens to any more.
-    pub fn listen(path: &Path, session: Arc<Session>) -> Result<Self, String> {
-        let error = |e: std::io::Error| format!("{}: {e}", path.display());
-        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket()) {
-            if UnixStream::connect(path).is_ok() {
-                return Err(format!("{}: another simulator listens there", path.display()));
-            }
-            fs::remove_file(path).map_err(error)?;
+    pub fn new(session: Arc<Session>) -> Self {
+        Self { session, script: Mutex::default(), start: Mutex::new(Start::Waiting), changed: Condvar::new() }
+    }
+
+    /// Waits until a client wants the program to start, or the session is over.
+    /// False after `timeout`.
+    pub fn wait_start(&self, timeout: Duration) -> bool {
+        let start = self.start.lock().unwrap();
+        *self.changed.wait_timeout_while(start, timeout, |start| *start == Start::Waiting).unwrap().0 != Start::Waiting
+    }
+
+    /// The session has the program. Until then, the client that wants it to
+    /// start waits, and its commands with it.
+    pub fn set_started(&self) {
+        *self.start.lock().unwrap() = Start::Done;
+        self.changed.notify_all();
+    }
+
+    fn want_start(&self) -> MutexGuard<'_, Start> {
+        let mut start = self.start.lock().unwrap();
+        if *start == Start::Waiting {
+            *start = Start::Wanted;
         }
-        let listener = UnixListener::bind(path).map_err(error)?;
-        thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let session = session.clone();
-                thread::spawn(move || serve(&stream, &session));
-            }
-        });
-        Ok(Self { path: path.into() })
+        self.changed.notify_all();
+        start
     }
 }
 
-impl Drop for Remote {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+impl Machine for Remote {
+    fn input(&self, bytes: &[u8]) -> Result<(), String> {
+        self.session.devices().console.input(bytes)
     }
-}
 
-/// Until the other side closes the connection.
-fn serve(mut stream: &UnixStream, session: &Session) {
-    for line in BufReader::new(stream).lines().map_while(Result::ok) {
-        let answer = match session.execute(&line) {
-            Ok(answer) if answer.is_empty() => "ok\n".into(),
-            Ok(answer) => format!("ok {answer}\n"),
-            Err(error) => format!("error: {error}\n"),
-        };
-        if stream.write_all(answer.as_bytes()).is_err() {
-            return;
+    fn execute(&self, line: &str) -> Result<String, String> {
+        match &mut *self.script.lock().unwrap() {
+            Some(operator) => operator.execute_next(line),
+            None => self.session.execute(line),
         }
+    }
+
+    fn begin_script(&self) {
+        *self.script.lock().unwrap() = Some(Operator::new(&self.session));
+    }
+
+    fn end_script(&self) {
+        *self.script.lock().unwrap() = None;
+    }
+
+    fn begin_flash(&self, _: bool) -> Result<(), String> {
+        Err("the simulator writes its flash as it starts".into())
+    }
+
+    fn end_flash(&self) {}
+
+    fn start(&self) {
+        drop(self.changed.wait_while(self.want_start(), |start| *start != Start::Done).unwrap());
+    }
+
+    fn quit(&self) {
+        self.session.quit();
+        drop(self.want_start());
     }
 }

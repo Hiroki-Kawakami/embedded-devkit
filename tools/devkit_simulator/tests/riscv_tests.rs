@@ -10,9 +10,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use devkit_console::elf::Elf;
 use devkit_simulator::clock::Clock;
 use devkit_simulator::control::Exit;
-use devkit_simulator::elf::Elf;
 use devkit_simulator::image::Image;
 use devkit_simulator::machine::Machine;
 

@@ -76,7 +76,7 @@ macro_rules! until {
                 break;
             }
             if Instant::now() >= deadline {
-                error!(concat!("cyw43: no ", $what));
+                error!("cyw43: no {}", $what);
                 return Err(Error::Timeout);
             }
             sleep(Duration::from_millis(1)).await;

@@ -17,6 +17,7 @@ use crate::cache;
 use crate::cores::{self, CORES, INTERRUPTED_SOURCES, core};
 use crate::interrupt::{Source, keep, route_here};
 use crate::regs::{ASSIST_DEBUG, HP_SYS_CLKRST, HP_SYSTEM};
+use crate::rom;
 use crate::sync;
 use crate::time::SYSTIMER;
 
@@ -73,6 +74,14 @@ unsafe impl Platform for Esp32p4 {
 
     fn turn_off_interrupts() {
         interrupt::turn_off();
+    }
+
+    fn reset() -> ! {
+        interrupt::turn_off();
+        unsafe { rom::software_reset() };
+        loop {
+            core::hint::spin_loop();
+        }
     }
 
     fn hold_interrupts() -> usize {

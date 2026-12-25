@@ -5,6 +5,7 @@
  * The serial port of the USB Serial/JTAG controller, on GPIO12 and GPIO13.
  */
 
+pub use driver_espressif::usb_serial_jtag::BufferConfig;
 use driver_espressif::usb_serial_jtag::{self as driver, SerialPort};
 
 use crate::interrupt::{Interrupt, Source};
@@ -13,12 +14,12 @@ use crate::interrupt::{Interrupt, Source};
 /// does not read.
 pub const PORT: SerialPort = unsafe { SerialPort::new(0x6000_f000) };
 
-pub type BufferedTx = driver::BufferedTx<Interrupt>;
+pub type BufferedPort = driver::BufferedPort<Interrupt>;
 
-/// The port with a buffer of `size` bytes, which its interrupt empties. `None`
-/// if there is no memory for it, or the interrupt is in use.
-pub fn buffered(size: usize) -> Option<BufferedTx> {
-    BufferedTx::new(PORT, size, |handler, arg| {
+/// The port with buffers, which its interrupt empties and fills. `None` if
+/// there is no memory for them, or the interrupt is in use.
+pub fn buffered(config: &BufferConfig) -> Option<BufferedPort> {
+    BufferedPort::new(PORT, config, |handler, arg| {
         let interrupt = unsafe { Interrupt::new(Source::UsbSerialJtag, None, handler, arg) }?;
         interrupt.enable();
         Ok::<_, devkit::claim::InUse>(interrupt)

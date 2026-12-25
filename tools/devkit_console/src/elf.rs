@@ -6,7 +6,7 @@
  */
 
 const PT_LOAD: u32 = 1;
-const SHT_SYMTAB: u32 = 2;
+const SHT_SYMTAB: usize = 2;
 
 pub struct Elf<'a> {
     data: &'a [u8],
@@ -55,17 +55,36 @@ impl<'a> Elf<'a> {
         Ok(segments)
     }
 
-    /// The address of a symbol.
+    /// A word of the header of a section.
+    fn section_word(&self, section: usize, index: usize) -> Option<usize> {
+        let (table, size) = (self.word(0x20).ok()? as usize, self.half(0x2e).ok()?);
+        Some(self.word(table + section * size + index * 4).ok()? as usize)
+    }
+
+    fn sections(&self) -> std::ops::Range<usize> {
+        0..self.half(0x30).unwrap_or(0)
+    }
+
+    /// Whether `name` is at `at` of the strings of a section.
+    fn is_name(&self, strings: usize, at: usize, name: &str) -> bool {
+        let start = self.section_word(strings, 4).and_then(|start| start.checked_add(at));
+        let found = start.and_then(|start| self.bytes(start, name.len() + 1).ok());
+        found.is_some_and(|found| found[..name.len()] == *name.as_bytes() && found[name.len()] == 0)
+    }
+
+    pub fn section(&self, name: &str) -> Option<&'a [u8]> {
+        let strings = self.half(0x32).ok()?;
+        let named = |&s: &usize| self.section_word(s, 0).is_some_and(|at| self.is_name(strings, at, name));
+        let section = self.sections().find(named)?;
+        self.bytes(self.section_word(section, 4)?, self.section_word(section, 5)?).ok()
+    }
+
     pub fn symbol(&self, name: &str) -> Option<u32> {
-        let (table, size, count) =
-            (self.word(0x20).ok()? as usize, self.half(0x2e).ok()?, self.half(0x30).ok()?);
-        let field = |section: usize, index: usize| Some(self.word(table + section * size + index * 4).ok()? as usize);
-        let section = (0..count).find(|&s| field(s, 1) == Some(SHT_SYMTAB as usize))?;
-        let (offset, len, strings) = (field(section, 4)?, field(section, 5)?, field(field(section, 6)?, 4)?);
-        (offset..offset + len).step_by(16).find_map(|at| {
-            let start = strings + self.word(at).ok()? as usize;
-            let found = self.bytes(start, name.len() + 1).ok()?;
-            (found[..name.len()] == *name.as_bytes() && found[name.len()] == 0).then(|| self.word(at + 4).ok())?
-        })
+        let section = self.sections().find(|&s| self.section_word(s, 1) == Some(SHT_SYMTAB))?;
+        let (offset, len) = (self.section_word(section, 4)?, self.section_word(section, 5)?);
+        let strings = self.section_word(section, 6)?;
+        let named = |&at: &usize| self.word(at).is_ok_and(|n| self.is_name(strings, n as usize, name));
+        let at = (offset..offset.checked_add(len)?).step_by(16).find(named)?;
+        self.word(at + 4).ok()
     }
 }

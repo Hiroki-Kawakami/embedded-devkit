@@ -99,13 +99,15 @@ file erases the flash. Only one simulator at a time can use it.
 
 ## Options
 
-The runner passes on what follows `--`, and sets `--flash`.
+The runner passes on what follows `--`, and sets `--flash`, `--socket` and
+`--attached`, and `--skip-idle` for a script.
 
 | option | |
 |---|---|
 | `--flash PATH` | keeps the contents of the flash in this file; without it, the flash is erased at first |
 | `--script PATH` | carries out the [commands](#commands) in this file, and stops; implies `--skip-idle` |
-| `--control PATH` | makes a Unix socket there, which takes [commands](#commands) |
+| `--socket PATH` | makes a Unix socket there, over which it [shares the program](#sharing-the-program) |
+| `--attached` | starts the program once a client of the socket asks for it, prints nothing, and stops once the last client is gone |
 | `--timeout SECONDS` | stops after this time, with exit status 124 |
 | `--skip-idle` | skips the time in which [nothing happens](#skipping-idle-time) |
 | `--gdb PORT` | halts at the first instruction, and waits for [GDB](#gdb) at this TCP port |
@@ -122,14 +124,15 @@ and frame in the same order as without, and its clocks show the time that it
 waited for. While anything runs, time passes as it does for the host.
 
 `--timeout` is in real time, and so is the time between commands that come over
-[the socket](#control): more of the program's time passes in it, by as much as the
+[the socket](#sharing-the-program): more of the program's time passes in it, by as much as the
 program is idle. A program that never ends keeps the host busy.
 
 ## Commands
 
 There is no window. Commands use the display and the touch panel instead, from
-a [script](#scripts) or [another process](#control). Each is a line. Empty lines and
-those that start with `#` do nothing.
+a [script](#scripts) or [another process](#sharing-the-program). Each is a line.
+Empty lines and those that start with `#` do nothing. What is not among these
+goes to the program, which may have [commands of its own](console.md#commands).
 
 | command | |
 |---|---|
@@ -141,7 +144,7 @@ those that start with `#` do nothing.
 | `capture PATH` | writes what the display shows as a PNG file, and answers its size and brightness, which the picture leaves out |
 | `reset` | starts the program again, and answers once it has started |
 | `quit` | ends the simulator, with exit status 0 |
-| `help` | lists the commands |
+| `help` | lists the commands, with those of the program |
 
 Times are those of the program, which go on faster while it is
 [idle](#skipping-idle-time) and stay the same for it. A command for a device that
@@ -163,7 +166,7 @@ capture list.png
 ```
 
 ```sh
-devkit run sim -- --script list.txt
+devkit run sim --script list.txt
 ```
 
 The simulator stops after the last line or `quit`, with exit status 0, or at the
@@ -175,19 +178,20 @@ A script starts with a program that has just started, but with the flash as the
 last one left it. `devkit-simulator --script list.txt app.sim` starts with an erased
 one.
 
-### Control
+### Sharing the program
 
-With `--control`, another process gives commands, over a socket that stays across
-resets:
+`devkit run sim` shares the simulator with other processes, over a socket that
+stays across resets, as the port of a board [is](console.md#sharing-the-port):
 
 ```sh
-devkit run sim -- --control /tmp/sim.sock
-nc -U /tmp/sim.sock < list.txt
+devkit cmd sim "tap 360 400" "capture list.png"
+devkit script sim list.txt
+devkit monitor sim
 ```
 
-Each line is answered by a line: `ok`, or `error: ` and why. An error does not
-keep the next lines from being carried out. Nothing is reset: a script goes on
-from where the program is, unless its first line is `reset`.
+Nothing is reset: a script goes on from where the program is, unless its first
+line is `reset`. `devkit-simulator --socket PATH app.sim` shares a program that
+goes on without clients, with `devkit-monitor monitor --socket PATH`.
 
 ## GDB
 

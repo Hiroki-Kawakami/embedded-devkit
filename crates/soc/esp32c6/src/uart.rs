@@ -10,7 +10,7 @@ use core::fmt;
 use devkit::claim::{Claim, Claims};
 use devkit::hal::{self, Error};
 use driver_espressif::uart::{self, BufferError};
-pub use driver_espressif::uart::{BufferConfig, Errors};
+pub use driver_espressif::uart::{BufferConfig, Errors, SerialPort};
 
 use crate::gpio::{self, GPIO, Pin, Pull};
 use crate::interrupt::{Interrupt, Source};

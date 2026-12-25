@@ -35,6 +35,8 @@ mod presence;
 mod presenter;
 mod progress;
 mod rotation;
+#[cfg(devkit_console_format = "packet")]
+mod settle;
 mod style;
 mod task;
 mod text_buffer;

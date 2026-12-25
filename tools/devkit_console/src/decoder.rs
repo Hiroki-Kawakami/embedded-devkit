@@ -1,0 +1,284 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * What the packets of a program say, with the text that is in its ELF file.
+ */
+
+use std::collections::HashMap;
+use std::fmt;
+
+use crate::elf::Elf;
+use crate::format::{Value, format};
+use crate::protocol::{self as protocol, RECORD_HEADER, RECORDS};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Level {
+    Error = 1,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl Level {
+    pub const ALL: [Self; 5] = [Self::Error, Self::Warn, Self::Info, Self::Debug, Self::Trace];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Error => "ERROR",
+            Self::Warn => "WARN",
+            Self::Info => "INFO",
+            Self::Debug => "DEBUG",
+            Self::Trace => "TRACE",
+        }
+    }
+}
+
+/// What a program needs of its ELF file.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Program {
+    build_id: Vec<u8>,
+    records: Vec<u8>,
+}
+
+impl Program {
+    pub fn parse(elf: &[u8]) -> Result<Self, String> {
+        let elf = Elf::parse(elf)?;
+        let section = |name| elf.section(name).unwrap_or_default().to_vec();
+        Ok(Self { build_id: section(".note.gnu.build-id"), records: section(RECORDS) })
+    }
+
+    fn record(&self, address: u64) -> Option<Record<'_>> {
+        let record = self.records.get(usize::try_from(address).ok()?..)?;
+        let (header, text) = record.split_at_checked(RECORD_HEADER)?;
+        let half = |at: usize| usize::from(u16::from_le_bytes([header[at], header[at + 1]]));
+        let (module, format) = text.get(..half(5) + half(7))?.split_at(half(5));
+        Some(Record {
+            line: u32::from_le_bytes(header[..4].try_into().unwrap()),
+            level: *Level::ALL.get(usize::from(header[4]).checked_sub(1)?)?,
+            module: str::from_utf8(module).ok()?,
+            format: str::from_utf8(format).ok()?,
+        })
+    }
+}
+
+struct Record<'a> {
+    line: u32,
+    level: Level,
+    module: &'a str,
+    format: &'a str,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Log {
+    /// Since the start of the program, in microseconds.
+    pub time: u64,
+    pub level: Level,
+    pub module: String,
+    pub line: u32,
+    pub text: String,
+}
+
+impl fmt::Display for Log {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let (seconds, rest) = (self.time / 1_000_000, self.time % 1_000_000);
+        write!(f, "{seconds:4}.{rest:06} {:5} {}: {}", self.level.name(), self.module, self.text)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Message {
+    Log(Log),
+    /// The text of a log is unknown, as the ELF file is that of another build,
+    /// or there is none.
+    Unknown { time: u64 },
+    Dropped(u64),
+    Output(Vec<u8>),
+    Status { is_start: bool, matches: bool },
+    Damaged,
+}
+
+struct Partial {
+    next: u8,
+    content: Vec<u8>,
+}
+
+#[derive(Default)]
+pub struct Decoder {
+    program: Program,
+    /// Of the program that runs, if it said it.
+    build_id: Option<Vec<u8>>,
+    /// Logs that go on, by their number.
+    lines: HashMap<u8, Partial>,
+}
+
+impl Decoder {
+    pub fn new(program: Program) -> Self {
+        Self { program, ..Self::default() }
+    }
+
+    pub fn set_program(&mut self, program: Program) {
+        self.program = program;
+    }
+
+    /// Whether the program that runs is that of the ELF file. `None` until it
+    /// says so.
+    pub fn matches(&self) -> Option<bool> {
+        self.build_id.as_ref().map(|id| *id == self.program.build_id)
+    }
+
+    /// `None` for what is not a message, or only a part of one.
+    pub fn decode(&mut self, kind: u8, content: &[u8]) -> Option<Message> {
+        Some(match kind {
+            protocol::LOG => self.log(content),
+            protocol::LOG_BEGIN => {
+                let (&number, content) = content.split_last()?;
+                self.lines.insert(number, Partial { next: 1, content: content.to_vec() });
+                return None;
+            }
+            protocol::LOG_PART | protocol::LOG_END => {
+                let [number, part, content @ ..] = content else { return Some(Message::Damaged) };
+                // Without one of its parts, which was dropped and is counted.
+                let line = self.lines.get_mut(number).filter(|line| line.next == *part)?;
+                line.content.extend(content);
+                line.next = part.wrapping_add(1).max(1);
+                if kind == protocol::LOG_PART {
+                    return None;
+                }
+                let line = self.lines.remove(number)?;
+                self.log(&line.content)
+            }
+            protocol::DROPPED => varint(&mut &*content).map_or(Message::Damaged, Message::Dropped),
+            protocol::STDIO => Message::Output(content.to_vec()),
+            protocol::STATUS => {
+                let (&state, mut rest) = content.split_first()?;
+                let Some(_) = varint(&mut rest) else { return Some(Message::Damaged) };
+                if state == protocol::STARTING {
+                    self.lines.clear();
+                }
+                self.build_id = Some(rest.to_vec());
+                Message::Status { is_start: state == protocol::STARTING, matches: self.matches() == Some(true) }
+            }
+            _ => return None,
+        })
+    }
+
+    fn log(&self, mut content: &[u8]) -> Message {
+        let (Some(record), Some(time)) = (varint(&mut content), varint(&mut content)) else { return Message::Damaged };
+        // Of a program that has not said what it is, the ELF file is as good as
+        // any.
+        if self.matches() == Some(false) || self.program.records.is_empty() {
+            return Message::Unknown { time };
+        }
+        let text = self.program.record(record).and_then(|r| Some((format(r.format, values(content)?)?, r)));
+        match text {
+            Some((text, Record { line, level, module, .. })) => {
+                Message::Log(Log { time, level, module: module.into(), line, text })
+            }
+            None => Message::Damaged,
+        }
+    }
+}
+
+fn varint(bytes: &mut &[u8]) -> Option<u64> {
+    let mut value = 0;
+    for shift in (0..64).step_by(7) {
+        let byte = bytes.split_off_first()?;
+        value |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn values(mut content: &[u8]) -> Option<Vec<Value>> {
+    let mut values = Vec::new();
+    while let Some(&kind) = content.split_off_first() {
+        let signed = |content: &mut &[u8]| varint(content).map(|value| (value >> 1) as i64 ^ -((value & 1) as i64));
+        values.push(match kind {
+            protocol::ARG_TEXT | protocol::ARG_STR => {
+                let end = content.iter().position(|&byte| byte == protocol::ARG_END)?;
+                let text = String::from_utf8_lossy(content.split_off(..end)?).into_owned();
+                content.split_off_first();
+                if kind == protocol::ARG_TEXT { Value::Text(text) } else { Value::Str(text) }
+            }
+            protocol::ARG_FALSE => Value::Bool(false),
+            protocol::ARG_TRUE => Value::Bool(true),
+            protocol::ARG_CHAR => Value::Char(char::from_u32(varint(&mut content)?.try_into().ok()?)?),
+            protocol::ARG_UNSIGNED => Value::Unsigned(varint(&mut content)?),
+            protocol::ARG_I8 => Value::I8(signed(&mut content)?.try_into().ok()?),
+            protocol::ARG_I16 => Value::I16(signed(&mut content)?.try_into().ok()?),
+            protocol::ARG_I32 => Value::I32(signed(&mut content)?.try_into().ok()?),
+            protocol::ARG_I64 => Value::I64(signed(&mut content)?),
+            protocol::ARG_F32 => Value::F32(f32::from_le_bytes(content.split_off(..4)?.try_into().unwrap())),
+            protocol::ARG_F64 => Value::F64(f64::from_le_bytes(content.split_off(..8)?.try_into().unwrap())),
+            _ => return None,
+        });
+    }
+    Some(values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(level: u8, line: u32, module: &str, format: &str) -> Vec<u8> {
+        let lens = [module.len() as u16, format.len() as u16].map(u16::to_le_bytes).concat();
+        [&line.to_le_bytes()[..], &[level], &lens, module.as_bytes(), format.as_bytes()].concat()
+    }
+
+    fn decoder() -> Decoder {
+        let records = [record(3, 7, "app", "a {} {:?}"), record(1, 300, "app::b", "{:.2}")].concat();
+        Decoder::new(Program { build_id: b"id".to_vec(), records })
+    }
+
+    fn log(time: u64, level: Level, module: &str, line: u32, text: &str) -> Option<Message> {
+        Some(Message::Log(Log { time, level, module: module.into(), line, text: text.into() }))
+    }
+
+    #[test]
+    fn logs_have_the_text_of_the_elf_file() {
+        let mut decoder = decoder();
+        let content = [0, 0xac, 2, protocol::ARG_I8, 3, protocol::ARG_STR, b'x', protocol::ARG_END];
+        let expected = log(300, Level::Info, "app", 7, "a -2 \"x\"");
+        assert_eq!(decoder.decode(protocol::LOG, &content), expected);
+        let second = record(3, 7, "app", "a {} {:?}").len() as u8;
+        let content = [&[second, 5, protocol::ARG_F32][..], &1.5f32.to_le_bytes()].concat();
+        assert_eq!(decoder.decode(protocol::LOG, &content), log(5, Level::Error, "app::b", 300, "1.50"));
+        for damaged in [&[0, 5][..], &[1, 5], &[200, 1, 5], &[0, 5, 99], &[0x80]] {
+            assert_eq!(decoder.decode(protocol::LOG, damaged), Some(Message::Damaged));
+        }
+    }
+
+    #[test]
+    fn long_logs_are_put_together() {
+        let mut decoder = decoder();
+        let content = [&[0, 5, protocol::ARG_TRUE, protocol::ARG_STR][..], b"long", &[protocol::ARG_END]].concat();
+        let part = |part: u8, content: &[u8]| [&[9, part], content].concat();
+        let send = |decoder: &mut Decoder| {
+            assert_eq!(decoder.decode(protocol::LOG_BEGIN, &[&content[..3], &[9]].concat()), None);
+            assert_eq!(decoder.decode(protocol::LOG_PART, &part(1, &content[3..6])), None);
+        };
+        send(&mut decoder);
+        let expected = log(5, Level::Info, "app", 7, "a true \"long\"");
+        assert_eq!(decoder.decode(protocol::LOG_END, &part(2, &content[6..])), expected);
+        assert_eq!(decoder.decode(protocol::LOG_END, &part(2, &content[6..])), None);
+        send(&mut decoder);
+        assert_eq!(decoder.decode(protocol::LOG_END, &part(3, &content[6..])), None);
+    }
+
+    #[test]
+    fn logs_of_another_build_are_not_guessed() {
+        let mut decoder = decoder();
+        assert_eq!(decoder.matches(), None);
+        let status = |state: u8, id: &[u8]| [&[state, 0x80, 1], id].concat();
+        let other = decoder.decode(protocol::STATUS, &status(protocol::STARTING, b"other"));
+        assert_eq!(other, Some(Message::Status { is_start: true, matches: false }));
+        assert_eq!(decoder.decode(protocol::LOG, &[0, 5]), Some(Message::Unknown { time: 5 }));
+        let same = decoder.decode(protocol::STATUS, &status(protocol::RUNNING, b"id"));
+        assert_eq!(same, Some(Message::Status { is_start: false, matches: true }));
+        assert_eq!(decoder.decode(protocol::DROPPED, &[3]), Some(Message::Dropped(3)));
+    }
+}

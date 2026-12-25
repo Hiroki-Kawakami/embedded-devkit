@@ -76,6 +76,10 @@ class Target:
                     target_checks(self.project.index, self.resolved), [generated], self.project.work,
                     app and bool(for_resources(self.partitions)))
 
+    def elf(self, profile):
+        """Where `build_app` leaves the application."""
+        return self.dir / profile / self.project.app.name
+
     def build_app(self, profile):
         generated = self.dir / "generated" / "app"
         generate.write_linker_files(generated, self.resolved, generate.app_memory(self.resolved),

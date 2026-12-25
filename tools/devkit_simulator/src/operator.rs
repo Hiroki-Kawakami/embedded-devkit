@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use crate::clock::Waiter;
+use crate::devices::Console;
 use crate::part::{Command, Part};
 use crate::session::{Session, State};
 
@@ -16,6 +17,8 @@ use crate::session::{Session, State};
 const TAP: u64 = 80_000;
 const READY_TIMEOUT: u64 = 5_000_000;
 const READY_INTERVAL: u64 = 10_000;
+const ANSWER_TIMEOUT: u64 = 30_000_000;
+const ANSWER_INTERVAL: u64 = 1_000;
 
 const COMMANDS: [Command; 5] = [
     Command { name: "tap", usage: "X Y [ID]" },
@@ -27,34 +30,39 @@ const COMMANDS: [Command; 5] = [
 
 /// Someone who gives commands, from one thread. No time is skipped between
 /// them, nor from the start of a machine to the next command.
-pub struct Operator<'a> {
-    session: &'a Session,
+pub struct Operator {
+    session: Arc<Session>,
     id: u64,
 }
 
-impl Drop for Operator<'_> {
+impl Drop for Operator {
     fn drop(&mut self) {
         self.session.leave(self.id);
     }
 }
 
-impl<'a> Operator<'a> {
-    pub fn new(session: &'a Session) -> Self {
-        Self { session, id: session.enter() }
+impl Operator {
+    pub fn new(session: &Arc<Session>) -> Self {
+        Self { session: session.clone(), id: session.enter() }
     }
 
     /// Carries out the lines of `text` up to `quit`. An error, also that the
     /// program is over, ends it.
     pub fn run(&mut self, text: &str) -> Result<(), String> {
         for (number, line) in text.lines().enumerate() {
-            let result = self.waiter().map(|_| ()).and_then(|()| self.execute(line));
+            self.execute_next(line).map_err(|error| format!("line {}: {error}", number + 1))?;
             if self.session.is_quitting() {
                 return Ok(());
             }
-            result.map_err(|error| format!("line {}: {error}", number + 1))?;
         }
-        let end = self.waiter().map(|_| ());
-        if self.session.is_quitting() { Ok(()) } else { end.map_err(|error| format!("at its end: {error}")) }
+        self.execute_next("").map(|_| ()).map_err(|error| format!("at its end: {error}"))
+    }
+
+    /// As `execute`, for a line of a script: it is an error, too, if the program
+    /// is over, but none that the session is.
+    pub fn execute_next(&mut self, line: &str) -> Result<String, String> {
+        let result = self.waiter().map(|_| ()).and_then(|()| self.execute(line));
+        if self.session.is_quitting() { Ok(String::new()) } else { result }
     }
 
     /// Returns what to answer, in a line.
@@ -63,7 +71,7 @@ impl<'a> Operator<'a> {
         let Some((command, args)) = words.split_first().filter(|(first, _)| !first.starts_with('#')) else {
             return Ok(String::new());
         };
-        let session = self.session;
+        let session = self.session.clone();
         for slot in session.devices().slots() {
             if slot.part.commands().iter().any(|c| c.name == *command) {
                 self.wait_ready(&*slot.part)?;
@@ -82,10 +90,38 @@ impl<'a> Operator<'a> {
             }
             ("reset", []) => session.reset(),
             ("quit", []) => session.quit(),
-            ("help", []) => return Ok(self.usage()),
+            ("help", []) => return Ok(self.help()),
+            (command, _) if COMMANDS.iter().any(|c| c.name == command) => {
+                return Err(format!("`{line}` is none of: {}", self.usage()));
+            }
+            _ if self.takes_requests() => return self.ask(line),
             _ => return Err(format!("`{line}` is none of: {}", self.usage())),
         }
         Ok(String::new())
+    }
+
+    /// Also waits for a program that has just started.
+    fn takes_requests(&mut self) -> bool {
+        self.wait_until(READY_TIMEOUT, |console| console.takes_requests().then_some(())).is_some()
+    }
+
+    fn ask(&mut self, line: &str) -> Result<String, String> {
+        self.session.devices().console.request(line)?;
+        self.wait_until(ANSWER_TIMEOUT, Console::answer)
+            .unwrap_or_else(|| Err(format!("the program did not answer `{line}` in time")))
+    }
+
+    fn help(&mut self) -> String {
+        let mut usage = self.usage();
+        if self.takes_requests() {
+            let known = usage.split(", ").map(name).map(String::from).collect::<Vec<_>>();
+            let more = self.ask("help").unwrap_or_default();
+            for command in more.split(", ").filter(|command| !known.iter().any(|k| k == name(command))) {
+                usage.push_str(", ");
+                usage.push_str(command);
+            }
+        }
+        usage
     }
 
     fn usage(&self) -> String {
@@ -102,6 +138,18 @@ impl<'a> Operator<'a> {
             left -= READY_INTERVAL;
         }
         Ok(())
+    }
+
+    /// `None` if `find` finds nothing in this time, or the program is over.
+    fn wait_until<T>(&mut self, time: u64, find: impl Fn(&Console) -> Option<T>) -> Option<T> {
+        let mut left = time;
+        loop {
+            let found = find(&self.session.devices().console);
+            if found.is_some() || left == 0 || self.wait(ANSWER_INTERVAL).is_err() {
+                return found;
+            }
+            left -= ANSWER_INTERVAL;
+        }
     }
 
     /// Goes on after a reset.
@@ -127,16 +175,20 @@ impl<'a> Operator<'a> {
     }
 }
 
+/// Of a command, from its usage.
+fn name(usage: &str) -> &str {
+    usage.split(' ').next().unwrap_or(usage)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::sync::Mutex;
 
     use super::*;
 
     #[test]
     fn commands_have_names_of_their_own() {
-        let session = Session::new(Arc::new(Mutex::new(Vec::new())), None, false).unwrap();
+        let session = Session::new(Arc::new(|_| {}), None, false).unwrap();
         let parts = session.devices().slots().iter().flat_map(|slot| slot.part.commands());
         let names: Vec<_> = parts.chain(&COMMANDS).map(|c| c.name).collect();
         assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len());

@@ -2,13 +2,17 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * Logging. It uses nothing else of the crate, as it is called from anywhere:
- * interrupt handlers, panics, and code that the kernel runs on.
+ * Logging, from anywhere: interrupt handlers, and code that the kernel runs on.
+ * The console sends the logs.
  */
 
 use core::fmt::Arguments;
-use core::ptr::null_mut;
-use core::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, Ordering};
+
+#[doc(hidden)]
+pub use devkit_macros::log_record;
+
+use crate::console;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
@@ -32,88 +36,69 @@ impl Level {
     }
 }
 
-/// Takes all of the text, whose lines end with `\n`, before returning, and may
-/// send it later. It is also called on a panic.
-pub type Output = fn(Arguments);
-
-static OUTPUT: AtomicPtr<()> = AtomicPtr::new(null_mut());
 static MAX_LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
-
-/// Until this is called, logs are dropped.
-pub fn set_output(output: Output) {
-    OUTPUT.store(output as *mut (), Ordering::Release);
-}
 
 /// Drops logs less severe than `level`. The default is `Info`.
 pub fn set_max_level(level: Level) {
     MAX_LEVEL.store(level as u8, Ordering::Relaxed);
 }
 
-/// Outputs the text as it is, whatever the level.
-pub fn write(text: Arguments) {
-    let output = OUTPUT.load(Ordering::Acquire);
-    if !output.is_null() {
-        let output: Output = unsafe { core::mem::transmute(output) };
-        output(text);
-    }
+#[doc(hidden)]
+#[inline]
+pub fn is_on(level: Level) -> bool {
+    level as u8 <= MAX_LEVEL.load(Ordering::Relaxed)
 }
 
 #[doc(hidden)]
 pub fn log(level: Level, module: &str, message: Arguments) {
-    if level as u8 <= MAX_LEVEL.load(Ordering::Relaxed) {
-        write(format_args!("{} {module}: {message}\n", level.name()));
-    }
+    console::write_text(format_args!("{} {module}: {message}\n", level.name()));
+}
+
+// Tests on the host have no ELF file that anything reads the records of.
+#[cfg(all(target_os = "none", devkit_console_format = "packet"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __log {
+    ($level:ident, $format:literal $(, $arg:expr)* $(,)?) => {
+        $crate::log::log_record!($crate, $level, $format $(, $arg)*)
+    };
+}
+
+#[cfg(not(all(target_os = "none", devkit_console_format = "packet")))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __log {
+    ($level:ident, $($arg:tt)+) => {
+        if $crate::log::is_on($crate::log::Level::$level) {
+            $crate::log::log($crate::log::Level::$level, module_path!(), format_args!($($arg)+))
+        }
+    };
 }
 
 #[macro_export]
 macro_rules! error {
-    ($($arg:tt)+) => { $crate::log::log($crate::log::Level::Error, module_path!(), format_args!($($arg)+)) };
+    ($($arg:tt)+) => { $crate::__log!(Error, $($arg)+) };
 }
 
 #[macro_export]
 macro_rules! warn {
-    ($($arg:tt)+) => { $crate::log::log($crate::log::Level::Warn, module_path!(), format_args!($($arg)+)) };
+    ($($arg:tt)+) => { $crate::__log!(Warn, $($arg)+) };
 }
 
 #[macro_export]
 macro_rules! info {
-    ($($arg:tt)+) => { $crate::log::log($crate::log::Level::Info, module_path!(), format_args!($($arg)+)) };
+    ($($arg:tt)+) => { $crate::__log!(Info, $($arg)+) };
 }
 
 #[macro_export]
 macro_rules! debug {
-    ($($arg:tt)+) => { $crate::log::log($crate::log::Level::Debug, module_path!(), format_args!($($arg)+)) };
+    ($($arg:tt)+) => { $crate::__log!(Debug, $($arg)+) };
 }
 
 #[macro_export]
 macro_rules! trace {
-    ($($arg:tt)+) => { $crate::log::log($crate::log::Level::Trace, module_path!(), format_args!($($arg)+)) };
+    ($($arg:tt)+) => { $crate::__log!(Trace, $($arg)+) };
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Mutex;
-
-    static WRITTEN: Mutex<String> = Mutex::new(String::new());
-
-    // One test, because the output and the level are global. Other tests may
-    // log at the same time, so only the lines of this module count.
-    #[test]
-    fn output_and_level() {
-        crate::error!("dropped");
-        set_output(|text| WRITTEN.lock().unwrap().push_str(&text.to_string()));
-        crate::info!("count {}", 1);
-        crate::debug!("dropped");
-        set_max_level(Level::Debug);
-        crate::debug!("shown");
-        crate::trace!("dropped");
-        set_max_level(Level::Error);
-        crate::warn!("dropped");
-        set_max_level(Level::Info);
-        let module = module_path!();
-        let written = WRITTEN.lock().unwrap();
-        let own: Vec<&str> = written.lines().filter(|line| line.contains(&format!(" {module}: "))).collect();
-        assert_eq!(own, [format!("INFO {module}: count 1"), format!("DEBUG {module}: shown")]);
-    }
-}
+#[cfg(all(test, devkit_console_format = "packet"))]
+mod tests;

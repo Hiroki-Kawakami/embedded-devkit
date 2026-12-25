@@ -108,7 +108,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_resources.py
 
 | crate | |
 |---|---|
-| [`devkit`](crates/devkit/README.md) | kernel, synchronization, executor, heap, time, logging, the HAL and `entry!`, for any SoC |
+| [`devkit`](crates/devkit/README.md) | kernel, synchronization, executor, heap, time, logging, the console, the HAL and `entry!`, for any SoC |
 | [`devkit_macros`](crates/macros/README.md) | attribute macros |
 | [`devkit_boot`](crates/boot/README.md) | the part of bootloaders that is the same for all SoCs |
 | [`devkit_nvs`](crates/nvs/README.md) | keys and values kept in a partition of the flash |
@@ -166,6 +166,8 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_resources.py
 - [Resources](docs/resources.md) — fonts, icons and images made at build time.
 - [Code placement](docs/code-placement.md) — running functions from RAM with
   `#[code]`.
+- [Console](docs/console.md) — logs, input and commands over the serial port, and
+  the monitor.
 - [Simulator](docs/simulator.md) — running applications on the host, on a virtual
   SoC.
 - [Toolchain](docs/toolchain.md) — the pinned Rust nightly, custom targets and

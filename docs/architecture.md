@@ -47,9 +47,10 @@ no circular dependency:
 | arch | SoC | handling an interrupt (`__devkit_interrupt`), the lock of atomics if the arch needs one, and what the arch's README lists, such as the guard of stacks |
 | arch | application | the entry point (`__devkit_start`), which `entry!` and `raw_entry!` define |
 
-`devkit::log` uses nothing else of `devkit`, so that it works anywhere, also
-in interrupt handlers and on a panic. The board registers its output at run
-time.
+What the [console](console.md) sends, logs among it, uses nothing else of `devkit`
+but the time, so that it works anywhere, also in interrupt handlers and on a
+panic. The board registers where it goes at run time: first a function, then a
+serial device.
 
 ## Rules
 

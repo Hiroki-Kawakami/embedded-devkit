@@ -23,7 +23,7 @@ use usb_device::{ConfigBuilder, Device, DeviceInfo, Function, Setup, Task};
 /// Those of pico-sdk's USB serial port, which picotool looks for.
 const VENDOR_ID: u16 = 0x2e8a;
 const PRODUCT_ID: u16 = 0x0009;
-const BUFFERS: Buffers = Buffers { tx: 1024, rx: 0 };
+const BUFFERS: Buffers = Buffers { tx: 1024, rx: 256 };
 
 const CLASS_VENDOR: u8 = 0xff;
 const RESET_SUBCLASS: u8 = 0x00;
@@ -48,13 +48,13 @@ pub fn device() -> hal::Result<Device<Usb>> {
     Ok(Device::new(Usb::new()?, info))
 }
 
-/// Adds the console's CDC ACM and the reset interface to `device`, and sends
-/// logs to the CDC ACM from now on, once the device runs. Panics if the console
-/// is set up already, or there is no memory for its buffer.
+/// Adds the console's CDC ACM and the reset interface to `device`, and uses the
+/// CDC ACM as the console from now on, once the device runs. Panics if there is
+/// a console already, or no memory for its buffers.
 pub fn add_console(device: &mut Device<Usb>) -> hal::Result<()> {
-    let cdc = device.add(Cdc::new(BUFFERS).expect("no memory for the console's buffer"))?;
+    let cdc = device.add(Cdc::new(BUFFERS).expect("no memory for the console's buffers"))?;
     device.add(ResetInterface::new())?;
-    crate::console::set(Serial::register(cdc.serial_port()));
+    devkit::console::start(Serial::register(cdc.serial_port()));
     Ok(())
 }
 

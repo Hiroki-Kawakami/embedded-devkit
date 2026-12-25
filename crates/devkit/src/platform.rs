@@ -40,6 +40,9 @@ pub unsafe trait Platform {
 
     fn turn_off_interrupts();
 
+    /// Resets the chip, which starts the program in flash.
+    fn reset() -> !;
+
     /// Turns off the interrupts of the calling core that cannot be handled
     /// while the flash is unreadable: all but those of the top priority whose
     /// handlers are in RAM, or none if no code runs from the flash. Returns
@@ -183,6 +186,11 @@ macro_rules! platform {
             }
 
             #[unsafe(no_mangle)]
+            fn __devkit_reset() -> ! {
+                <$platform as Platform>::reset()
+            }
+
+            #[unsafe(no_mangle)]
             fn __devkit_hold_interrupts() -> usize {
                 <$platform as Platform>::hold_interrupts()
             }
@@ -299,9 +307,14 @@ unsafe extern "Rust" {
     pub(crate) fn __devkit_critical_exit(restore: bool);
     pub(crate) safe fn __devkit_can_wait() -> bool;
     pub(crate) safe fn __devkit_now() -> u64;
+    #[cfg(devkit_console_format = "packet")]
+    pub(crate) safe fn __devkit_reset() -> !;
     pub(crate) safe fn __devkit_cache_writeback(start: usize, len: usize);
     pub(crate) fn __devkit_cache_invalidate(start: usize, len: usize);
 }
+
+#[cfg(devkit_console_format = "packet")]
+pub(crate) use __devkit_reset as reset;
 
 pub(crate) use {
     __devkit_cache_invalidate as cache_invalidate, __devkit_cache_writeback as cache_writeback,
@@ -403,6 +416,11 @@ pub(crate) mod host {
     fn __devkit_now() -> u64 {
         static START: OnceLock<Instant> = OnceLock::new();
         START.get_or_init(Instant::now).elapsed().as_micros() as u64
+    }
+
+    #[unsafe(no_mangle)]
+    fn __devkit_reset() -> ! {
+        std::process::exit(0)
     }
 
     #[unsafe(no_mangle)]

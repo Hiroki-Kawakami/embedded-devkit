@@ -86,6 +86,11 @@ impl RingBuffer {
         len
     }
 
+    /// Adds all of `data`, or nothing if there is not enough space for it.
+    pub fn try_write_all(&mut self, data: &[u8]) -> bool {
+        data.len() <= self.capacity() - self.len && self.write(data) == data.len()
+    }
+
     /// Removes as much as there is, or `buffer` has space for, and returns how
     /// much.
     pub fn read(&mut self, buffer: &mut [u8]) -> usize {

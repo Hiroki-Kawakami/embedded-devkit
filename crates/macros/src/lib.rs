@@ -5,6 +5,10 @@
  * Procedural macros, which devkit-core exports.
  */
 
+#![feature(proc_macro_value)]
+
+mod log;
+
 use proc_macro::{Delimiter, Group, Ident, Span, TokenStream, TokenTree};
 
 /// Puts a function into a group of code, whose memory the target's `code`
@@ -65,6 +69,14 @@ fn function(item: TokenStream) -> Result<String, &'static str> {
         }
     }
     Err("`code` is only for functions")
+}
+
+/// A log for the host to format, for the macros of `devkit::log`:
+/// `(krate, level, format, arguments..)`.
+#[doc(hidden)]
+#[proc_macro]
+pub fn log_record(input: TokenStream) -> TokenStream {
+    log::expand(input).unwrap_or_else(|message| format!("::core::compile_error!({message:?})").parse().unwrap())
 }
 
 /// The getter and setter of a field, for `devkit::reg_fields!`:

@@ -29,8 +29,19 @@ pub const PLIC_CONTEXT_STRIDE: usize = 0x1000;
 pub const WINDOW: usize = 0x1000;
 
 pub const CONSOLE: usize = 0x1000_0000;
+/// Its source at the PLIC, which is on while it is enabled and there is
+/// something to receive.
+pub const CONSOLE_INTERRUPT: usize = 4;
 /// Writing sends the lowest byte.
 pub const CONSOLE_TX: usize = 0x00;
+/// Writing the address of two words, that of some bytes and how many there are,
+/// sends the bytes, with nothing of the other harts in between.
+pub const CONSOLE_SEND: usize = 0x04;
+/// Reading takes the oldest byte received, or is `CONSOLE_NONE`.
+pub const CONSOLE_RX: usize = 0x08;
+pub const CONSOLE_NONE: u32 = 0x100;
+/// 1 enables the interrupt.
+pub const CONSOLE_INTERRUPT_ENABLE: usize = 0x0c;
 
 pub const SYSTEM: usize = 0x1000_1000;
 /// Writing ends the simulator, with this exit status.

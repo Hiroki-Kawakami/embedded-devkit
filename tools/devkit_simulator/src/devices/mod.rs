@@ -10,7 +10,7 @@ use std::fs::File;
 use std::sync::Arc;
 
 use crate::part::{Part, Slot};
-use crate::protocol::{BLITTER, BLITTER_INTERRUPT, CONSOLE, FLASH, RANDOM};
+use crate::protocol::{BLITTER, BLITTER_INTERRUPT, CONSOLE, CONSOLE_INTERRUPT, FLASH, RANDOM};
 
 mod blitter;
 mod console;
@@ -32,6 +32,7 @@ pub use touch::Touch;
 
 /// All of them, and those that have more for their user than commands.
 pub struct Devices {
+    pub console: Arc<Console>,
     pub flash: Arc<Flash>,
     pub display: Arc<Display>,
     pub touch: Arc<Touch>,
@@ -40,19 +41,20 @@ pub struct Devices {
 
 impl Devices {
     pub fn new(output: Output, flash: Option<File>) -> Result<Self, String> {
+        let console = Arc::new(Console::new(output));
         let flash = Arc::new(Flash::new(flash));
         let display = Arc::new(Display::default());
         let touch = Arc::new(Touch::default());
         let slot = |address, interrupt, part: Arc<dyn Part>| Slot { address, interrupt, part };
         let slots = vec![
-            slot(CONSOLE, None, Arc::new(Console::new(output))),
+            slot(CONSOLE, Some(CONSOLE_INTERRUPT), console.clone()),
             slot(RANDOM, None, Arc::new(Random::new()?)),
             slot(FLASH, None, flash.clone()),
             slot(BLITTER, Some(BLITTER_INTERRUPT), Arc::new(Blitter)),
             slot(display_protocol::ADDRESS, Some(display_protocol::INTERRUPT), display.clone()),
             slot(touch_protocol::ADDRESS, Some(touch_protocol::INTERRUPT), touch.clone()),
         ];
-        Ok(Self { flash, display, touch, slots })
+        Ok(Self { console, flash, display, touch, slots })
     }
 
     pub fn slots(&self) -> &[Slot] {

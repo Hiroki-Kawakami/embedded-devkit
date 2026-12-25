@@ -8,11 +8,12 @@
 use std::sync::Arc;
 use std::thread;
 
+use devkit_console::elf::Elf;
+
 use crate::bus::{Bus, Line};
 use crate::clock::Clock;
 use crate::control::{Control, Exit, System};
 use crate::debugger::{Cause, Debugger, Go};
-use crate::elf::Elf;
 use crate::image::Image;
 use crate::memory::Memory;
 use crate::part::{Board, Slot};

@@ -126,24 +126,28 @@ says what it emits through the `Events` that `run` gets:
 
 ## Serial
 
-A serial port sends bytes as they are, with no change of line endings. Only
-sending is supported yet.
+A serial port sends and receives bytes as they are, with no change of line
+endings.
 
-`write(bytes)` is for threads, and waits for room. `write_text(text)` takes text
-from anywhere, as a log does, and does what the context allows:
+`write(bytes)` works anywhere, does what the context allows, and returns false if
+the bytes are dropped:
 
 | context | |
 |---|---|
-| a thread with interrupts on | waits for room; the text of one thread is not mixed with that of others |
-| an interrupt handler, or interrupts off | written if the driver can do it without waiting for interrupts, else dropped |
+| a thread with interrupts on | waits for room; the bytes of one thread are not mixed with those of others |
+| an interrupt handler, or interrupts off | written if there is room for all of them, else dropped |
 | after a panic or a fault (`thread::is_stopped`) | written if the driver can report then, else dropped |
 
-A driver implements `info` and `write`, which threads call one at a time. What
-it can do beyond that, it tells with `polled` and `after_stop`, which return
-itself as a `WritePolled` or a `WriteAfterStop`, or `None` by default.
+`try_write` is for futures, which should not keep their thread. `read` waits for
+bytes, for one future at a time.
 
-Boards register their console as a serial device and make `devkit::log` write to
-it with `write_text`.
+A driver implements `info` and `write`, which threads call one at a time. What
+it can do beyond that, it tells with `at_once`, `after_stop` and `reader`, which
+return itself as a `WriteAtOnce`, a `WriteAfterStop` or a `Read`, or `None` by
+default.
+
+Boards register the port of their console as a serial device, and give it to
+`devkit::console::start`.
 
 ## Display
 

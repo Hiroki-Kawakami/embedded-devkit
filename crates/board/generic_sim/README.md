@@ -10,4 +10,5 @@ crate.
 | `init_early` | for `entry!`, before the SoC: logs to the console |
 | `init` | for `entry!`, once the [device](../../devkit/docs/device.md) thread runs: moves the console to a serial device |
 
-The console is the standard output of the simulator.
+[The console](../../../docs/console.md) goes to the simulator, which prints it or
+shares it with others.

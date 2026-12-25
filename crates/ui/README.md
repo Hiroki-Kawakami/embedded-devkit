@@ -687,4 +687,6 @@ devkit test devkit_ui
 They cover everything up to the display list, not the presenter. For an
 application on hardware, `App::probe` gives a `Probe`, which other threads can
 use: `tree`, `tap` (as a finger would, refused when the node is covered), `invoke`
-(the handler directly), `idle` and `stats`.
+(the handler directly), `idle` and `stats`. Unless `console.format` is `text`, an
+application also adds the command `settle` to [the console](../../docs/console.md#commands),
+by which a script waits until nothing moves.

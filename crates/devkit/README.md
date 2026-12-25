@@ -201,28 +201,45 @@ devkit::info!("count {count}");
 ```
 
 ```
-INFO my_app: count 1
+   1.000708 INFO  my_app: count 1
 ```
 
 | | |
 |---|---|
-| `error!`, `warn!`, `info!`, `debug!`, `trace!` | log with the name of the module |
+| `error!`, `warn!`, `info!`, `debug!`, `trace!` | log with the time and the name of the module; the format is a literal |
 | `log::set_max_level` | drops what is less severe; `Info` by default |
-| `log::set_output` | where logs go; boards call it, and until then they are dropped |
-| `log::write` | outputs text as it is, whatever the level |
 
 The level is for the whole program, and is checked when something is logged. The
-code and text of all levels are in the program.
+code of all levels is in the program, but the text of the formats is only in its
+ELF file, from which the [host](../../docs/console.md#format) takes it. With
+`console.format = "text"`, the program has and formats all of it. Logs can come
+from any context, and go to the [console](#console).
 
-The output is called with the formatted arguments, and has to take all of them
-before it returns. It may send them later. Panics and faults are reported through
-it as well, when nothing else is meant to run any more, and what it took before
-has to come out first then. It can be called in any context, also while another
-core or an interrupted thread is using it. Only threads may wait for a lock, and
-after a panic, nothing may wait for one that another core keeps.
+## Console
 
-`log` uses nothing else of this crate, so that it works in all of those
-contexts; what an output needs, such as a lock, is its own.
+| | |
+|---|---|
+| `print!`, `println!`, `console::write` | the standard output |
+| `console::read`, `read_line` | wait for the standard input |
+| `console::command` | adds a command, which the host gives by its name |
+| `console::write_text` | text in no packet, for bootloaders and reports of a panic |
+| `console::start_early`, `start` | for boards: what logs and all of these go through |
+| `console::set_output` | the same for a bootloader, which only sends text |
+
+[Console](../../docs/console.md) describes what the host does with them, and the
+setting `console.format`.
+
+Until there is an output, everything is dropped. The output is called with bytes,
+which it takes as one piece before it returns, or not at all and returns false.
+It may send them later. Panics and faults are reported through it as well, when
+nothing else is meant to run any more, and what it took before has to come out
+first then. It can be called in any context, also while another core or an
+interrupted thread is using it. Only threads may wait for a lock, and after a
+panic, nothing may wait for one that another core keeps.
+
+What logs, `print!` and `write_text` go through uses nothing else of this crate
+but the time, so that it works in all of those contexts; what an output needs,
+such as a lock, is its own.
 
 ## Heap
 

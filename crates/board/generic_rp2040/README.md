@@ -21,23 +21,23 @@ RP2040 [extend](../../../docs/configuration.md) it and use its crate.
 ## Console
 
 - **`uart0`** is UART0 at 115200 baud, 8N1, TX on GP0 and RX on GP1. The grounds
-  have to be connected as well. Nothing is received on the console yet.
+  have to be connected as well.
 - **`usb`** is a CDC ACM serial port of the USB device, which `init` starts as
   [below](#usb). Logs from before, and panics, are not sent.
 - **`none`** starts nothing. An application can start the USB console itself,
   with a device of its own.
 
+What goes over it is that of [the console](../../../docs/console.md).
+
 With `uart0`, the bootloader starts the UART without owning it, and writes to it
 by polling, as the application does until `init`. That takes the UART, once what
 is in its FIFO is transmitted, and registers it as a serial device with a buffer
-of 1 KB, which the UART's interrupt empties on the core that set up the board. A
-line of about 70 characters took 94 µs to log, where transmitting it takes about
-6 ms. Threads wait while the buffer is full, and one at a time, so that their
-lines are not mixed.
+of 1 KB to the host and one of 256 bytes from it, which the UART's interrupt
+empties and fills on the core that set up the board. Threads wait while the
+buffer is full, and one at a time, so that their lines are not mixed.
 
-Interrupt handlers and code with interrupts off log, too, but do not wait: while
-the buffer is full, they move it to the UART themselves. Their text can come in
-the middle of a thread's line.
+Interrupt handlers and code with interrupts off log, too, but do not wait: what
+does not fit in the buffer is dropped.
 
 On a panic or a fault, what is in the buffer comes out first, then the report. If
 another core keeps the lock of the buffer, as one stuck in a critical section
@@ -61,14 +61,15 @@ let running = device.start(&usb_device::Config::default())?;
 USB controller, with pico-sdk's vendor and product IDs (`2e8a:000a`), which
 picotool looks for, and the strings "Raspberry Pi" and "RP2040".
 `usb::add_console(&mut device)` adds a CDC ACM function with a buffer of 1 KB
-to the host, and `usb::ResetInterface`, and logs to the CDC ACM from then on.
+to the host and one of 256 bytes from it, and `usb::ResetInterface`, and the CDC
+ACM is the console from then on.
 With `console = "usb"`, `init` does just that and starts the device; with
 `none`, an application does, with functions of its own, in `main`. Calling it
 with another console panics.
 
 The console's output is dropped while the host has not configured the device,
 and after waiting 50 ms for room while the host does not read, as when no
-program has the port open, until it reads again. Nothing is received on it.
+program has the port open, until it reads again.
 
 `ResetInterface` is pico-sdk's vendor interface that reboots the chip: into
 BOOTSEL mode, without the boot ROM's interfaces that the request's value sets,

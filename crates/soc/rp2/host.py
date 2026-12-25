@@ -159,11 +159,11 @@ class Rp2Soc(Soc):
                          f"verify_image {{{path}}} {address:#x} bin"]
         return commands
 
-    @flasher("swd")
+    @flasher("swd", uses_port=False)
     def flash_swd(self, elf):
         self.run_openocd("reset halt", *self.swd_write(self.contents))
 
-    @runner("swd")
+    @runner("swd", uses_port=False)
     def run_swd(self, elf):
         if self.boot_mode == "lrun":
             app = Elf(elf)

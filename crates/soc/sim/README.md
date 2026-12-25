@@ -6,7 +6,7 @@ cores with a PLIC and an ACLINT, and devices that only exist there.
 | | |
 |---|---|
 | `blitter` | transforms, blends and fills pictures, for [`media_engine`](../../media_engine/README.md) |
-| `console` | the output of the simulator, as a driver of serial devices |
+| `console` | the console of the simulator, as a driver of serial devices |
 | `flash` | the boot flash |
 | `interrupt` | interrupts of devices, through the PLIC |
 | `system` | ending the simulator, and starting the program again |

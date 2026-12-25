@@ -49,6 +49,7 @@ class Rp2350(host.Rp2Soc):
     # Both kinds of cores, as the chip runs either.
     openocd = OpenOcd("openocd-raspberrypi", "interface/cmsis-dap.cfg", "target/rp2350.cfg", speed=5000,
                       variables={"USE_CORE": "{cm0 cm1 rv0 rv1}"})
+    USB_ID = "2e8a:0009"
     WATCHDOG = 0x400d8000
     PSM_WDSEL = 0x40018008
     PSM_ALL_BUT_OSCILLATORS = 0x01fffff3

@@ -273,6 +273,13 @@ impl Touch {
         Subscription { subscriber, watch: Some(watch) }
     }
 
+    /// As if the driver had read `contacts`. On the thread of the drivers, where
+    /// callbacks run.
+    #[cfg(devkit_console_format = "packet")]
+    pub(crate) fn pretend(&self, contacts: &[Contact]) {
+        self.driver().samples().emit(contacts, Instant::now());
+    }
+
     /// The fingers of the latest sample, as many as `contacts` takes.
     pub fn contacts(&self, contacts: &mut [Contact]) -> usize {
         self.driver().samples().latest(contacts)

@@ -14,6 +14,7 @@ use devkit::platform::Platform;
 
 use crate::interrupt::{Interrupt, Source};
 use crate::regs::{ASSIST_DEBUG, INTPRI, PCR};
+use crate::rom;
 use crate::time::SYSTIMER;
 
 struct Esp32c6;
@@ -54,6 +55,14 @@ unsafe impl Platform for Esp32c6 {
 
     fn turn_off_interrupts() {
         interrupt::turn_off();
+    }
+
+    fn reset() -> ! {
+        interrupt::turn_off();
+        unsafe { rom::software_reset() };
+        loop {
+            core::hint::spin_loop();
+        }
     }
 
     fn hold_interrupts() -> usize {

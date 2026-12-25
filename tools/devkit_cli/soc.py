@@ -4,7 +4,7 @@ import importlib.util
 import shutil
 from dataclasses import dataclass
 
-from . import partitions
+from . import monitor, partitions
 from .error import Error
 from .image import Elf, app_image
 
@@ -17,29 +17,35 @@ class Content:
     data: bytes
 
 
-def runner(name, default=False, takes_args=False):
+def runner(name, default=False, takes_args=False, uses_port=True):
     """Marks the method that runs an application ELF as `devkit run --runner <name>`.
-    With `takes_args`, it finds what followed `--` in `self.args`."""
+    With `takes_args`, it finds what followed `--` in `self.args`. With
+    `uses_port`, nobody else has the serial port open meanwhile, and it is
+    `self.port`, or None if there is none."""
     def mark(method):
         method.runner = name
         method.default = default
         method.takes_args = takes_args
+        method.uses_port = uses_port
         return method
     return mark
 
 
-def flasher(name):
+def flasher(name, uses_port=True):
     """Marks the method that writes an application ELF to flash, without
-    starting it, as `devkit flash --runner <name>`."""
+    starting it, as `devkit flash --runner <name>`. For `uses_port`, see
+    `runner`."""
     def mark(method):
         method.flasher = name
+        method.uses_port = uses_port
         return method
     return mark
 
 
 class Soc:
-    """`build` sets `contents`, everything to store in the flash, and
-    `bootloader`, the path of its ELF."""
+    """Subclasses set `USB_ID`, `<vid>:<pid>` of the serial port of its boards
+    in hexadecimal. `build` sets `contents`, everything to store in the flash,
+    and `bootloader`, the path of its ELF."""
 
     def __init__(self, target, profile):
         self.target = target
@@ -48,6 +54,8 @@ class Soc:
         self.contents = []
         self.bootloader = None
         self.args = []
+        self.script = None
+        self.port = None
 
     @property
     def boot_mode(self):
@@ -69,14 +77,38 @@ class Soc:
             raise Error(f"no runner `{name}`; expected one of {', '.join(sorted(runners))}")
         return name
 
-    def execute(self, kind, name, elf, args):
-        methods = self.methods(kind)
+    def connection(self, port):
+        """The options of devkit-monitor that find the program, on the board at
+        the serial port `port` or the only one there is."""
+        return ["--port", port] if port else ["--usb", self.USB_ID]
+
+    def flash(self, name, elf, port):
+        """Writes the application to flash with the flasher `name`."""
+        methods = self.methods("flasher")
         if name not in methods:
             raise Error(f"runner `{name}` cannot write to flash")
-        if args and not getattr(methods[name], "takes_args", False):
+        with monitor.Lent(self.connection(port), not methods[name].uses_port) as lent:
+            self.port = lent.port or port
+            methods[name](self, elf)
+
+    def run(self, name, elf, args, port, script, plain):
+        """Starts the application with the runner `name`, and shows it or
+        carries out `script`. Returns the status."""
+        method = self.methods("runner")[name]
+        if args and not method.takes_args:
             raise Error(f"runner `{name}` takes no arguments")
         self.args = args
-        methods[name](self, elf)
+        self.script = script
+        return self.start(method, elf, port, monitor.command(self.connection(port), elf, script, plain))
+
+    def start(self, method, elf, port, show):
+        """Starts the application with `method`, and `show`, a command of
+        devkit-monitor, in time for all that the application sends."""
+        with monitor.Lent(self.connection(port), not method.uses_port) as lent:
+            self.port = lent.port or port
+            method(self, elf)
+            shown = monitor.start([*show, "--wait"])
+        return monitor.wait(shown)
 
     def build(self, elf):
         """Makes what `devkit build` leaves besides the application ELF:
