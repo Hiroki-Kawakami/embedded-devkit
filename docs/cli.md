@@ -125,52 +125,68 @@ runner may not be able to.
 
 ### Adding images and runners
 
-`soc.py` in the directory of the SoC's crate defines a subclass of
-`devkit_cli.soc.Soc` and assigns it to `SOC`:
+`host.py` in the directory of the SoC's crate has functions that the CLI finds
+by their names and marks:
 
 ```python
-class Example(Soc):
-    USB_ID = "1234:5678"
+from devkit_cli.host import flasher, runner
 
-    def bootloader_image(self, elf):
-        return ...
+USB_ID = "1234:5678"
 
-    def write_release(self, dir):
-        (dir / "flash.bin").write_bytes(...)
+def bootloader_image(resolved, elf):
+    return ...
 
-    @runner("usb", default=True)
-    def run_usb(self, elf):
-        self.flash_usb(elf)
-        ...
+def write_release(build):
+    (build.dir / "flash.bin").write_bytes(...)
 
-    @flasher("usb")
-    def flash_usb(self, elf):
-        for content in self.contents:
-            ...  # self.file(content) to content.offset
+@runner("usb", default=True)
+def run_usb(build, port):
+    flash_usb(build, port)
+    ...
+
+@flasher("usb")
+def flash_usb(build, port):
+    for content in build.contents:
+        ...  # build.file(content) to content.offset
 ```
 
-`Soc.build` makes the images before a runner is called. Each runner and flasher
-takes the path of the application's ELF. What differs between boot modes is part
-of the method, which has `self.boot_mode`, rather than a runner of its own. A
-runner without a `@flasher` of the same name cannot be used with `flash`. One
-marked with `takes_args=True` finds what followed `--` in `self.args`; for the
-others, it is an error.
-
-`USB_ID` is the vendor and product ID by which the serial port of a board is
-found. While a runner or flasher works, nobody else has the port open, and it is
-`self.port`, or `None` if there is none. One that does not use it is marked with
-`uses_port=False`, so that it stays open.
-
-| helper | |
+| | |
 |---|---|
-| `Soc.resolved` | the fields of the target, and `config`, the settings of each crate |
-| `Soc.contents` | everything to store in the flash, as `Content`s: a name, the offset in the flash and the data |
-| `Soc.data_contents()` | of those, the partition table and the images of data partitions |
-| `Soc.file(content)` | the file that has it, in `Soc.image_dir` |
-| `Soc.bootloader` | the path of the bootloader's ELF, the crate that the target's `bootloader.crate` names |
-| `Soc.bootloader_image(elf)` | to be implemented: makes the bootloader's image from its ELF |
-| `Soc.write_release(dir)` | to be implemented: writes `contents` to `dir` as one file |
-| `Soc.build(elf)` | makes all of these; a SoC without a bootloader has its own |
+| `bootloader_image(resolved, elf)` | returns the bootloader's image, from its ELF as an `image.Elf` |
+| `write_release(build)` | writes `build.contents` to `build.dir` as one file |
+| `make_images(build)` | instead of these two, for a SoC without a bootloader: writes all that its runners need |
+| `USB_ID` | the vendor and product ID by which the serial port of a board is found |
+| `PORT_VARIABLE` | an environment variable that names the port, if `--port` does not |
+| `CONSOLE = "socket"` | the program is in a simulator, which shares it over a socket; its runner returns the process |
+
+The images are made before a runner is called. What differs between boot modes is
+part of the function, which has `build.boot_mode`, rather than a runner of its
+own. A runner without a `@flasher` of the same name cannot be used with `flash`.
+One marked with `takes_args=True` gets what followed `--` as `args`, which is an
+error for the others, and `scripted`, whether a script follows.
+
+While a runner or flasher works, nobody else has the serial port open, and it is
+`port`, or `None` if there is none. One that does not use it is marked with
+`uses_port=False`; it gets none, and the port stays open.
+
+What is built does not change any more. `build` has:
+
+| | |
+|---|---|
+| `resolved` | the fields of the target, and `config`, the settings of each crate |
+| `elf`, `bootloader` | the paths of the ELFs of the application and of the bootloader, the crate that the target's `bootloader.crate` names |
+| `contents` | everything to store in the flash, as `Content`s: a name, the offset in the flash and the data |
+| `data` | of those, the partition table and the images of data partitions |
+| `file(content)` | the file that has it, in `dir` |
+| `dir`, `work` | the directories of the images, which each build starts anew, and of the target, which stays |
+
+What SoCs of a family share is in `devkit_cli.host`, in a module of the family,
+as `rp2` and `espressif`. It takes what differs between the chips, such as
+addresses, as a `Chip` that the SoC's `host.py` makes. Only `host.py` files use
+these modules. For all of them, there are:
+
+| | |
+|---|---|
 | `image.Elf` | the entry point and segments of an ELF file |
 | `openocd.OpenOcd` | runs OpenOCD commands, with the OpenOCD of a host tool |
 | `process.run` | runs a command, and turns a failure into an error message |

@@ -118,9 +118,10 @@ of licensed IPs, also of those that no driver uses yet.
 ## SoC families
 
 What SoCs of a family share beyond their peripherals is in the crate of the
-family, in `crates/soc/`, as `soc_esp` and `soc_rp2`: calls to the boot ROM, the boot flash,
-the bootloader, and the host code of their runners, which their `soc.py` loads.
-Its crate takes what differs as values from the SoC's crate, as a driver does.
+family, in `crates/soc/`, as `soc_esp` and `soc_rp2`: calls to the boot ROM, the
+boot flash and the bootloader. Its crate takes what differs as values from the
+SoC's crate, as a driver does. What their [runners](cli.md#adding-images-and-runners)
+share is in `tools/devkit_cli/host`.
 
 ## Devices
 
@@ -210,7 +211,8 @@ its own, in the directory `sim` of the real one, as `board_m5stack_tab5_sim`.
    `devkit.soc` with the [fields of the target](configuration.md#the-target)
    that the chip decides. The crate implements `Platform` and
    `__devkit_interrupt`, and the functions that its arch takes from it.
-2. Add `soc.py`, with a class of [runners](cli.md#adding-runners).
+2. Add `host.py`, with the functions that make its [images and run
+   them](cli.md#adding-images-and-runners).
 3. Add the bootloader as `crates/soc/<name>/boot`, a crate `soc_<name>_boot` of
    kind `bin` that implements `devkit_boot::Soc`, or use that of its family; the
    SoC's `bootloader.crate` names it. The SoC's crate has `init_bootloader()`,

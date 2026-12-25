@@ -30,7 +30,7 @@ class Memory:
         return self.origin + self.length
 
 
-@dataclass
+@dataclass(frozen=True)
 class Resolved:
     arch_name: str
     soc_name: str

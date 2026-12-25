@@ -7,21 +7,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from devkit_cli import soc
+from devkit_cli import host
 from devkit_cli.error import Error
-from devkit_cli.soc import Content, Soc, load_file
-
-SOCS = Path(__file__).parents[3] / "crates" / "soc"
-esp = load_file(SOCS / "esp" / "host.py", "esp_host")
-rp2 = load_file(SOCS / "rp2" / "host.py", "rp2_host")
+from devkit_cli.host import Content, Host, espressif, rp2
 
 
-class Example(Soc):
-    def bootloader_image(self, elf):
-        return b"boot"
+def write_release(build):
+    (build.dir / "all").write_bytes(b"".join(c.data for c in build.contents))
 
-    def write_release(self, dir):
-        (dir / "all").write_bytes(b"".join(c.data for c in self.contents))
+
+EXAMPLE = Host(SimpleNamespace(bootloader_image=lambda resolved, elf: b"boot", write_release=write_release))
 
 
 class Build(unittest.TestCase):
@@ -30,8 +25,9 @@ class Build(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.dir = Path(temporary.name)
         self.data = [Content("partitions", 0x3000, b"table"), Content("data/files", 0x8000, b"files")]
-        for name, value in {"Elf": str, "app_image": lambda elf, resolved: b"app"}.items():
-            patch = mock.patch.object(soc, name, value)
+        for name, value in {"Elf": str, "app_image": lambda elf, resolved: b"app",
+                            "data_contents": lambda resolved: tuple(self.data)}.items():
+            patch = mock.patch.object(host, name, value)
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -41,12 +37,8 @@ class Build(unittest.TestCase):
 
         resolved = SimpleNamespace(partition_table=memory(room), bootloader_flash=memory(0), app_flash=memory(0x4000),
                                    memory={"flash": memory(0)})
-        target = SimpleNamespace(resolved=resolved, image_dir=self.dir, build_bootloader=lambda: "boot.elf")
-        made = Example(target, profile)
-        made.data_contents = lambda: self.data
         with mock.patch("builtins.print"):
-            made.build("app.elf")
-        return made
+            return EXAMPLE.make_images(resolved, "app.elf", lambda: "boot.elf", self.dir / profile, self.dir)
 
     def files(self, profile="release"):
         dir = self.dir / profile
@@ -55,6 +47,7 @@ class Build(unittest.TestCase):
     def test_everything_in_the_flash_is_a_file(self):
         made = self.build()
         self.assertEqual([c.offset for c in made.contents], [0, 0x4000, 0x3000, 0x8000])
+        self.assertEqual(made.data, tuple(self.data))
         self.assertEqual(self.files(), {"bootloader.bin": b"boot", "app.bin": b"app", "partitions.bin": b"table",
                                         "data/files.bin": b"files", "all": b"bootapptablefiles"})
 
@@ -79,7 +72,7 @@ class Release(unittest.TestCase):
     def test_esp_fills_gaps_as_erased(self):
         with tempfile.TemporaryDirectory() as dir:
             contents = [Content("app", 6, b"app"), Content("bootloader", 2, b"bo")]
-            esp.EspSoc.write_release(SimpleNamespace(contents=contents), Path(dir))
+            espressif.write_release(SimpleNamespace(contents=contents, dir=Path(dir)))
             self.assertEqual((Path(dir) / "flash.bin").read_bytes(), b"\xff\xffbo\xff\xffapp")
 
     def test_uf2_has_whole_sectors_and_leaves_others(self):

@@ -6,7 +6,7 @@ not imitate a real SoC, and does not run the binaries for one.
 
 To the crates and the CLI, the virtual SoC is a SoC like any other:
 [`soc_sim`](../crates/soc/sim/README.md), with
-[boards](../crates/board/generic_sim/README.md) and a `soc.py`, whose runner starts
+[boards](../crates/board/generic_sim/README.md) and a `host.py`, whose runner starts
 the simulator rather than a tool that writes to a chip. An application runs in it
 once it has a target with such a board:
 

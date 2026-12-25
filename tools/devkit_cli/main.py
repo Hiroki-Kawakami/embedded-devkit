@@ -6,9 +6,9 @@ from . import monitor, rustproject, test
 from .args import arg, command, overview, parse
 from .context import Target
 from .error import Error
+from .host import load as load_host
 from .index import Index
 from .project import Project
-from .soc import load as load_soc
 
 PROJECT = "project (the nearest devkit.ncl of an app)"
 PROGRAM = "the program that runs on the board or in the simulator"
@@ -52,13 +52,13 @@ def switch(args):
 def build_target(args):
     project = Project.find(args.dir)
     target = Target(project, project.target(args.target))
-    elf = target.build_app(profile(args))
+    elf, resolved = target.build_app(profile(args))
     if project.switched() is None and not (project.root / "rust-project.json").exists():
         rustproject.write(target, profile(args))
-    soc = load_soc(target, profile(args))
-    soc.build(elf)
+    host = load_host(target)
+    made = host.make_images(resolved, elf, target.build_bootloader, target.image_dir / profile(args), target.dir)
     print(f"    finished {elf}", flush=True)
-    return soc, elf
+    return host, made
 
 
 @command(PROJECT, "build", TARGET, DEBUG)
@@ -77,23 +77,24 @@ def run(args):
     and show it as `monitor` does, or carry out a script and end"""
     if args.script and not Path(args.script).is_file():
         raise Error(f"there is no script {args.script}")
-    soc, elf = build_target(args)
-    return soc.run(soc.runner_name(args.runner or soc.resolved.runner), elf, args.rest, args.port, args.script,
-                   args.plain)
+    host, made = build_target(args)
+    runner = host.runner_name(args.runner or made.resolved.runner)
+    return host.run(runner, made, host.connection(made.work, args.port), args.rest, args.script, args.plain)
 
 
 @command(PROJECT, "flash", TARGET, RUNNER, PORT, DEBUG)
 def flash(args):
     """build, then write it to flash without starting it"""
-    soc, elf = build_target(args)
-    soc.flash(soc.runner_name(args.runner or soc.resolved.runner), elf, args.port)
+    host, made = build_target(args)
+    runner = host.runner_name(args.runner or made.resolved.runner)
+    host.flash(runner, made, host.connection(made.work, args.port))
     return 0
 
 
 def running(project, name, profile, port):
     """The options of devkit-monitor for the program that runs, and its ELF."""
     target = Target(project, project.target(name))
-    return load_soc(target, profile).connection(port), target.elf(profile)
+    return load_host(target).connection(target.dir, port).options, target.elf(profile)
 
 
 @command(PROGRAM, "monitor", TARGET, PORT, PLAIN, DEBUG)

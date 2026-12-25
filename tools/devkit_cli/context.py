@@ -2,6 +2,7 @@
 # bootloader.
 import os
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 from . import build, generate, resources
@@ -54,8 +55,6 @@ class Target:
         self.dir = project.work / name
         self.evaluation = evaluate(project.index, self.dir, project.app.name, name)
         self.resolved = resolve(self.evaluation, project.root)
-        # Without the images of resources, which `build_app` adds.
-        self.partitions = self.resolved.partitions
         self.rustc = toolchain(self.resolved.toolchain)["rustc"]
         self.image_dir = project.root / "target" / "image" / name
 
@@ -74,21 +73,23 @@ class Target:
         return Plan(self.evaluation, self.project.index, profile, out, source, self.resolved.triple,
                     self.resolved.custom_target, target_cfgs(self.resolved),
                     target_checks(self.project.index, self.resolved), [generated], self.project.work,
-                    app and bool(for_resources(self.partitions)))
+                    app and bool(for_resources(self.resolved.partitions)))
 
     def elf(self, profile):
         """Where `build_app` leaves the application."""
         return self.dir / profile / self.project.app.name
 
     def build_app(self, profile):
+        """The ELF of the application, and `resolved` with the images of
+        resources in its partitions."""
         generated = self.dir / "generated" / "app"
         generate.write_linker_files(generated, self.resolved, generate.app_memory(self.resolved),
                                     self.resolved.ram_groups)
         plan = self.plan(profile, generated)
         root = plan.unit(self.project.app.name)
-        self.resolved.partitions = resources.place(plan.resources.values(), self.partitions,
-                                                   self.dir / "resources.partition")
-        return build.build(self.rustc, root)
+        partitions = resources.place(plan.resources.values(), self.resolved.partitions,
+                                     self.dir / "resources.partition")
+        return build.build(self.rustc, root), replace(self.resolved, partitions=partitions)
 
     def lint(self, profile, crates, args):
         """Checks `crates` of the application or the bootloader with clippy."""

@@ -1,0 +1,73 @@
+# Flashing and running on the RP2040, over SWD (OpenOCD) or USB (picotool).
+import struct
+
+from devkit_cli.error import Error
+from devkit_cli.host import flasher, rp2, runner
+from devkit_cli.openocd import OpenOcd
+
+USB_ID = "2e8a:000a"
+UF2_FAMILY = 0xe48bff56
+WATCHDOG = 0x40058000
+
+CHIP = rp2.Chip(
+    openocd=OpenOcd("openocd-raspberrypi", "interface/cmsis-dap.cfg", "target/rp2040.cfg", speed=5000),
+    core0="rp2040.core0",
+    watchdog=WATCHDOG,
+    psm_wdsel=0x40010008,
+    psm_all_but_oscillators=0x1fffc,
+    wait_loop_stack=0x20042000,
+    trigger_watchdog=rp2.trigger_at_once(WATCHDOG),
+)
+
+# The boot ROM loads the first 256 bytes of the flash here: boot2 and its CRC.
+BOOT2_ADDRESS = 0x20041f00
+BOOT2_SIZE = 256
+
+
+def crc32(data):
+    """The boot ROM's checksum of boot2: CRC-32/MPEG-2, unlike zlib's neither
+    bit-reversed nor inverted."""
+    crc = 0xffffffff
+    for byte in data:
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = (crc << 1 ^ (0x04c11db7 if crc & 0x80000000 else 0)) & 0xffffffff
+    return crc
+
+
+def bootloader_image(resolved, elf):
+    boot2 = [s for s in elf.segments if s.address == BOOT2_ADDRESS]
+    program = [s for s in elf.segments if s.address != BOOT2_ADDRESS]
+    if len(boot2) != 1 or len(boot2[0].data) > BOOT2_SIZE - 4:
+        raise Error("the bootloader has no boot2, or one that is too large")
+    image = boot2[0].data.ljust(BOOT2_SIZE - 4, b"\0")
+    image += struct.pack("<I", crc32(image))
+
+    origin = resolved.bootloader_sram.origin
+    for segment in program:
+        image = image.ljust(BOOT2_SIZE + segment.address - origin, b"\0") + segment.data
+    return image
+
+
+def write_release(build):
+    rp2.write_release(build, UF2_FAMILY)
+
+
+@runner("usb", default=True)
+def run_usb(build, port):
+    rp2.run_usb(build)
+
+
+@flasher("usb")
+def flash_usb(build, port):
+    rp2.flash_usb(build)
+
+
+@runner("swd", uses_port=False)
+def run_swd(build):
+    rp2.run_swd(build, CHIP)
+
+
+@flasher("swd", uses_port=False)
+def flash_swd(build):
+    rp2.flash_swd(build, CHIP)

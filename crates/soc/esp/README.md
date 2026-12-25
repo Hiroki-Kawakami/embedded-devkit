@@ -1,7 +1,7 @@
 # soc_esp
 
 What Espressif's SoCs share beyond their peripherals: calls to the boot ROM, the
-boot flash, the bootloader and the runners. The crates of each SoC, such as
+boot flash and the bootloader. The crates of each SoC, such as
 [`soc_esp32c6`](../esp32c6/README.md), use it with the addresses of their boot
 ROM. Their peripherals are in
 [`driver_espressif`](../../driver/ip/espressif/README.md); see
@@ -12,7 +12,6 @@ ROM. Their peripherals are in
 | `rom` | `rom!`, which defines functions that call the boot ROM's at given addresses |
 | `flash` | the boot flash, read where the SoC maps it, and erased and written with the boot ROM's functions |
 | `boot` | [the bootloader](boot/README.md) |
-| `host.py` | the base of the `soc.py` of these SoCs: their image format and runners |
 
 ## Flash
 
@@ -45,10 +44,10 @@ does.
 
 ## Runners
 
-`host.py` is the base class of the `soc.py` of these SoCs, which set the name of
-the chip for esptool, its ID in the image, and the revisions the image runs on.
-It makes the image of the boot ROM's format from the segments of an ELF file,
-writes the flash with esptool, and runs programs:
+They are in `tools/devkit_cli/host/espressif.py`. The `host.py` of each SoC gives
+them a `Chip`: its name for esptool, its ID in the image, and the revisions the
+image runs on. They make the image of the boot ROM's format from the segments of
+an ELF file, write the flash with esptool, and run programs:
 
 - with `xip`, it writes the flash and resets the chip;
 - with `lrun`, it writes the partition table and the images of data partitions,

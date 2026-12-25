@@ -84,3 +84,45 @@ def start(args):
 def execute(args):
     """Runs `args`, and returns its status."""
     return wait(popen(args))
+
+
+class Port:
+    """To the program on the board at the serial port `path`, or at the only
+    one with the USB ID `usb_id`. Its `options` are those of devkit-monitor."""
+
+    def __init__(self, usb_id, path):
+        self.path = path
+        self.options = ["--port", path] if path else ["--usb", usb_id]
+
+    def lend(self, uses_port):
+        return Lent(self.options, not uses_port)
+
+    def flash(self, write, uses_port):
+        """Calls `write` with the port."""
+        with self.lend(uses_port) as lent:
+            write(lent.port or self.path)
+
+    def run(self, launch, uses_port, show):
+        """Calls `launch` with the port, and starts `show`, a command of
+        devkit-monitor, in time for all that the application sends. Returns the
+        status."""
+        with self.lend(uses_port) as lent:
+            launch(lent.port or self.path)
+            shown = start([*show, "--wait"])
+        return wait(shown)
+
+
+class Socket:
+    """To the program in the simulator, which shares it itself."""
+
+    def __init__(self, path):
+        self.options = ["--socket", path]
+
+    def run(self, launch, uses_port, show):
+        """Calls `launch`, which returns the process of the simulator, and runs
+        `show`, which starts the program once it is connected."""
+        simulator = launch(None)
+        try:
+            return execute([*show, "--start"])
+        finally:
+            wait(simulator)
