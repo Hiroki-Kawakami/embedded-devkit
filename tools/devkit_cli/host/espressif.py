@@ -6,8 +6,9 @@ from dataclasses import dataclass
 
 from .. import process
 from ..error import Error
-from ..image import Elf
+from ..image import Elf, Image
 from ..terminal import task
+from .loading import BOOTLOADER, loaded, not_loaded
 
 PORT_VARIABLE = "ESPTOOL_PORT"
 
@@ -35,7 +36,7 @@ class Chip:
     revisions: range
 
 
-def image(chip, resolved, segments, entry):
+def boot_rom_image(chip, resolved, segments, entry):
     """The image format of the boot ROM, of `segments`, which all have to be in
     RAM."""
     flash_size = resolved.memory["flash"].length
@@ -58,8 +59,13 @@ def image(chip, resolved, segments, entry):
     return bytes(made) + hashlib.sha256(made).digest()
 
 
-def bootloader_image(chip, resolved, elf):
-    return image(chip, resolved, elf.segments, elf.entry)
+def bootloader_image(chip, scope, builder, partition):
+    program = builder.program(partition["program"])
+
+    def make(place):
+        elf = program.read()
+        return boot_rom_image(chip, scope.target, elf.segments, elf.entry)
+    return Image(make=make)
 
 
 def write_release(build):
@@ -89,19 +95,22 @@ def flash(build, chip, port):
 
 
 def run(build, chip, port):
-    if build.boot_mode != "lrun":
+    programs = loaded(build)
+    if not programs:
         flash(build, chip, port)
         yield
         # Resets the chip at its end.
         with task("Starting", "Started", "the program"):
             esptool(chip, port, "chip-id", shows_progress=False)
         return
-    app = Elf(build.elf)
-    write_flash(build, chip, port, build.data, "--after", "no-reset")
-    bootloader = Elf(build.programs["bootloader"])
-    segments = bootloader.with_word("PRELOADED_ENTRY", app.entry) + app.segments
+    write_flash(build, chip, port, not_loaded(build, programs), "--after", "no-reset")
+    bootloader = Elf(build.programs[BOOTLOADER])
+    segments = bootloader.with_word("PRELOADED_ENTRY", Elf(build.elf).entry)
+    for program in programs:
+        if program != BOOTLOADER:
+            segments += Elf(build.programs[program]).segments
     path = build.dir / "ram.bin"
-    path.write_bytes(image(chip, build.resolved, segments, bootloader.entry))
+    path.write_bytes(boot_rom_image(chip, build.resolved, segments, bootloader.entry))
     config = build.dir / "esptool.cfg"
     config.write_text(KEEP_RUNNING_CONFIG)
     yield

@@ -1,8 +1,9 @@
 # Partitions
 
-The flash holds the bootloader, a table of partitions and the partitions. One of
-them is the application's, the others are data, such as storage, keys and values
-of [`devkit_nvs`](../crates/nvs/README.md) or [resources](resources.md).
+The flash holds the bootloader, a table of partitions and the partitions. They
+have [programs](configuration.md#programs), such as the application, or data, such
+as storage, keys and values of [`devkit_nvs`](../crates/nvs/README.md) or
+[resources](resources.md).
 
 ```
 start of the flash   the bootloader          layout.flash.bootloader of the SoC
@@ -12,7 +13,7 @@ end
 ```
 
 The partitions come after all that is in [`layout.flash`](configuration.md#layout),
-which has the table and all programs but the application. A SoC without a
+which has the table and the programs that are in no partition. A SoC without a
 bootloader only has the table before them.
 
 The table in the flash is what counts: the bootloader finds the application
@@ -46,24 +47,99 @@ of the flash after the bootloader.
 | key | |
 |---|---|
 | `name` | 1 to 16 bytes, unique (required) |
-| `type` | `app`, `data`, `nvs` for data in the format of `devkit_nvs`, or `resources` for the [resources](resources.md#in-a-partition) of the crates, which are in the application without it (required) |
+| `type` | what it holds: one of those below, or [one of the project's own](#types-of-your-own) (required) |
 | `offset` | from the start of the flash; by default right after the one before |
 | `size` | only the last one may leave it out, to take the rest of the flash |
-| `image` | for data and nvs partitions: a file to write there, from the directory of the `devkit.ncl` that sets it, or from that of the project with `$project/` at the start: `"$project/images/data.bin"` |
+| anything else | a parameter of the type |
 
-There is exactly one `app`, and at most one `resources`. Partitions are in the
-order of their offsets, and `partition_align` of the SoC aligns them by their
-type, `nvs` and `resources` as `data`. The offsets that are left out are rounded
-up to it. Sizes are multiples of the alignment of `data`, which is what the flash
-erases at once.
+| type | parameters | |
+|---|---|---|
+| `app` | `program`: which of the target's, by default `app` | a program that the bootloader can start, as an [application image](boot.md#application-image) |
+| `data` | `image`: a file to write there (optional) | data of any format |
+| `nvs` | as of `data` | data in the format of `devkit_nvs` |
+| `resources` | | the [resources](resources.md#in-a-partition) of the crates, which are in the programs without it; at most one |
+
+An `image` is found from the directory of the `devkit.ncl` that sets the
+partition, or from that of the project with `$project/` at the start:
+`"$project/images/data.bin"`.
+
+Partitions are in the order of their offsets, which `partition_align` aligns by
+the type, and in `"*"` for all types that it does not have:
+
+```nickel
+partition_align = { app = 0x10000, "*" = 0x1000 },
+```
+
+Offsets that are left out are rounded up to that. The SoC sets it, and others can
+add types. Sizes and the alignments of types are multiples of `"*"`, which is what
+the flash erases at once.
+
+## Several programs
+
+Each program of a target is stored once, in a partition or in `layout.flash`, and
+there can be several partitions of type `app`:
+
+```nickel
+programs.factory = { crate = "product_factory" },
+partitions = [
+  { name = "app", type = "app", size = 0x100000 },
+  { name = "factory", type = "app", program = "factory", size = 0x80000 },
+],
+```
+
+The bootloader starts the first of them in the table. `devkit run` and
+`devkit monitor` expect that one, and decode its logs.
+
+## Types of your own
+
+`<type>_image` in a [`host.py`](cli.md#adding-images-and-runners), such as one in
+the directory of the project, defines a type:
+
+```nickel
+{ name = "radio", type = "radio", program = "radio", version = 3, size = 0x20000 },
+```
+
+```python
+from devkit_cli.host import Image
+
+def radio_image(scope, builder, partition):
+    elf = builder.program(partition["program"])
+
+    def make(place):
+        return bytes([partition["version"]]) + b"".join(s.data for s in elf.read().segments)
+    return Image(kind=0x80, make=make)
+```
+
+`partition` is the entry of `devkit.ncl` as it is, and the function decides what
+its parameters mean, which it needs, and whether others are an error:
+`check_params` of `devkit_cli.partitions` makes them one. The functions are called
+before anything is built, for the programs of `layout.flash` and then for the
+partitions in their order. They tell the `builder` what to build:
+
+| | |
+|---|---|
+| `builder.program(name, offset=0)` | the program is stored here, and what of it runs in place is linked to `offset` in the partition and after. In `make`, `read()` of what it returns is the `image.Elf` |
+| `builder.resources()` | the [resources](resources.md) of the crates are made for a partition instead of being in the programs. Returns a `make` whose data they are |
+
+Each program and the resources can be in one place only. The function returns an
+`Image`:
+
+| field of `Image` | |
+|---|---|
+| `kind` | the number of the type in [the table](#the-table), 0x80 to 0xff, of which no other type is |
+| `make` | returns the data, once everything is built, from `place`, the address and size of the partition as a `Memory`. Without it, or if it returns `None`, the partition is left alone |
+
+`scope.path(partition["file"])` is the path that a parameter means, by the rules
+for `image`. `scope.target` has the fields of the target, and `config`, the
+settings of each crate.
 
 ## Writing them
 
-`devkit flash`, and `devkit run` when it writes the flash, write the bootloader,
-the table, the application and the images of the other partitions. With
-`lrun`, `devkit run` writes only the table and the images, then loads the
-application into SRAM. What partitions without an `image` hold is neither
-written nor erased.
+`devkit flash`, and `devkit run` when it starts the application from the flash,
+write the bootloader, the table and all partitions that have something to write.
+If the [boot mode](boot.md#boot-modes) has the runner load programs into RAM,
+`devkit run` writes all but those. What partitions without anything to write
+hold is neither written nor erased.
 
 ## In code
 
@@ -85,6 +161,15 @@ let data = kvs.map(0, 64)?;
 the heap. A damaged table is logged and gives no partitions. On the host there
 are none. `offset()` is from the start of the flash, whose address is
 `devkit_config::target::FLASH`.
+
+The kind of a type of the project's own is `Kind::Custom`, with its number, which
+is a constant of the name of the type:
+
+```rust
+use devkit_config::target::partition_kinds::RADIO;
+
+let radio = Partition::all().iter().find(|p| p.kind() == Kind::Custom(RADIO));
+```
 
 `read`, `write`, `erase` and `map` take offsets in the partition, and fail with
 `InvalidArgument` beyond it. They are those of the flash the SoC boots from, a
@@ -111,5 +196,5 @@ All numbers are little-endian:
 | 0 | the name in UTF-8, padded with zeros to 16 bytes |
 | 16 | the offset from the start of the flash |
 | 20 | the size |
-| 24 | the type: 0 for `app`, 1 for `data`, 2 for `nvs`, 3 for `resources` |
+| 24 | the type: 0 for `app`, 1 for `data`, 2 for `nvs`, 3 for `resources`, 0x80 and more for those of projects |
 | 25 | reserved, 0 |

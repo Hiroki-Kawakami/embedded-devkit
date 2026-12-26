@@ -12,7 +12,7 @@ fun devkit => devkit.soc {
   },
   boot_modes = {
     xip = { code = "flash", data = "sram" },
-    lrun = { code = "sram", data = "sram" },
+    lrun = { code = "sram", data = "sram", load = ["bootloader", "app"] },
   },
   boot_mode = "xip",
   programs = {
@@ -30,7 +30,7 @@ fun devkit => devkit.soc {
     },
     ram.bootloader = { memory = "sram", offset = 0x3c000, length = 0x6000 },
   },
-  partition_align = { app = 0x1000, data = 0x1000 },
+  partition_align = { "*" = 0x1000 },
   code_memory = { ram = "sram" },
   host = {
     usb_id = "2e8a:000a",

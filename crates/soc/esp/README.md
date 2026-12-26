@@ -50,10 +50,11 @@ image runs on. They make the image of the boot ROM's format from the segments of
 an ELF file, write the flash with esptool, and run programs:
 
 - with `xip`, it writes the flash and resets the chip;
-- with `lrun`, it writes the partition table and the images of data partitions,
-  then has the boot ROM's download mode load the bootloader and the application
-  into RAM, as one image whose entry point is the bootloader's, with the
-  application's in `PRELOADED_ENTRY` ([booting](../../../docs/boot.md#boot-modes)).
+- with `lrun`, and other modes that have `load`, it writes the partition table and
+  the images of what is not loaded, then has the boot ROM's download mode load the
+  bootloader and the other programs of `load` into RAM, as one image whose entry
+  point is the bootloader's, with the application's in `PRELOADED_ENTRY`
+  ([booting](../../../docs/boot.md#boot-modes)).
   A SoC can reject segments that the boot ROM cannot load there.
 
 The bootloader is this crate's for all of them.

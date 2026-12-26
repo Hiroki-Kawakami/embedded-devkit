@@ -97,6 +97,11 @@ Paths are relative to the `devkit.ncl` of the project. Each directory with a
 `devkit.ncl`, at any depth, is a crate, unless it is a `devkit.project`. All of
 them need names of their own, and only those that a build depends on are built.
 
+A board of the project's own is one of them, for hardware that nobody else has:
+`crates/my_board` with a crate `board_my_board`, whose `devkit.ncl` is a
+`devkit.board`, as [those of embedded-devkit](architecture.md#a-board). Targets
+select it with `board = "my_board"`.
+
 ## Settings
 
 A crate declares its settings in `options`, each as `<namespace>.<setting>`,
@@ -155,7 +160,7 @@ application set them like settings, in the same order.
 | `boot_modes`, `boot_mode` | the [boot modes](boot.md#boot-modes), and the one to build for |
 | `programs` | the [programs](#programs) that it consists of, by their names |
 | `layout` | [where they are](#layout), and the partition table |
-| `partition_align` | the alignment of partitions of the types `app` and `data` |
+| `partition_align` | the [alignment of partitions](partitions.md#in-devkitncl), by their type |
 | `partitions` | the [partitions](partitions.md) (optional) |
 | `code_memory` | the memories that [groups of code](code-placement.md) can go to |
 | `max_cores`, `cores` | the cores of the SoC, and those to run on |
@@ -172,19 +177,22 @@ for code and for data:
 ```nickel
 boot_modes = {
   xip = { code = "flash", data = "sram" },
-  lrun = { code = "sram", data = "sram" },
+  lrun = { code = "sram", data = "sram", load = ["bootloader", "app"] },
 },
 ```
 
-A board can add memories, and boot modes that use them. If a memory has to be
-initialized first, the crate of the layer that defines it does that.
+What else it has is up to the [runners](cli.md#adding-images-and-runners), as
+[`load`](boot.md#boot-modes) of those of the SoCs so far.
+
+A board or a project can add memories, and boot modes that use them. If a memory
+has to be initialized first, the crate of the layer that defines it does that.
 
 ### Programs
 
-A target consists of programs, which one build makes together. `app`, the
-application, is the one that starts as `boot_mode` says, and that is stored in
-the [partition](partitions.md) of type `app`. The SoC, its board, the app or a
-target can add others:
+A target consists of programs, which one build makes together. Every target has
+`app`, the application. The SoC, its board, the app or a target can add others,
+such as the bootloader, [further applications](partitions.md#several-programs) or
+programs for other cores:
 
 ```nickel
 programs = {
@@ -201,12 +209,15 @@ programs = {
 |---|---|
 | `crate` | a crate of kind `bin`, of which no other program is. For `app`, it is that of the project unless set; a `devkit.project` has none |
 
-| field of `app` only | |
+| field of those without a place in [`layout.ram`](#layout) | |
 |---|---|
 | `main_stack_size`, `interrupt_stack_size` | in bytes |
 | `code` | [where groups of code go](code-placement.md) |
 
-| field of the others only | |
+What others leave out of these is as `app` has it, each group of `code` on its
+own.
+
+| field of those besides `app` | |
 |---|---|
 | `profile` | `release` or `debug`, to always build it so (optional) |
 | `arch` | that of the core it runs on, if it is another than the target's. It need not be one of `archs` (optional) |
@@ -214,8 +225,8 @@ programs = {
 
 Programs without `arch` and `config` share the settings of the target, and the
 crates that are built with them. The others are evaluated and built on their own.
-What is stored of a program is up to a [function in
-`host.py`](cli.md#adding-images-and-runners).
+Each program is stored in one [partition](partitions.md) or in `layout.flash`, in
+the format of the type there.
 
 A project with several applications has a `devkit.project`, whose targets name
 the one to use, and each application in a directory of its own under `apps`:
@@ -256,8 +267,23 @@ layout = {
 
 | field | |
 |---|---|
-| `flash` | where each program but `app` is stored, and the [partition table](partitions.md), which has 4 KB. They must not overlap. The partitions come after them |
-| `ram` | the memory that each program but `app` is linked to and uses, for code, data and its stack. It has no heap |
+| `flash` | where the [partition table](partitions.md), which has 4 KB, and programs that are in no partition are stored. They must not overlap. The partitions come after them. The `type` of a program says which [`<type>_image`](cli.md#adding-images-and-runners) makes what is stored; without it, that is the name of the program |
+| `ram` | the memory that a program is linked to and uses, for code, data and its stack. It has no heap. All in `flash` need it. Programs that are not here use the memories of the boot mode, all of them, as `app` always does |
+
+Programs that run at the same time need RAM of their own. A target takes it from
+the memory of the others, and moves what is at its end, such as the bootloader:
+
+```nickel
+programs.radio = { crate = "product_radio" },
+memory = {
+  sram.length = 0x7e000,
+  radio_ram = { origin = 0x2007e000, length = 0x4000 },
+},
+layout.ram = {
+  radio = { memory = "radio_ram", offset = 0x0, length = 0x4000 },
+  bootloader.offset = 0x78000,
+},
+```
 
 ### The host
 
@@ -326,7 +352,7 @@ gets:
 | | |
 |---|---|
 | `devkit_config::<namespace>::<SETTING>` | each setting of the build: `devkit_config::soc::XOSC_HZ` |
-| `devkit_config::target` | `ARCH`, `SOC`, `BOARD`, `BOOT_MODE`, `CORES`; `FLASH`, `XIP` and `RAM`, which are address ranges; `memory`, with the range of each memory under its name: `target::memory::SRAM`; `layout`, with those of `layout`: `target::layout::flash::PARTITION_TABLE`, `target::layout::ram::BOOTLOADER`; and `programs::app`, with `MAIN_STACK_SIZE` and `INTERRUPT_STACK_SIZE` |
+| `devkit_config::target` | `ARCH`, `SOC`, `BOARD`, `BOOT_MODE`, `CORES`; `FLASH`, `XIP` and `RAM`, which are address ranges; `memory`, with the range of each memory under its name: `target::memory::SRAM`; `layout`, with those of `layout`: `target::layout::flash::PARTITION_TABLE`, `target::layout::ram::BOOTLOADER`; `partition_kinds`, with the kinds of [types of the project's own](partitions.md#in-code); and `programs::app`, with `MAIN_STACK_SIZE` and `INTERRUPT_STACK_SIZE` |
 
 Settings are `bool`, `u32` or `&str`. Tests on the host have no target, so no
 values of the target in `devkit_config::target`. Settings in the namespace

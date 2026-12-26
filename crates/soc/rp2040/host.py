@@ -2,7 +2,7 @@
 import struct
 
 from devkit_cli.error import Error
-from devkit_cli.host import flasher, rp2, runner
+from devkit_cli.host import Image, flasher, rp2, runner
 from devkit_cli.openocd import OpenOcd
 
 BOOT_ROM_USB_ID = rp2.RP2040_BOOTSEL_USB_ID
@@ -36,7 +36,12 @@ def crc32(data):
     return crc
 
 
-def bootloader_image(resolved, elf):
+def bootloader_image(scope, builder, partition):
+    elf = builder.program(partition["program"])
+    return Image(make=lambda place: boot_rom_image(scope.target, elf.read()))
+
+
+def boot_rom_image(resolved, elf):
     boot2 = [s for s in elf.segments if s.address == BOOT2_ADDRESS]
     program = [s for s in elf.segments if s.address != BOOT2_ADDRESS]
     if len(boot2) != 1 or len(boot2[0].data) > BOOT2_SIZE - 4:

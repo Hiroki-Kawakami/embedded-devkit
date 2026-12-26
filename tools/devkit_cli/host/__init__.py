@@ -1,6 +1,7 @@
-# What runs on the host for a target: how to make the images of an application,
-# and to flash and run it. The functions are in host.py in the directories of
-# the crates of the SoC and of the boards. See docs/cli.md.
+# What runs on the host for a target: how to make the images of its programs and
+# partitions, and to flash and run them. The functions are in images.py, and in
+# host.py in the directories of the crates of the SoC and of the boards, and of
+# the project. See docs/cli.md.
 import importlib.util
 import os
 import shutil
@@ -9,18 +10,46 @@ from pathlib import Path
 
 from .. import devices, monitor, openocd, partitions, usb
 from ..error import Error
-from ..image import Elf, app_image
-from ..target import APP, PARTITION_TABLE
+from ..image import Image
+from ..target import PARTITION_TABLE, PROGRAM_NAME
+from . import images
 
 FILE = "host.py"
+IN_PROJECT = "$project/"
+
+
+@dataclass(frozen=True)
+class Scope:
+    """What a `<type>_image` can use besides its partition."""
+    # What it is for, in errors.
+    where: str
+    # The fields of the target, and the settings of each crate in `config`.
+    target: object
+    # Of the devkit.ncl that has the partition, and of the project.
+    dir: Path
+    project: Path
+
+    def path(self, path):
+        """The path that `path` of the partition means: from the directory of its
+        devkit.ncl, or from that of the project after `$project/`."""
+        if not isinstance(path, str):
+            raise Error(f"{self.where}: `{path}` is not a path")
+        if path.startswith(IN_PROJECT):
+            return self.project / path.removeprefix(IN_PROJECT)
+        if path.startswith("$"):
+            raise Error(f"{self.where}: path `{path}`: only `{IN_PROJECT}` can be at its start")
+        return self.dir / path
 
 
 @dataclass(frozen=True)
 class Content:
-    """Data to store at `offset` in the flash."""
+    """Data to store at `offset` in the flash, where it has `room` bytes."""
     name: str
     offset: int
     data: bytes
+    room: int
+    # The names of those that it is made of.
+    programs: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -30,10 +59,8 @@ class Build:
     resolved: object
     # The ELF of each program, by its name.
     programs: dict
-    # Everything to store in the flash, and what of it the application reads:
-    # the partition table and the images of data partitions.
+    # Everything to store in the flash.
     contents: tuple
-    data: tuple
     # Of the images, made anew by each build.
     dir: Path
     # Of the target, kept.
@@ -41,12 +68,17 @@ class Build:
 
     @property
     def elf(self):
-        """That of the application."""
-        return self.programs[APP]
+        """That of the application that starts."""
+        return self.programs[self.resolved.app]
 
     @property
     def boot_mode(self):
         return self.resolved.boot_mode
+
+    @property
+    def boot(self):
+        """What the boot mode has besides `code` and `data`."""
+        return self.resolved.boot
 
     def file(self, content):
         """The file that has `content`."""
@@ -81,15 +113,6 @@ def flasher(name, selects_by=None):
     return mark
 
 
-def data_contents(resolved):
-    flash = resolved.memory["flash"]
-    return (
-        Content("partitions", resolved.layout.flash[PARTITION_TABLE].origin - flash.origin,
-                partitions.table(resolved.partitions)),
-        *(Content(f"data/{p.name}", p.offset, partitions.image(p)) for p in resolved.partitions if p.image),
-    )
-
-
 def check_options(name, function, flash_port, debugger):
     """That the runner `name` uses what the options name. What the target keeps
     to may be for its other runners."""
@@ -107,11 +130,11 @@ def marked(module, kind):
 
 
 class Host:
-    """The functions of the host.py files `modules`. Those of a later one take
-    the place of others of the same name."""
+    """The functions of images.py and of the host.py files `modules`. Those of a
+    later one take the place of others of the same name."""
 
     def __init__(self, modules):
-        self.modules = modules
+        self.modules = [images, *modules]
         self.runners = {f.runner: f for m in modules for f in marked(m, "runner")}
         self.flashers = {f.flasher: f for m in modules for f in marked(m, "flasher")}
 
@@ -178,36 +201,70 @@ class Host:
             }[target.resolved.console])
         return connection
 
+    def describe(self, scope, builder, partition):
+        """The `Image` of `partition`, an entry of devkit.ncl, or of a program of
+        layout.flash, which has a type as well."""
+        where, kind = f"{scope.where}: type `{partition['type']}`", partition["type"]
+        if not isinstance(kind, str) or not PROGRAM_NAME.fullmatch(kind):
+            raise Error(f"{where}; expected lowercase words and digits, with `_` in between")
+        function = self.find(f"{kind}_image")
+        if function is None:
+            raise Error(f"{where}: no {FILE} of the target or the project has `{kind}_image`")
+        image = function(scope, builder, partition)
+        if not isinstance(image, Image):
+            raise Error(f"{where}: `{kind}_image` did not return an Image")
+        return image
+
+    def describe_partition(self, scope, builder, partition):
+        """The same for `partition`, whose kind is checked."""
+        image = self.describe(scope, builder, partition)
+        first = 0 if hasattr(images, f"{partition['type']}_image") else partitions.FIRST_CUSTOM_KIND
+        if type(image.kind) is not int or not first <= image.kind <= 0xff:
+            raise Error(f"{scope.where}: type `{partition['type']}` has the kind `{image.kind}`; "
+                        f"expected one from {first:#x} to 0xff")
+        return image
+
     def make_images(self, resolved, programs, dir, work):
         """What `devkit build` leaves besides `programs`, the ELF of each."""
-        data = data_contents(resolved)
-        build = Build(resolved, programs, data, data, dir, work)
+        build = Build(resolved, programs, tuple(self.contents(resolved)), dir, work)
+        names = [content.name for content in build.contents]
+        for name in names:
+            if names.count(name) > 1:
+                raise Error(f"partition `{name}`: the image of something else has the name")
         if make := self.find("make_images"):
             make(build)
         else:
-            build = self.make_flash_images(build)
+            self.write_images(build)
         return build
 
-    def program_content(self, build, program):
-        """What is stored of `program`, as its function in host.py makes it."""
-        if program == APP:
-            image = app_image(Elf(build.elf), build.resolved)
-        else:
-            name = f"{program}_image"
-            make = self.find(name)
-            if make is None:
-                raise Error(f"program `{program}`: no {FILE} of the target has `{name}`")
-            image = make(build.resolved, Elf(build.programs[program]))
-        place = build.resolved.layout.flash[program]
-        if len(image) > place.length:
-            raise Error(f"the {program} image is {len(image):#x} bytes; it has {place.length:#x}")
-        return Content(program, place.origin - build.resolved.memory["flash"].origin, image)
+    def contents(self, resolved):
+        """Each `Content` of the flash: the programs outside of partitions, the
+        partition table and the partitions."""
+        flash = resolved.memory["flash"]
 
-    def make_flash_images(self, build):
-        build = replace(build, contents=(
-            *(self.program_content(build, name) for name in build.resolved.programs),
-            *build.data,
-        ))
+        def made(what, name, place, image, programs):
+            if image.make is None:
+                return
+            try:
+                data = image.make(place)
+            except OSError as e:
+                raise Error(f"{what}: {e}")
+            if data is None:
+                return
+            if len(data) > place.length:
+                raise Error(f"{what}: the image is {len(data):#x} bytes; it has {place.length:#x}")
+            yield Content(name, place.origin - flash.origin, data, place.length, tuple(programs))
+
+        for name, (image, programs) in resolved.images.items():
+            yield from made(f"program `{name}`", name, resolved.layout.flash[name], image, programs)
+        table = resolved.layout.flash[PARTITION_TABLE]
+        yield Content("partitions", table.origin - flash.origin, partitions.table(resolved.partitions), table.length)
+        for p in resolved.partitions:
+            place = replace(flash, origin=flash.origin + p.offset, length=p.size)
+            name = p.name if p.programs else f"data/{p.name}"
+            yield from made(f"partition `{p.name}`", name, place, p.image, p.programs)
+
+    def write_images(self, build):
         # Without files of partitions that the target no longer has.
         if build.dir.exists():
             shutil.rmtree(build.dir)
@@ -216,7 +273,6 @@ class Host:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content.data)
         self.find("write_release")(build)
-        return build
 
     def selection(self, function, build, connection, port, debugger):
         """The argument of `function` for the board. `debugger` is the one to
@@ -262,14 +318,14 @@ def load_file(path, name):
     return module
 
 
-def load(target):
-    """The host code of the soc of `target`, and of the boards that have some,
-    in the order of their layers."""
-    soc = f"soc_{target.resolved.soc_name}"
-    path = target.project.index.get(soc).dir / FILE
+def load(project, evaluation):
+    """The host code of the soc of a target of `project`, of its boards and of
+    the project, of those that have some, in the order of their layers."""
+    soc = f"soc_{evaluation.target['soc']}"
+    path = project.index.get(soc).dir / FILE
     if not path.is_file():
         raise Error(f"{soc} has no images or runners ({path} not found)")
-    layers = target.evaluation.layers
+    layers = evaluation.layers
     boards = sorted((name for name in layers if layers[name]["layer"] == "board"), key=lambda n: layers[n]["rank"])
-    files = {name: target.project.index.get(name).dir / FILE for name in [soc, *boards]}
-    return Host([load_file(path, f"devkit_host_{name}") for name, path in files.items() if path.is_file()])
+    dirs = {**{name: project.index.get(name).dir for name in [soc, *boards]}, "project": project.root}
+    return Host([load_file(dir / FILE, f"devkit_host_{name}") for name, dir in dirs.items() if (dir / FILE).is_file()])

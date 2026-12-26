@@ -5,8 +5,8 @@ from devkit_cli.host.espressif import PORT_VARIABLE, write_release
 CHIP = espressif.Chip("esp32c6", id=0x000d, revisions=range(0, 0x10000))
 
 
-def bootloader_image(resolved, elf):
-    return espressif.bootloader_image(CHIP, resolved, elf)
+def bootloader_image(scope, builder, partition):
+    return espressif.bootloader_image(CHIP, scope, builder, partition)
 
 
 @runner("usb", default=True, selects_by="path")

@@ -62,7 +62,7 @@ pub fn init() {
     devkit::random::set_source(modem::fill_random);
     // The boot ROM's loader starts it without the bootloader, which sets up the
     // flash.
-    #[cfg(devkit_boot_mode = "lrun")]
+    #[cfg(esp32c6_sets_up_flash)]
     unsafe {
         flash::attach();
         if !flash::map(devkit_config::target::FLASH.len()) {

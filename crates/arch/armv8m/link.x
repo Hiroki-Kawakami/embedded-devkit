@@ -91,4 +91,4 @@ SECTIONS
 
 /* VTOR takes a table aligned to its size, rounded up to a power of two. */
 ASSERT(SIZEOF(.vector_table) <= 512, "the vector table is larger than its alignment");
-ASSERT(_heap_start + _min_heap_size <= _heap_end, "no RAM is left for the heap: use less, or reduce main_stack_size or interrupt_stack_size of programs.app");
+ASSERT(_heap_start + _min_heap_size <= _heap_end, "no RAM is left for the heap: use less, or reduce main_stack_size or interrupt_stack_size of the program");

@@ -5,6 +5,7 @@ let REPLACE = "devkit:replace" in
 let OPTION = "devkit:option" in
 let VIEW = "devkit:view" in
 let LAYER = "devkit:layer" in
+let SET_BY = "devkit:set_by" in
 
 let has = fun key value => std.is_record value && std.record.has_field key value in
 let get_or = fun key fallback record => if std.record.has_field key record then record."%{key}" else fallback in
@@ -159,15 +160,10 @@ let cfg_value = fun name given =>
     std.fail_with "rustc.cfg.%{name}: expected a bool, an option of devkit.options, or { value, values }"
 in
 
-# `body` of `crate`, where the images of partitions say who set them, as the
-# merge does not keep it.
-let mark_images = fun crate body =>
-  let mark = fun entry =>
-    if std.is_record entry && std.record.has_field "image" entry && std.is_string entry.image then
-      std.record.update "image" { from = crate, path = entry.image } entry
-    else
-      entry
-  in
+# `body` of `crate`, where the partitions say who set them, as the merge does
+# not keep it.
+let mark_partitions = fun crate body =>
+  let mark = fun entry => if std.is_record entry then entry & { "%{SET_BY}" = crate } else entry in
   let rec mark_all = fun value =>
     if has FIXED value then
       { "%{FIXED}" = mark_all value."%{FIXED}" }
@@ -289,7 +285,7 @@ let functions = library in
         in
         {
           config = config_set,
-          target = mark_images crate (drop ((if implicit then META else []) @ OWN @ ["config"]) body),
+          target = mark_partitions crate (drop ((if implicit then META else []) @ OWN @ ["config"]) body),
           crates = { "%{crate}" = drop ["dependencies"] own & { dependencies = deps } },
         }
       in

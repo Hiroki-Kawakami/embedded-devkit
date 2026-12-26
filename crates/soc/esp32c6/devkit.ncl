@@ -16,7 +16,7 @@ fun devkit => devkit.soc {
   },
   boot_modes = {
     xip = { code = "flash", data = "sram" },
-    lrun = { code = "sram", data = "sram" },
+    lrun = { code = "sram", data = "sram", load = ["bootloader", "app"] },
   },
   boot_mode = "xip",
   programs = {
@@ -34,7 +34,7 @@ fun devkit => devkit.soc {
     },
     ram.bootloader = { memory = "sram", offset = 0x66d08, length = 0x4000 },
   },
-  partition_align = { app = 0x10000, data = 0x1000 },
+  partition_align = { app = 0x10000, "*" = 0x1000 },
   code_memory = { ram = "sram" },
   host.usb_id = "303a:1001",
 
@@ -43,7 +43,10 @@ fun devkit => devkit.soc {
     cpu_clock_hz = devkit.choice [80000000, 160000000] { default = 160000000 },
     wireless = devkit.bool { default = false },
   },
-  rustc.cfg.esp32c6_wireless = devkit.config.soc.wireless,
+  rustc.cfg = {
+    esp32c6_wireless = devkit.config.soc.wireless,
+    esp32c6_sets_up_flash = std.record.has_field "load" devkit.target.boot_modes."%{devkit.target.boot_mode}",
+  },
   config.espressif = {
     gpio = devkit.fixed "v1",
     ledc = devkit.fixed "v1",

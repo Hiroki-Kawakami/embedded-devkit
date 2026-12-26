@@ -1,6 +1,8 @@
-# ELF files, and the application image the bootloader starts: a header (the
-# `Header` of crates/boot), then the segments of the ELF.
+# ELF files, what a host.py says about the images that it makes, and the image
+# that devkit_boot loads: a header (the `Header` of crates/boot), then the
+# segments of the ELF.
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -79,9 +81,19 @@ class Elf:
         return segments
 
 
-def app_image(elf, resolved):
-    """The image of the application `elf`, to store in its partition."""
-    flash, bootloader = resolved.layout.flash["app"], resolved.layout.ram["bootloader"]
+@dataclass(frozen=True)
+class Image:
+    """What a `<type>_image` of a host.py returns, before anything is built."""
+    # In the partition table. None for what is in layout.flash.
+    kind: int | None = None
+    # Returns the data once everything is built, from its place as a `Memory`.
+    # Without it, or if it returns None, the partition is left alone.
+    make: Callable | None = None
+
+
+def boot_image(elf, flash, resolved):
+    """The image of the application `elf`, to store at `flash`."""
+    bootloader = resolved.layout.ram["bootloader"]
     if len(elf.segments) > MAX_SEGMENTS:
         raise Error(f"the application has {len(elf.segments)} segments; the image holds {MAX_SEGMENTS}")
 

@@ -1,16 +1,15 @@
 # The resources of crates: how devkit-resgen makes them from the definition that a
-# crate names in `resources`, and their place in their partition. See
+# crate names in `resources`, and what a partition holds of them. See
 # docs/resources.md.
 import json
 import subprocess
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import lock
 from .build import Step
 from .error import Error
 from .index import devkit_src
-from .partitions import for_resources
 from .process import tool
 
 # Where devkit-resgen puts what the generated crate includes.
@@ -65,16 +64,8 @@ def plan(crate, dir, definition, work, apart):
     return Resources(crate, source, [*made["crates"], "devkit"], [*entries, partition], image)
 
 
-def place(made, partitions, path):
-    """`partitions` with what is for that of type `resources` of `made`, the
-    resources of a build, which goes to `path`: the image of each crate, one
-    after the other."""
+def join(made):
+    """What of `made`, the resources of a build, is for a partition: the image of
+    each crate, one after the other. None if there are none."""
     images = [r.image.read_bytes() for r in made if r.image is not None]
-    if not images:
-        return partitions
-    [partition] = for_resources(partitions)
-    data = b"".join(images)
-    if len(data) > partition.size:
-        raise Error(f"partition `{partition.name}`: the resources are {len(data):#x} bytes; it has {partition.size:#x}")
-    path.write_bytes(data)
-    return [replace(p, image=path) if p is partition else p for p in partitions]
+    return b"".join(images) if images else None

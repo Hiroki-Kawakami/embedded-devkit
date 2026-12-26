@@ -2,10 +2,9 @@
 # the linker script of the arch includes, and the source of `devkit_config`.
 import json
 import re
-from dataclasses import replace
 
 from .error import Error
-from .image import HEADER_SIZE
+from .partitions import custom_kinds
 from .target import APP, PARTITION_TABLE, section_group
 
 # What the kernel needs besides the interrupt stacks of the other cores, and
@@ -17,18 +16,14 @@ def program_memory(resolved, program):
     """The memories for code, data and code in RAM that `program` is linked to,
     the sizes of its main stack, its interrupt stack and the smallest heap it can
     have, and its other places for code."""
-    if program.name != APP:
+    if ram := resolved.layout.ram.get(program.name):
         # It has no heap, and only one stack, which takes what is left.
-        ram = resolved.layout.ram[program.name]
-        return ram, ram, ram, 0, 0, 0, []
-    code = resolved.code
-    if code.xip:
-        flash = resolved.layout.flash[APP]
-        code = replace(flash, origin=flash.origin + HEADER_SIZE, length=flash.length - HEADER_SIZE)
+        return ram, ram, ram, 0, 0, 0, ()
+    code = resolved.stored[program.name] if resolved.code.xip else resolved.code
     interrupt_stack = program.interrupt_stack_size
     heap = MIN_HEAP + (resolved.cores - 1) * interrupt_stack
     return (code, resolved.data, resolved.ram_code, program.main_stack_size, interrupt_stack, heap,
-            resolved.places)
+            program.places)
 
 
 def region(memory):
@@ -97,7 +92,7 @@ def write_if_changed(path, text):
 def write_linker_files(dir, resolved, program):
     *memories, places = program_memory(resolved, program)
     write_if_changed(dir / "memory.x", memory_x(*memories, places, resolved.layout.flash[PARTITION_TABLE].origin))
-    write_if_changed(dir / "code.x", code_x(resolved.ram_groups if program.name == APP else []))
+    write_if_changed(dir / "code.x", code_x(program.ram_groups))
     write_if_changed(dir / "places.x", places_x(places))
     write_if_changed(dir / "copy.x", copy_x(places))
 
@@ -159,11 +154,18 @@ def target_module(resolved, settings):
         "",
         "    /// Of the programs besides the application, by their names.",
         "    pub mod layout {",
-        *places("flash", "Where they and the partition table are stored.",
-                {name: m for name, m in resolved.layout.flash.items() if name != APP}),
+        *places("flash", "Where they and the partition table are stored.", resolved.layout.flash),
         *places("ram", "What they use while they run.", resolved.layout.ram),
         "    }",
     ]
+    if kinds := custom_kinds(resolved.partitions):
+        lines += [
+            "",
+            "    /// Of the types of partitions that host.py files define.",
+            "    pub mod partition_kinds {",
+            *(f"        pub const {type.upper()}: u8 = {kind:#x};" for type, kind in kinds.items()),
+            "    }",
+        ]
     names = {m.group(1).upper() for line in lines if (m := re.match(r"    pub (?:const|mod) (\w+)", line))}
     for key in settings:
         if key.upper() in names:

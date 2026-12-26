@@ -19,7 +19,7 @@ fun devkit => devkit.soc {
     code = { kernel = "ram" },
   },
   layout.flash.partition_table = { offset = 0x0 },
-  partition_align = { app = 0x1000, data = 0x1000 },
+  partition_align = { "*" = 0x1000 },
   code_memory = { ram = "sram" },
   host.console = "socket",
 

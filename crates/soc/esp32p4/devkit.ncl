@@ -14,7 +14,7 @@ fun devkit => devkit.soc {
   },
   boot_modes = {
     xip = { code = "flash", data = "sram" },
-    lrun = { code = "sram", data = "sram" },
+    lrun = { code = "sram", data = "sram", load = ["bootloader", "app"] },
   },
   boot_mode = "xip",
   programs = {
@@ -32,7 +32,7 @@ fun devkit => devkit.soc {
     },
     ram.bootloader = { memory = "sram_low", offset = 0x0, length = 0x10000 },
   },
-  partition_align = { app = 0x10000, data = 0x1000 },
+  partition_align = { app = 0x10000, "*" = 0x1000 },
   code_memory = { ram = "sram", tcm = "tcm" },
   host.usb_id = "303a:1001",
 
@@ -56,5 +56,6 @@ fun devkit => devkit.soc {
   rustc.cfg = {
     esp32p4_revision = devkit.options.soc.revision,
     esp32p4_psram_type = devkit.options.soc.psram_type,
+    esp32p4_sets_up_flash = std.record.has_field "load" devkit.target.boot_modes."%{devkit.target.boot_mode}",
   },
 }

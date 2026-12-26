@@ -106,9 +106,10 @@ written.
    name is only set for targets without an operating system, as hosts may have
    other rules for it.
 2. The CLI writes `code.x`, with a pattern such as `*(.code.kernel.*)` for each
-   group in RAM, `ram` among them. It is empty for `lrun` and for bootloaders,
-   which are in RAM anyway. For the other places, `places.x` has an output
-   section each, `.<place>_code`, with the patterns of its groups.
+   group in RAM, `ram` among them. It is empty for `lrun` and for programs of
+   `layout.ram`, such as bootloaders, which are in RAM anyway. For the other
+   places, `places.x` has an output section each, `.<place>_code`, with the
+   patterns of its groups.
 3. The arch's `link.x` puts these into `.ram_code` and the other sections,
    stored with the code. The rule for `.text` comes after them and takes the
    other `.code.*` sections.

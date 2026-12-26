@@ -9,6 +9,7 @@ import devkit_cli.evaluate
 from devkit_cli import nickel
 from devkit_cli.error import Error
 from devkit_cli.index import Crate, Index
+from devkit_cli.partitions import SET_BY
 
 SOC = """fun devkit => devkit.soc {
   name = "soc_s",
@@ -175,29 +176,19 @@ class Evaluate(unittest.TestCase):
             with mock.patch.object(Crate, "file", property(lambda c: Path(dir) / c.name / "devkit.ncl")):
                 return devkit_cli.evaluate.evaluate(Index(crates), Path(dir), root, "t", program=program)
 
-    def images(self, main, project="", target=""):
+    def partitions(self, main, project="", target=""):
         files = {**FILES, "main": f'fun devkit => devkit.app {{ name = "main", {main} }}',
                  "devkit.project": f'fun devkit => devkit.project {{ programs.app.crate = "main", {project} '
                                    f'targets.t = {{ board = "b", {target} }} }}'}
-        found = self.from_files(files, "devkit.project")
-        return [str(p["image"]) for p in found.target["partitions"] if "image" in p]
+        return self.from_files(files, "devkit.project").target["partitions"]
 
-    def test_images_are_found_from_the_file_that_sets_them(self):
-        def partitions(*images):
-            return "[" + ", ".join(f'{{ name = "p", image = "{i}" }}' for i in images) + "]"
-
-        main = "partitions = " + partitions("a.bin", "$project/b.bin", "/c.bin")
-        found = self.images(main, f"partitions = {partitions('d.bin')},", f"partitions = {partitions('e.bin')}")
-        self.assertEqual(found, ["/devkit.project/d.bin", "/main/a.bin", "/devkit.project/b.bin", "/c.bin",
-                                 "/devkit.project/e.bin"])
-        self.assertEqual(self.images(main, target=f"partitions = devkit.replace {partitions('e.bin')}"),
-                         ["/devkit.project/e.bin"])
-        self.assertEqual(self.images('partitions = [{ name = "p" }]'), [])
-        for image in ("$main/a.bin", "$project"):
-            with self.subTest(image), self.assertRaisesRegex(Error, "partition `p`: image .*: only `.project/` can be"):
-                self.images("partitions = " + partitions(image))
-        with self.assertRaisesRegex(Error, "partition `p`: image is `1`; expected a path"):
-            self.images('partitions = [{ name = "p", image = 1 }]')
+    def test_partitions_name_the_file_that_sets_them(self):
+        found = self.partitions('partitions = [{ name = "a", x = { y = 1 } }, { name = "b" }],',
+                                'partitions = [{ name = "c" }],', 'partitions = [{ name = "d" }]')
+        self.assertEqual(found, [{"name": "c", SET_BY: "devkit.project"}, {"name": "a", "x": {"y": 1}, SET_BY: "main"},
+                                 {"name": "b", SET_BY: "main"}, {"name": "d", SET_BY: "devkit.project"}])
+        found = self.partitions('partitions = [{ name = "a" }]', target='partitions = devkit.replace [{ name = "d" }]')
+        self.assertEqual(found, [{"name": "d", SET_BY: "devkit.project"}])
 
     def test_the_crates_of_a_program_are_found_from_the_root(self):
         soc = SOC.replace("has =", 'programs.radio = { crate = "radio", arch = "a2" }, has =')

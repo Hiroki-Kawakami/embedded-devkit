@@ -1,13 +1,19 @@
 # Running on the host, in the simulator.
 import subprocess
+from dataclasses import replace
 
-from devkit_cli import monitor, partitions, process
+from devkit_cli import monitor, process
 from devkit_cli.error import Error
-from devkit_cli.host import runner
+from devkit_cli.host import images, runner
 
 
 def app(build):
     return build.dir / "app.sim"
+
+
+def app_image(scope, builder, partition):
+    """Nothing is stored: the simulator starts the ELF of the application."""
+    return replace(images.app_image(scope, builder, partition), make=None)
 
 
 def make_images(build):
@@ -23,10 +29,8 @@ def make_images(build):
              f"flash {flash.origin:#x} {flash.length:#x}"]
     data = []
     for content in build.contents:
-        kind, room = "table", partitions.TABLE_SIZE
-        if content.name != "partitions":
-            kind, room = "data", next(p.size for p in r.partitions if p.offset == content.offset)
-        lines.append(f"{kind} {content.offset:#x} {room:#x} {len(content.data)}")
+        kind = "table" if content.name == "partitions" else "data"
+        lines.append(f"{kind} {content.offset:#x} {content.room:#x} {len(content.data)}")
         data.append(content.data)
     data.append(build.elf.read_bytes())
     lines.append(f"elf {len(data[-1])}")

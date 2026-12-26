@@ -78,7 +78,7 @@ pub fn init() {
     platform::init_heap();
     rng::init();
     // The boot ROM's loader starts the bootloader without setting up the flash.
-    #[cfg(devkit_boot_mode = "lrun")]
+    #[cfg(esp32p4_sets_up_flash)]
     unsafe {
         flash::attach();
         flash::speed_up();

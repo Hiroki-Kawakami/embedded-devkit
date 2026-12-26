@@ -1,7 +1,7 @@
 # Flashing and running on the RP2350, over SWD (OpenOCD) or USB (picotool).
 import struct
 
-from devkit_cli.host import flasher, rp2, runner
+from devkit_cli.host import Image, flasher, rp2, runner
 from devkit_cli.openocd import OpenOcd
 
 BOOT_ROM_USB_ID = rp2.RP2350_BOOTSEL_USB_ID
@@ -97,7 +97,12 @@ def words(*values):
     return struct.pack(f"<{len(values)}I", *values)
 
 
-def bootloader_image(resolved, elf):
+def bootloader_image(scope, builder, partition):
+    elf = builder.program(partition["program"])
+    return Image(make=lambda place: boot_rom_image(scope.target, elf.read()))
+
+
+def boot_rom_image(resolved, elf):
     arch, origin = resolved.arch_name, resolved.layout.ram["bootloader"].origin
     payload = b""
     for segment in elf.segments:

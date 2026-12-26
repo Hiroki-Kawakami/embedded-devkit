@@ -1,6 +1,6 @@
 # The fields of a target that the CLI reads, from an evaluation, checked.
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import partitions
 from .error import Error, check_keys
@@ -13,9 +13,11 @@ FIELDS = {
 }
 REQUIRED = FIELDS - {"custom_target", "has", "runner", "partitions"}
 
-# The program that starts as the boot mode says, from the partition of the same
-# type.
+# The program that every target has, and that starts unless a partition of the
+# same type has another.
 APP = "app"
+# What is only for programs that use the memories of the boot mode.
+OF_BOOT_MODE = {"main_stack_size", "interrupt_stack_size", "code"}
 PARTITION_TABLE = "partition_table"
 PROGRAM_NAME = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
 
@@ -47,18 +49,26 @@ class Program:
     profile: str | None = None
     # Whether it has an arch or settings of its own.
     apart: bool = False
-    # Of the application only.
+    # None for those with a place in `Layout.ram`, as the next.
     main_stack_size: int | None = None
     interrupt_stack_size: int | None = None
+    # The groups of its code that are copied from flash to `ram_code`.
+    ram_groups: tuple = ()
+    # The other places of `code_memory` that have groups: (name, memory,
+    # groups).
+    places: tuple = ()
 
 
 @dataclass(frozen=True)
 class Layout:
-    # Where each program and the partition table are stored.
+    # Where the partition table is stored, and the programs that are in no
+    # partition.
     flash: dict
-    # What each program uses while it runs, but for the application, whose boot
-    # mode says it.
+    # What each program uses while it runs, but for those that use the memories
+    # of the boot mode.
     ram: dict
+    # By which `<type>_image` each program of `flash` is made.
+    types: dict
 
 
 @dataclass(frozen=True)
@@ -84,21 +94,17 @@ class Resolved:
     # Each `Program`, by its name.
     programs: dict
     layout: Layout
-    partitions: list
+    # The alignments of partitions, by type.
+    partition_align: dict
     boot_mode: str
     boot_modes: list
-    # The memories of the boot mode.
+    # The memories of the boot mode, and what else it has, for runners.
     code: Memory
     data: Memory
+    boot: dict
     max_cores: int
     cores: int
-    # The groups of the application's code that are copied from flash to
-    # `ram_code`.
     ram_code: Memory
-    ram_groups: list
-    # The other places of `code_memory` that have groups: (name, memory,
-    # groups).
-    places: list
     # The settings of each crate.
     config: dict
     # Where the host finds the console, what the serial port of the board may
@@ -106,6 +112,13 @@ class Resolved:
     console: str
     usb_ids: tuple
     debugger: Debugger | None
+    # As `partitions.place` completes it: the partitions, the `Image` and the
+    # programs for each program of `layout.flash`, where what of each program runs
+    # in place is stored, and the program that starts.
+    partitions: list = field(default_factory=list)
+    images: dict = field(default_factory=dict)
+    stored: dict = field(default_factory=dict)
+    app: str = APP
 
 
 def integer(where, value, low, high=None):
@@ -115,17 +128,26 @@ def integer(where, value, low, high=None):
     return value
 
 
-def resolve_code(table, allowed):
-    """Where each group of code goes. Applications have their own groups, so
-    there is no list to check against."""
+def resolve_code(program, table, memories, xip):
+    """The `ram_groups` and `places` of `program`, whose `code` is `table`.
+    `memories` are those of `code_memory`, and with `xip` the other code runs in
+    place. Applications have their own groups, so there is no list to check
+    against."""
     for name, place in table.items():
         if not CODE_GROUP.fullmatch(name):
-            raise Error(f"code `{name}`: expected lowercase words and digits, with `_` in between")
+            raise Error(f"{program}: code `{name}`: expected lowercase words and digits, with `_` in between")
         if name in RESERVED_CODE_GROUPS:
-            raise Error(f"code `{name}`: the name is reserved")
-        if place not in allowed:
-            raise Error(f"code `{name}` is `{place}`; expected one of {', '.join(allowed)}")
-    return table
+            raise Error(f"{program}: code `{name}`: the name is reserved")
+        if place not in (NORMAL, *memories):
+            raise Error(f"{program}: code `{name}` is `{place}`; expected one of {', '.join([NORMAL, *memories])}")
+
+    def groups(place):
+        return sorted(n for n, p in table.items() if p == place)
+
+    # Without `xip`, all code is in RAM anyway.
+    ram_groups = ("ram", *groups("ram")) if xip else ()
+    return ram_groups, tuple((place, memory, groups(place)) for place, memory in memories.items()
+                             if place != "ram" and groups(place))
 
 
 def resolve_host(table):
@@ -146,9 +168,27 @@ def resolve_host(table):
     return table["console"], tuple(ids), debugger
 
 
-def resolve_programs(table, own):
-    """The programs, the application last. It is the crate `own` of the project,
-    which may be None, unless it names another."""
+def resolve_programs(table, own, in_ram, find_code):
+    """The programs, `APP` last. It is the crate `own` of the project, which may
+    be None, unless it names another. Those of `in_ram` have a place in
+    `Layout.ram`. `find_code` returns `ram_groups` and `places` for `code`."""
+    if APP not in table:
+        raise Error(f"there is no program `{APP}`")
+    app = table[APP]
+    for key in ("arch", "config"):
+        if key in app:
+            raise Error(f"program `{APP}`: `{key}` is that of the target")
+    check_keys(f"program `{APP}`", app, {"crate"} | OF_BOOT_MODE, required=OF_BOOT_MODE)
+
+    def of_boot_mode(where, entry):
+        """What `entry` leaves out is as `APP` has it."""
+        ram_groups, places = find_code(where, {**app["code"], **entry.get("code", {})})
+        sizes = {**app, **entry}
+        return {"main_stack_size": integer(f"{where}: main_stack_size", sizes["main_stack_size"], 1024, 131072),
+                "interrupt_stack_size": integer(f"{where}: interrupt_stack_size", sizes["interrupt_stack_size"],
+                                                512, 65536),
+                "ram_groups": ram_groups, "places": places}
+
     programs = {}
     for name, entry in table.items():
         where = f"program `{name}`"
@@ -158,51 +198,46 @@ def resolve_programs(table, own):
             raise Error(f"{where}: expected lowercase words and digits, with `_` in between")
         if name == PARTITION_TABLE:
             raise Error(f"{where}: the name is reserved")
-        check_keys(where, entry, {"crate", "profile", "arch", "config"}, required={"crate"})
+        keys = {"crate", "profile", "arch", "config"}
+        check_keys(where, entry, keys if name in in_ram else keys | OF_BOOT_MODE, required={"crate"})
         profile = entry.get("profile")
         if profile not in (None, *PROFILES):
             raise Error(f"{where}: profile `{profile}`; expected one of {', '.join(PROFILES)}")
-        programs[name] = Program(name, entry["crate"], profile, "arch" in entry or "config" in entry)
-    if APP not in table:
-        raise Error(f"there is no program `{APP}`")
-    where, app = f"program `{APP}`", table[APP]
-    for key in ("arch", "config"):
-        if key in app:
-            raise Error(f"{where}: `{key}` is that of the target")
-    check_keys(where, app, {"crate", "main_stack_size", "interrupt_stack_size", "code"},
-               required={"main_stack_size", "interrupt_stack_size", "code"})
+        programs[name] = Program(name, entry["crate"], profile, "arch" in entry or "config" in entry,
+                                 **({} if name in in_ram else of_boot_mode(where, entry)))
     crate = app.get("crate", own)
     if crate is None:
-        raise Error(f"{where}: `crate` is not set, and the project is no crate itself")
-    programs[APP] = Program(
-        APP, crate,
-        main_stack_size=integer("main_stack_size", app["main_stack_size"], 1024, 131072),
-        interrupt_stack_size=integer("interrupt_stack_size", app["interrupt_stack_size"], 512, 65536))
+        raise Error(f"program `{APP}`: `crate` is not set, and the project is no crate itself")
+    programs[APP] = Program(APP, crate, **of_boot_mode(f"program `{APP}`", app))
     return programs
 
 
 def resolve_layout(table, programs, find):
-    """The `Layout` but for where the application is stored. `find` returns the
-    memory of a name."""
+    """The `Layout` for `programs`. `find` returns the memory of a name."""
     check_keys("layout", table, {"flash", "ram"}, required={"flash"})
+    flash, ram = table["flash"], table.get("ram", {})
     others = [name for name in programs if name != APP]
-    layout = Layout({}, {})
-    for kind, places, names in (("flash", layout.flash, [PARTITION_TABLE, *others]), ("ram", layout.ram, others)):
-        entries = table.get(kind, {})
+    if PARTITION_TABLE not in flash:
+        raise Error(f"layout.flash.{PARTITION_TABLE} is not set")
+    for name in others:
+        if name in flash and name not in ram:
+            raise Error(f"layout.ram.{name} is not set")
+    layout = Layout({}, {}, {name: flash[name].get("type", name) for name in others if name in flash})
+    for kind, entries, places, names in (
+            ("flash", flash, layout.flash, [PARTITION_TABLE, *others]), ("ram", ram, layout.ram, others)):
         if APP in entries:
             raise Error(f"layout.{kind}: `partitions` and `boot_mode` say where the application goes")
         for name in entries:
             if name not in names:
                 raise Error(f"layout.{kind}: there is no program `{name}`")
         for name in names:
-            where = f"layout.{kind}.{name}"
             if name not in entries:
-                raise Error(f"{where} is not set")
-            place = entries[name]
+                continue
+            where, place = f"layout.{kind}.{name}", entries[name]
             keys = {"offset"} if name == PARTITION_TABLE else {"offset", "length"}
             if kind == "ram":
                 keys.add("memory")
-            check_keys(where, place, keys, required=keys)
+            check_keys(where, place, {*keys, "type"} if kind == "flash" and name in others else keys, required=keys)
             whole = find(where, place.get("memory", "flash"))
             length = partitions.TABLE_SIZE if name == PARTITION_TABLE else place["length"]
             if place["offset"] + length > whole.length:
@@ -242,28 +277,23 @@ def resolve(evaluation):
     if "flash" not in memory:
         raise Error("there is no memory `flash`")
 
-    flash = memory["flash"]
-    root = evaluation.root
-    programs = resolve_programs(t["programs"], None if evaluation.layers[root]["layer"] == "project" else root)
-    layout = resolve_layout(t["layout"], programs, find)
-
     align = t["partition_align"]
-    kinds = set(partitions.ALIGNED_AS.values())
-    check_keys("partition_align", align, kinds, required=kinds)
-    start = max(place.end for place in layout.flash.values()) - flash.origin
-    parts = partitions.resolve(t.get("partitions"), start, flash.length, align)
-    app = next(p for p in parts if p.kind == "app")
-    layout.flash[APP] = Memory("flash", flash.origin + app.offset, app.size, flash.xip)
+    check_keys("partition_align", align, set(align), required={partitions.ANY_TYPE})
+    unit = integer(f'partition_align."{partitions.ANY_TYPE}"', align[partitions.ANY_TYPE], 1)
+    for name, value in align.items():
+        if integer(f"partition_align.{name}", value, 1) % unit:
+            raise Error(f"partition_align.{name} is {value:#x}; expected a multiple of {unit:#x}, that of "
+                        f"`{partitions.ANY_TYPE}`")
 
     boot_modes = t["boot_modes"]
     if t["boot_mode"] not in boot_modes:
         raise Error(f"boot_mode `{t['boot_mode']}`; expected one of {', '.join(sorted(boot_modes))}")
     mode = boot_modes[t["boot_mode"]]
     where = f"boot mode `{t['boot_mode']}`"
-    check_keys(where, mode, {"code", "data"}, required={"code", "data"})
+    check_keys(where, mode, set(mode), required={"code", "data"})
     code, data = find(where, mode["code"]), find(where, mode["data"])
-    if code.xip and code.name != flash.name:
-        raise Error(f"{where}: the application is stored in `{flash.name}`, not `{code.name}`")
+    if code.xip and code.name != "flash":
+        raise Error(f"{where}: the application is stored in `flash`, not `{code.name}`")
     if data.xip:
         raise Error(f"{where}: memory `{data.name}` is not writable")
 
@@ -276,14 +306,11 @@ def resolve(evaluation):
         memories[place] = find("code_memory", name)
         if memories[place].xip:
             raise Error(f"code_memory: memory `{name}` is not writable")
-    places = resolve_code(t["programs"][APP]["code"], [NORMAL, *code_memory])
-    # Otherwise, all code is in RAM anyway.
-    ram_groups = ["ram", *sorted(n for n, p in places.items() if p == "ram")] if code.xip else []
-    other_places = []
-    for place in code_memory:
-        groups = sorted(n for n, p in places.items() if p == place)
-        if place != "ram" and groups:
-            other_places.append((place, memories[place], groups))
+
+    root = evaluation.root
+    programs = resolve_programs(t["programs"], None if evaluation.layers[root]["layer"] == "project" else root,
+                                t["layout"].get("ram", {}), lambda p, table: resolve_code(p, table, memories, code.xip))
+    layout = resolve_layout(t["layout"], programs, find)
 
     max_cores = integer("max_cores", t["max_cores"], 1)
     cores = integer("cores", t["cores"], 1)
@@ -291,6 +318,6 @@ def resolve(evaluation):
         raise Error(f"cores is {cores}; soc `{t['soc']}` has {max_cores}")
     return Resolved(
         t["arch"], t["soc"], t["board"], t["triple"], t["toolchain"], t.get("custom_target", False),
-        list(t.get("has", [])), t.get("runner"), memory, programs, layout, parts, t["boot_mode"],
-        sorted(boot_modes), code, data, max_cores, cores, memories["ram"], ram_groups, other_places,
-        evaluation.config, *resolve_host(t["host"]))
+        list(t.get("has", [])), t.get("runner"), memory, programs, layout, align, t["boot_mode"],
+        sorted(boot_modes), code, data, {k: v for k, v in mode.items() if k not in ("code", "data")}, max_cores,
+        cores, memories["ram"], evaluation.config, *resolve_host(t["host"]))

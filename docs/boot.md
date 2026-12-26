@@ -35,26 +35,35 @@ flash, and never on the settings of an application.
 | `xip` | code runs in place from flash, and data is in SRAM |
 | `lrun` | the bootloader loads code and data into SRAM and runs them there |
 
-These are the modes of the SoCs so far. SoCs and boards define their own by naming
-the [memories](configuration.md#the-target) for code and data, so
+These are the modes of the SoCs so far. SoCs, boards and projects define their own
+by naming the [memories](configuration.md#the-target) for code and data, so
 that another mode could load into external RAM.
 
-The mode only decides where the application is linked to, and how runners start
-it. The bootloader does not know about it: it runs in place what is in memory
-for that, and copies the rest to where it belongs.
+The mode only decides where programs are linked to, but for those with a place in
+[`layout.ram`](configuration.md#layout), and how runners start the application.
+The bootloader does not know about it: it runs in place what is in memory for
+that, and copies the rest to where it belongs.
 
-A runner may also load the application into RAM along with the bootloader, which
-then sets up the chip as for a start from flash, and starts it without reading
-the flash. The CLI writes the application's entry point into the initial value
-of `PRELOADED_ENTRY` in the bootloader's image that it loads; the one stored in
-the flash has 0, so a later reset starts from the flash again. Runners that load
-`lrun` into RAM do it this way, rather than start the application directly.
+A mode with `load` has the runner load programs into RAM itself:
+
+```nickel
+lrun = { code = "sram", data = "sram", load = ["bootloader", "app"] },
+```
+
+`load` names these programs, the bootloader and the application that starts among
+them. All others are written to the flash. The bootloader then sets up the chip as
+for a start from flash, and starts the application without reading the flash. The
+CLI writes the application's entry point into the initial value of
+`PRELOADED_ENTRY` in the bootloader's image that it loads; the one stored in the
+flash has 0, so a later reset starts from the flash again. Without `load`, such a
+mode starts from the flash as `xip` does.
 
 ## Application image
 
 `tools/devkit_cli/image.py` makes the image from the segments of the ELF, and
-`devkit_boot` reads it. It is stored at the start of the `app`
-[partition](partitions.md), which the bootloader finds in the partition table.
+`devkit_boot` reads it. It is stored at the start of a
+[partition](partitions.md) of type `app`, of which the bootloader takes the first
+in the partition table.
 It starts with a header of 256 bytes. All numbers are 32-bit and little-endian:
 
 | offset | |

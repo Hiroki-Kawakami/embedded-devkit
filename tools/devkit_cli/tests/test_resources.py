@@ -11,10 +11,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from devkit_cli import partitions, resources
+from devkit_cli import resources
 from devkit_cli.build import build
 from devkit_cli.error import Error
-from devkit_cli.resources import Resources, place
+from devkit_cli.resources import Resources, join
 
 # The definition is {entry: {"file", "embed"}} in JSON, and its value the same
 # without the spaces. Each run adds a line to `runs` next to it.
@@ -144,45 +144,18 @@ class Generate(unittest.TestCase):
             resources.plan("app", self.dir, "none.ncl", self.dir / "work", True)
 
 
-class Place(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.dir = Path(temporary.name)
-
-    def made(self, crate, data=None):
-        image = None
-        if data is not None:
-            image = self.dir / crate
-            image.write_bytes(data)
-        return Resources(crate, self.dir / "source.rs", [], [], image)
-
-    def partitions(self, *entries):
-        app = {"name": "app", "type": "app", "size": 0x1000}
-        return partitions.resolve([app, *entries], 0, 0x10000, {"app": 0x1000, "data": 0x1000})
-
-    def place(self, *made):
-        assets = {"name": "assets", "type": "resources", "size": 0x1000}
-        return place(made, self.partitions(assets), self.dir / "placed")
-
+class Join(unittest.TestCase):
     def test_the_images_of_crates_follow_each_other(self):
-        app, assets = self.place(self.made("app", b"app"), self.made("d"), self.made("ui", b"ui"))
-        self.assertIsNone(app.image)
-        self.assertEqual(assets.image.read_bytes(), b"appui")
+        with tempfile.TemporaryDirectory() as dir:
+            def made(crate, data=None):
+                image = None
+                if data is not None:
+                    image = Path(dir) / crate
+                    image.write_bytes(data)
+                return Resources(crate, Path(dir) / "source.rs", [], [], image)
 
-    def test_a_partition_can_stay_without_resources(self):
-        self.assertIsNone(self.place(self.made("app"))[1].image)
-
-    def test_together_they_have_to_fit(self):
-        with self.assertRaisesRegex(Error, "`assets`: the resources are 0x1001 bytes; it has 0x1000"):
-            self.place(self.made("app", bytes(0x1000)), self.made("ui", b"u"))
-
-    def test_the_partition_is_one_and_without_an_image(self):
-        entry = {"type": "resources", "size": 0x1000}
-        with self.assertRaisesRegex(Error, "only one of type `resources`"):
-            self.partitions({"name": "a", **entry}, {"name": "b", **entry})
-        with self.assertRaisesRegex(Error, "only data and nvs partitions have an `image`"):
-            self.partitions({"name": "a", "image": "x", **entry})
+            self.assertEqual(join([made("app", b"app"), made("d"), made("ui", b"ui")]), b"appui")
+            self.assertIsNone(join([made("app")]))
 
 
 if __name__ == "__main__":

@@ -7,7 +7,6 @@ from . import nickel
 from .error import Error
 
 MAX_ROUNDS = 20
-IN_PROJECT = "$project/"
 
 
 @dataclass
@@ -71,28 +70,10 @@ def evaluate(index, work, root, target, kind="targets", program=None):
 
     select = "{ target = r.target, config = r.config, declared = r.declared, crates = r.crates, layers = r.layers }"
     data = nickel.export(source(paths, root, target, kind, program, select), work / "evaluate.ncl")
-    find_images(data["target"], index, root)
     evaluation = Evaluation(root, program, data["target"], data["config"], data["declared"], data["crates"],
                             data["layers"])
     check_config(evaluation)
     return evaluation
-
-
-def find_images(target, index, root):
-    """Makes the `image` of each partition a path: from the directory of the
-    devkit.ncl that sets it, or from that of `root` after `IN_PROJECT`."""
-    for entry in target.get("partitions") or []:
-        image = entry.get("image")
-        if image is None:
-            continue
-        if not isinstance(image, dict):
-            raise Error(f"partition `{entry.get('name')}`: image is `{image}`; expected a path")
-        dir, path = index.get(image["from"]).dir, image["path"]
-        if path.startswith(IN_PROJECT):
-            dir, path = index.get(root).dir, path.removeprefix(IN_PROJECT)
-        elif path.startswith("$"):
-            raise Error(f"partition `{entry.get('name')}`: image `{path}`: only `{IN_PROJECT}` can be at its start")
-        entry["image"] = dir / path
 
 
 def check_value(where, option, value):

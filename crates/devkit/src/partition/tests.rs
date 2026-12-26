@@ -39,9 +39,12 @@ fn parses_entries() {
         entry("app", 0, 0x10000, 0x1f0000),
         entry("nvs", 2, 0x200000, 0x6000),
         entry("assets", 3, 0x206000, 0x1000),
+        entry("first", 0x80, 0x207000, 0x1000),
+        entry("last", 0xff, 0x208000, 0x1000),
     ]);
     let parts: Vec<_> = Table::parse(&bytes).unwrap().iter().collect();
-    assert_eq!(parts.len(), 4);
+    assert_eq!(parts.len(), 6);
+    assert_eq!((parts[4].kind(), parts[5].kind()), (Kind::Custom(0x80), Kind::Custom(0xff)));
     assert_eq!((parts[3].name(), parts[3].kind()), ("assets", Kind::Resources));
     assert_eq!((parts[0].name(), parts[0].kind(), parts[0].offset(), parts[0].size()), ("kvs", Kind::Data, 0x4000, 0x6000));
     assert_eq!((parts[1].name(), parts[1].kind(), parts[1].offset(), parts[1].size()), ("app", Kind::App, 0x10000, 0x1f0000));
@@ -71,7 +74,7 @@ fn rejects_changed_bytes() {
 
 #[test]
 fn rejects_bad_entries() {
-    for bad in [entry("", 1, 0, 0x1000), entry("app", 4, 0, 0x1000), {
+    for bad in [entry("", 1, 0, 0x1000), entry("app", 4, 0, 0x1000), entry("app", 0x7f, 0, 0x1000), {
         let mut e = entry("a", 1, 0, 0x1000);
         e[2] = b'b';
         e

@@ -58,7 +58,8 @@ An exception without a handler ends the program with an error.
 
 `devkit build` writes `target/image/<target>/<profile>/app.sim`, which has all
 that the simulator needs: the harts and memories of the target, the partition
-table, the images of data partitions and the ELF. It runs elsewhere, too:
+table, the images of partitions and the ELF of the application that starts. There
+is nothing of others of type `app`. It runs elsewhere, too:
 
 ```sh
 devkit-simulator app.sim

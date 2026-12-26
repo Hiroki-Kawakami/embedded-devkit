@@ -66,7 +66,9 @@ RP2040, this interrupts the access that starts it. OpenOCD therefore prints a
 failed memory write, which is expected. `devkit flash` leaves the cores halted
 until the next reset.
 
-For `lrun`, the boot ROM must not start what is in flash. It is told through the
+For `lrun`, and other modes that have
+[`load`](../../../docs/boot.md#boot-modes), the boot ROM must not start what is in
+flash. It is told through the
 watchdog's scratch registers to start an endless loop in SRAM, where the runner
 halts it. A breakpoint on the reset would not work, as the reset clears it. The
 runner then loads the bootloader, with the application's entry point in

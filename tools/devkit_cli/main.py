@@ -7,7 +7,7 @@ from . import devices, monitor, rustproject, summary, terminal, test
 from .args import arg, command, overview, parse
 from .context import Target
 from .error import Error
-from .host import check_options, load as load_host
+from .host import check_options
 from .index import Index
 from .project import NoProject, Project
 from .terminal import out, say, style
@@ -61,7 +61,7 @@ def switch(args):
 def named_target(args):
     project = Project.find(args.dir)
     target = Target(project, project.target(args.target))
-    return target, load_host(target)
+    return target, target.host
 
 
 def choose_runner(args, target, host, functions):
@@ -74,11 +74,11 @@ def choose_runner(args, target, host, functions):
 def build_target(args, target, host):
     with target.lock():
         began, images = time.monotonic(), target.image_dir / profile(args)
-        programs, resolved, changed = target.build(profile(args))
+        programs, changed = target.build(profile(args))
         if target.project.switched() is None and not (target.project.root / "rust-project.json").exists():
             rustproject.write(target, profile(args))
         before = summary.contents(images)
-        made = host.make_images(resolved, programs, images, target.dir)
+        made = host.make_images(target.resolved, programs, images, target.dir)
         # What runners made there is gone.
         changed = changed or not summary.contents(images).items() <= before.items()
     summary.show(target.title(profile(args)), made, began, changed)
@@ -124,7 +124,7 @@ def flash(args):
 def running(project, name, profile, args):
     """The options of devkit-monitor for the program that runs, and its ELF."""
     target = Target(project, project.target(name))
-    host = load_host(target)
+    host = target.host
     return host.console(target, host.select(target, args.port, args.console_port)).options, target.elf(profile)
 
 

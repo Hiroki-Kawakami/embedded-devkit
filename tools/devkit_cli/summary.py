@@ -2,7 +2,6 @@
 import os
 
 from .image import Elf
-from .target import APP
 from .terminal import bar, out, say, seconds, style
 
 # From which part of a memory on its use is marked.
@@ -27,10 +26,9 @@ def usage(build):
     """What the build takes: (memory, what is in it, used, size, note)."""
     rows = []
     for content in build.contents:
-        if content.name in build.resolved.programs:
-            place = build.resolved.layout.flash[content.name]
-            rows.append(("flash", content.name, len(content.data), place.length, ""))
-    elf, size = Elf(build.programs[APP]), build.resolved.data.length
+        if content.programs:
+            rows.append(("flash", content.name, len(content.data), content.room, ""))
+    elf, size = Elf(build.elf), build.resolved.data.length
     heap = elf.symbol("_heap_end") - elf.symbol("_heap_start")
     rows.append(("ram", "static", size - heap, size, f", {kilobytes(heap)} KB left for heap"))
     return rows

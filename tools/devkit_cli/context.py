@@ -4,13 +4,14 @@ import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import build, generate, lock, resources
+from . import build, generate, lock, partitions, resources
+from .builder import Builder, Outputs
 from .error import Error
 from .evaluate import evaluate
-from .partitions import for_resources
+from .host import Scope, load as load_host
 from .plan import Plan
 from .summary import title
-from .target import APP, resolve
+from .target import resolve
 
 
 def toolchain(name):
@@ -72,7 +73,8 @@ class Target:
         self.name = name
         self.dir = project.work / name
         self.evaluation = evaluate(project.index, self.dir, project.definition.name, name)
-        self.resolved = resolve(self.evaluation)
+        self.host = load_host(project, self.evaluation)
+        self.resolved = self.place(resolve(self.evaluation))
         self.image_dir = project.root / "target" / "image" / name
         programs = self.resolved.programs.values()
         self.groups = [Group(self.evaluation, self.resolved, [p for p in programs if not p.apart], self.dir)]
@@ -80,11 +82,34 @@ class Target:
             if program.apart:
                 dir = self.dir / "programs" / program.name
                 evaluation = evaluate(project.index, dir, project.definition.name, name, program=program.name)
-                self.groups.append(Group(evaluation, resolve(evaluation), [program], dir))
+                own = resolve(evaluation)
+                resolved = replace(own, **{key: getattr(self.resolved, key) for key in ("partitions", "stored", "app")})
+                self.groups.append(Group(evaluation, resolved, [own.programs[program.name]], dir))
+
+    def place(self, resolved):
+        """`resolved` with its partitions, as the host.py files describe them."""
+        root = self.project.root
+        self.outputs = Outputs(resolved.programs)
+
+        def program(name, type):
+            entry = {"name": name, "type": type, "program": name}
+            where = f"layout.flash.{name}"
+            builder = Builder(where, self.outputs)
+            return self.host.describe(Scope(where, resolved, root, root), builder, entry), builder.programs
+
+        def partition(entry):
+            entry = dict(entry)
+            by = entry.pop(partitions.SET_BY, None)
+            dir = self.project.index.get(by).dir if by else root
+            where = f"partition `{entry['name']}`"
+            builder = Builder(where, self.outputs)
+            return self.host.describe_partition(Scope(where, resolved, dir, root), builder, entry), builder.programs
+
+        return partitions.place(resolved, self.evaluation.target.get("partitions"), program, partition)
 
     @property
     def app_crate(self):
-        return self.resolved.programs[APP].crate
+        return self.resolved.programs[self.resolved.app].crate
 
     def lock(self):
         """To hold while writing builds, images or generated files."""
@@ -108,7 +133,7 @@ class Target:
         return Plan(group.evaluation, self.project.index, toolchain(resolved.toolchain), profile, out, source,
                     resolved.triple, resolved.custom_target, target_cfgs(resolved),
                     target_checks(self.project.index, resolved), link_dirs, self.project.work,
-                    bool(for_resources(resolved.partitions)))
+                    self.outputs.resources_apart)
 
     def elf(self, profile):
         """Where `build` leaves the application."""
@@ -118,8 +143,8 @@ class Target:
         return title(self.app_crate, self.name, profile)
 
     def build(self, profile):
-        """The ELF of each program, by its name, `resolved` with the images of
-        resources in its partitions, and whether anything had to be built."""
+        """Leaves what was made in `outputs`. Returns the ELF of each program, by
+        its name, and whether anything had to be built."""
         plans, steps = [], {}
         for group in self.groups:
             by_profile = {}
@@ -131,9 +156,9 @@ class Target:
                 steps |= {p.name: plan.program(p.crate) for p in programs}
         changed = build.build(steps.values(), self.dir, title=self.title(profile))
         made = {name: r for plan in plans for name, r in plan.resources.items()}
-        partitions = resources.place(made.values(), self.resolved.partitions, self.dir / "resources.partition")
-        programs = {name: step.output for name, step in steps.items()}
-        return programs, replace(self.resolved, partitions=partitions), changed
+        self.outputs.elfs = {name: step.output for name, step in steps.items()}
+        self.outputs.resources = resources.join(made.values())
+        return self.outputs.elfs, changed
 
     def lint(self, profile, crates, args):
         """Checks `crates` of the programs with clippy."""

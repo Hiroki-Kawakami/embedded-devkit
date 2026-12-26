@@ -9,6 +9,7 @@ from ..error import Error
 from ..image import Elf
 from ..openocd import OpenOcd
 from ..terminal import task
+from .loading import BOOTLOADER, loaded, not_loaded
 
 UF2_MAGIC = 0x0a324655, 0x9e5d5157
 UF2_MAGIC_END = 0x0ab16f30
@@ -168,22 +169,21 @@ def flash_swd(build, chip, debugger):
 
 
 def run_swd(build, chip, debugger):
-    if build.boot_mode == "lrun":
-        app = Elf(build.elf)
-        write = swd_write(build, build.data)
-        bootloader = Elf(build.programs["bootloader"])
+    if programs := loaded(build):
+        write = swd_write(build, not_loaded(build, programs))
+        bootloader = Elf(build.programs[BOOTLOADER])
         dir = build.dir / "swd"
         loads = []
-        for i, segment in enumerate(bootloader.with_word("PRELOADED_ENTRY", app.entry)):
+        for i, segment in enumerate(bootloader.with_word("PRELOADED_ENTRY", Elf(build.elf).entry)):
             path = dir / f"bootloader-{i}.bin"
             path.write_bytes(segment.data)
             loads.append(f"load_image {{{path}}} {segment.address:#x} bin")
+        loads += [f"load_image {{{build.programs[program]}}}" for program in programs if program != BOOTLOADER]
         # Reset needs only the PC. Bit 0 of the entry is the Thumb bit. Not
         # `resume` with the address: it starts all cores of an SMP group there,
         # also core 1, which waits in the boot ROM.
         doing = "Loading", "Loaded", "the program into RAM over SWD"
-        first = [*reset_to_wait_loop(chip), *write, *loads, f"load_image {{{build.elf}}}",
-                 f"reg pc {bootloader.entry & ~1:#x}"]
+        first = [*reset_to_wait_loop(chip), *write, *loads, f"reg pc {bootloader.entry & ~1:#x}"]
         then = ["resume"]
     else:
         doing = "Writing", "Wrote", "the flash over SWD"

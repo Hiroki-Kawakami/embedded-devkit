@@ -150,7 +150,7 @@ something does not fit.
 
 | file | |
 |---|---|
-| `<program>.bin`, such as `bootloader.bin` and `app.bin`, `partitions.bin`, `data/<name>.bin` | the parts, which the runners write each to its place |
+| `bootloader.bin`, `partitions.bin`, `<partition>.bin` for those with a program, such as `app.bin`, and `data/<partition>.bin` | the parts, which the runners write each to its place |
 | a file of the SoC's own | all of them in one, to release: `flash.bin` of [Espressif's](../crates/soc/esp/README.md#images), `flash.uf2` of [Raspberry Pi's](../crates/soc/rp2/README.md#images) |
 
 For the [simulator](simulator.md#the-file) there is only `app.sim`, which has
@@ -191,10 +191,10 @@ target's `runner` changes the default; `--runner` overrides both.
 
 `run` starts the application in the way that its [boot mode](boot.md#boot-modes)
 calls for. What a runner writes on the way depends on that: it need not write to
-the flash if it can do without, though the partition table and the images of
-data partitions are always written for the application to read. `flash` always
-writes to the flash, whatever the boot mode, and does not start anything. A
-runner may not be able to.
+the flash what it loads into RAM, though the partition table and all other images
+are always written for the application to read. `flash` always writes to the
+flash, whatever the boot mode, and does not start anything. A runner may not be
+able to.
 
 ### Adding images and runners
 
@@ -202,10 +202,11 @@ runner may not be able to.
 by their names and marks:
 
 ```python
-from devkit_cli.host import flasher, runner
+from devkit_cli.host import Image, flasher, runner
 
-def bootloader_image(resolved, elf):
-    return ...
+def bootloader_image(scope, builder, partition):
+    elf = builder.program(partition["program"])
+    return Image(make=lambda place: ...)  # from elf.read()
 
 def write_release(build):
     (build.dir / "flash.bin").write_bytes(...)
@@ -224,7 +225,7 @@ def flash_usb(build, port):
 
 | | |
 |---|---|
-| `<program>_image(resolved, elf)` | for each [program](configuration.md#programs) besides the application, such as `bootloader`: returns what is stored of it, from its ELF as an `image.Elf` |
+| `<type>_image(scope, builder, partition)` | returns the `Image` of each [partition of the type](partitions.md#types-of-your-own), and of each program of [`layout.flash`](configuration.md#layout), such as `bootloader`. That one has no `kind`, and a `partition` with only `name`, `type` and `program` |
 | `write_release(build)` | writes `build.contents` to `build.dir` as one file |
 | `make_images(build)` | instead of these, for a SoC whose flash is not written: writes all that its runners need |
 | `PORT_VARIABLE` | an environment variable that names a [device](#devices) as `--port` does |
@@ -236,10 +237,11 @@ between, so that nothing of the program is missed. If that fails, the runner is
 closed at its `yield`, and must not start the program.
 
 The images are made before a runner is called. What differs between boot modes is
-part of the function, which has `build.boot_mode`, rather than a runner of its
-own. A runner without a `@flasher` of the same name cannot be used with `flash`.
-One marked with `takes_args=True` gets what followed `--` as `args`, which is an
-error for the others, and `scripted`, whether a script follows.
+part of the function, which has `build.boot`, the parameters of the mode, rather
+than a runner of its own. A runner without a `@flasher` of the same name cannot be
+used with `flash`. One marked with `takes_args=True` gets what followed `--` as
+`args`, which is an error for the others, and `scripted`, whether a script
+follows.
 
 A runner or flasher is marked with what it selects the board by, and gets that:
 
@@ -256,9 +258,11 @@ on, as a tool may know a board by another number. Where `host.console` is
 `yield`.
 
 A board can have a `host.py` too, for what [`host`](configuration.md#the-host)
-in its `devkit.ncl` cannot express. It comes after that of the SoC, and that of
-the board it `extends`. A function of the same name, or a runner or flasher with
-the same mark, takes the place of the earlier one. The last runner that is
+in its `devkit.ncl` cannot express, and so can a project, next to its
+`devkit.ncl`. They come in this order: the types of partitions that every target
+has, in `devkit_cli/host/images.py`, the SoC, the boards, each after the one it
+`extends`, and the project. A function of the same name, or a runner or flasher
+with the same mark, takes the place of the earlier one. The last runner that is
 marked as the default is it.
 
 What is built does not change any more. `build` has:
@@ -266,9 +270,9 @@ What is built does not change any more. `build` has:
 | | |
 |---|---|
 | `resolved` | the fields of the target, and `config`, the settings of each crate |
-| `programs`, `elf` | the path of the ELF of each [program](configuration.md#programs), by its name, and that of the application |
-| `contents` | everything to store in the flash, as `Content`s: a name, the offset in the flash and the data |
-| `data` | of those, the partition table and the images of data partitions |
+| `programs`, `elf` | the path of the ELF of each [program](configuration.md#programs), by its name, and that of the application that starts |
+| `boot_mode`, `boot` | the name of the [boot mode](boot.md#boot-modes), and its parameters |
+| `contents` | everything to store in the flash, as `Content`s: a name, the offset in the flash, the data, the room that it has, and the names of the programs that it is made of |
 | `file(content)` | the file that has it, in `dir` |
 | `dir`, `work` | the directories of the images, which each build starts anew, and of the target, which stays |
 
@@ -280,6 +284,7 @@ these modules. For all of them, there are:
 | | |
 |---|---|
 | `image.Elf` | the entry point and segments of an ELF file |
+| `host.loading` | what `load` of a boot mode says: the programs to load into RAM, and what is still to be stored |
 | `openocd.OpenOcd` | runs OpenOCD commands, with the OpenOCD of a host tool and a `debugger`; with `paused`, some before and some after a `with` |
 | `process.run` | runs a command, and turns a failure into an error message, after what the command said; one that `shows_progress` has the terminal |
 | `terminal.task` | within `with`, says what is being done, and at the end how long it took |
