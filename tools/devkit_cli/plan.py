@@ -4,12 +4,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import resources
-from .build import OPT_LEVELS, Unit
+from .build import OPT_LEVELS, Link, Unit, Unlinked
 from .error import Error, check_keys
 
 PROFILES = ("release", "debug")
 RUSTC_KEYS = {"opt_level", "codegen_units", "lto", "link_args", "link_search", "cfg"}
 DEVKIT_CFGS = ("devkit_arch", "devkit_soc", "devkit_board", "devkit_boot_mode", "devkit_cores", "devkit_has")
+
+
+def lto(rustc):
+    value = rustc.get("lto", False)
+    return "fat" if value is True else "off" if value is False else value
 
 
 def quoted(values):
@@ -149,14 +154,20 @@ class Plan:
         source = crate.dir / "src" / ("main.rs" if kind == "bin" else "lib.rs")
         if not source.is_file():
             raise Error(f"crate `{name}`: {source} not found")
-        flags = self.common(host, self.opt_level(name, rustc))
+        if kind == "proc-macro":
+            flags = ["-C", f"opt-level={self.opt_level(name, rustc) or 0}"]
+        else:
+            flags = self.common(host, self.opt_level(name, rustc))
         if "codegen_units" in rustc:
             flags += ["-C", f"codegen-units={rustc['codegen_units']}"]
-        if kind == "proc-macro":
-            flags += self.cfg_flags_host_checks()
-        else:
-            flags += self.cfg_flags(name)
+        flags += ["--check-cfg", "cfg(test)"] if kind == "proc-macro" else self.cfg_flags(name)
+        if kind in ("bin", "test") and "lto" in rustc:
+            flags += ["-C", f"lto={lto(rustc)}"]
         unit = self.new_unit(name, kind, source, host, flags)
+        if kind == "proc-macro" and not info["dependencies"] and self.work is not None:
+            # Nothing of the target or the profile is in it.
+            unit.out = self.work / "host" / Path(self.tools["rustc"]).parent.parent.name
+            unit.shared = True
         self.units[key] = unit
         for dep in {(d["crate"], d["name"]): d for d in info["dependencies"]}.values():
             unit.deps.append((self.unit(dep["crate"], host), dep["name"]))
@@ -165,8 +176,18 @@ class Plan:
         if info["resources"] is not None:
             unit.deps.append((self.resources_unit(name, host), "resources"))
         if kind in ("bin", "test"):
-            unit.link, unit.link_dirs = self.link_flags(name, rustc, host)
+            unit.link, unit.link_dirs = self.link_flags(name, host)
         return unit
+
+    def program(self, name):
+        """The step that makes the program `name`."""
+        unit = self.unit(name)
+        if lto(self.evaluation.crates[name]["rustc"]) != "off":
+            # It takes the code of the libraries, not just their metadata.
+            return unit
+        apart = Unlinked(unit.program, unit.name, unit.kind, unit.source, unit.host, unit.out, unit.flags, unit.deps,
+                         unit.after)
+        return Link(apart, unit.link, unit.link_dirs)
 
     def lint_unit(self, name, args, host=False, test=False):
         """A unit that clippy checks `name` in, with the same flags and the
@@ -179,12 +200,9 @@ class Plan:
     def cfg_flags_host_checks(self):
         return [f for check in ["cfg(test)", *self.checks] for f in ("--check-cfg", check)]
 
-    def link_flags(self, name, rustc, host):
+    def link_flags(self, name, host):
         """The flags of the linker and the directories it looks in."""
         flags, dirs = [], []
-        if "lto" in rustc:
-            lto = rustc["lto"]
-            flags += ["-C", f"lto={'fat' if lto is True else 'off' if lto is False else lto}"]
         if host:
             return flags, dirs
         for crate in reversed(self.evaluation.closure(name)):

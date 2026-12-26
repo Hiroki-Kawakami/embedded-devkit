@@ -4,6 +4,7 @@
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -21,8 +22,30 @@ OPT_LEVELS = {"0", "1", "2", "3", "s", "z"}
 LINKER_INPUTS = {".x", ".ld", ".a", ".o"}
 
 
+class Action:
+    """What all steps have, besides `name`, `needs`, `outputs`, `stamp`,
+    `command()` and `inputs()`."""
+    # Whether builds of other targets may make the same files.
+    shared = False
+    # What to say when it starts.
+    verb = None
+    # The steps whose inputs are also those of this one.
+    made_of = ()
+
+    def waits(self):
+        """The steps to wait for, each with whether it has to end, or only to
+        have its metadata."""
+        return [(need, True) for need in self.needs]
+
+    def prepare(self):
+        """Before the command."""
+
+    def finish(self):
+        """After the command, if it succeeded."""
+
+
 @dataclass(eq=False)
-class Step:
+class Step(Action):
     """A command that makes `outputs` from `files`, some of which `needs`
     make."""
     name: str
@@ -32,9 +55,7 @@ class Step:
     stamp: Path
     needs: list = field(default_factory=list)
 
-    # Builds of other targets may make the same files.
     shared = True
-    verb = None
 
     def command(self):
         return self.args
@@ -42,17 +63,9 @@ class Step:
     def inputs(self):
         return self.files, []
 
-    @property
-    def made_of(self):
-        """The steps whose inputs are also those of this one."""
-        return []
-
-    def waits_for_all_of(self, step):
-        return True
-
 
 @dataclass(eq=False)
-class Unit:
+class Unit(Action):
     """A step that compiles a crate."""
     # The path of rustc, or of clippy-driver to `lint`.
     program: str
@@ -72,8 +85,7 @@ class Unit:
     link_dirs: list = field(default_factory=list)
     # Checked by clippy rather than built.
     lint: bool = False
-
-    shared = False
+    shared: bool = False
 
     @property
     def verb(self):
@@ -125,22 +137,33 @@ class Unit:
         """What clippy said, shown again while the unit is fresh."""
         return self.out / f"{self.name}.clippy"
 
+    @property
+    def below(self):
+        """All steps that it needs, also by way of others."""
+        return order([self])[:-1]
+
+    def path_of(self, dep):
+        """What it reads of `dep`."""
+        return dep.output if self.links or dep.kind == "proc-macro" else dep.metadata
+
+    def library_dirs(self):
+        """Where rustc looks for the crates below the direct dependencies, by
+        name."""
+        return [u.out for u in self.below if isinstance(u, Unit)]
+
+    def outputs_flags(self):
+        kinds = "metadata" if self.lint else "metadata,link" if self.kind == "lib" else "link"
+        return ["--out-dir", str(self.out), f"--emit=dep-info,{kinds}"]
+
     def command(self):
-        args = [self.program, "--crate-name", self.name, "--edition", EDITION, "--crate-type", crate_type(self.kind),
-                "--error-format=json", "--json=diagnostic-rendered-ansi,artifacts", "--out-dir", str(self.out)]
-        if self.lint:
-            args.append("--emit=dep-info,metadata")
-        else:
-            args.append("--emit=dep-info,metadata,link" if self.kind == "lib" else "--emit=dep-info,link")
+        args = rustc(self.program, self.name, crate_type(self.kind)) + self.outputs_flags()
         if self.kind == "test":
             args.append("--test")
         if self.kind == "proc-macro":
             args += ["--extern", "proc_macro"]
         for dep, name in self.deps:
-            path = dep.output if self.links or dep.kind == "proc-macro" else dep.metadata
-            args += ["--extern", f"{name}={path}"]
-        # rustc looks for the crates below the direct dependencies by name.
-        for dir in dict.fromkeys(u.out for u in order([self])[:-1] if isinstance(u, Unit)):
+            args += ["--extern", f"{name}={self.path_of(dep)}"]
+        for dir in dict.fromkeys(self.library_dirs()):
             args += ["-L", f"dependency={dir}"]
         return args + self.flags + self.link + [str(self.source)]
 
@@ -159,15 +182,145 @@ class Unit:
             target, _, rest = line.partition(": ")
             if not rest and target.endswith(":"):
                 files.append(target[:-1].replace("\\ ", " "))
-        for dir in self.link_dirs:
-            files += sorted(str(p) for p in Path(dir).glob("*") if p.suffix in LINKER_INPUTS)
-        return files, variables
+        return files + linker_inputs(self.link_dirs), variables
 
-    def waits_for_all_of(self, step):
-        return self.links or not isinstance(step, Unit) or step.kind != "lib"
+    def waits(self):
+        # Linking takes the whole outputs of all crates below, not just those
+        # of the direct dependencies.
+        if self.links:
+            return [(step, True) for step in self.below]
+        return [(step, not is_library(step)) for step in self.needs]
+
+
+class Unlinked(Unit):
+    """Compiles a program without linking it, which only takes the metadata of
+    its libraries."""
+    links = False
+
+    @property
+    def parts(self):
+        return self.out / "parts" / self.name
+
+    @property
+    def rlibs(self):
+        """Links to the libraries, or what stands for them while it compiles:
+        rustc only takes a program whose libraries are all there."""
+        return self.parts / "rlibs"
+
+    @property
+    def objects(self):
+        return self.parts / "objects"
+
+    @property
+    def linked(self):
+        """Where rustc puts the program and what it needs to link it."""
+        return self.parts / "linked"
+
+    @property
+    def output(self):
+        """What rustc links it from."""
+        return self.objects / f"{self.name}.rlink"
+
+    @property
+    def libraries(self):
+        return [step for step in self.below if is_library(step) and not step.host]
+
+    def path_of(self, dep):
+        return self.rlibs / dep.output.name if is_library(dep) else dep.output
+
+    def library_dirs(self):
+        return [self.rlibs, *(u.out for u in self.below if isinstance(u, Unit) and u not in self.libraries)]
+
+    def outputs_flags(self):
+        return ["--out-dir", str(self.objects), "-Zno-link",
+                f"--emit=dep-info={self.dep_info},link={self.linked / self.name}"]
+
+    def prepare(self):
+        for dir in (self.objects, self.rlibs):
+            shutil.rmtree(dir, ignore_errors=True)
+            dir.mkdir(parents=True)
+        for unit in self.libraries:
+            (self.rlibs / unit.output.name).write_bytes(archive("lib.rmeta", unit.metadata.read_bytes()))
+
+
+@dataclass(eq=False)
+class Link(Action):
+    """Links what `unit` compiled, with the `flags` for the linker, which finds
+    its scripts in `dirs`."""
+    unit: Unlinked
+    flags: list
+    dirs: list
+
+    @property
+    def name(self):
+        return self.unit.name
+
+    @property
+    def needs(self):
+        return [self.unit]
+
+    @property
+    def made_of(self):
+        return [self.unit]
+
+    @property
+    def output(self):
+        return self.unit.out / self.name
+
+    @property
+    def outputs(self):
+        return [self.output]
+
+    @property
+    def stamp(self):
+        return self.unit.out / f"{self.name}.link.fingerprint"
+
+    def command(self):
+        unit = self.unit
+        # Without save-temps, rustc removes the objects, and could not link them
+        # again.
+        return [*rustc(unit.program, unit.name, "bin"), "--out-dir", str(unit.objects), *unit.flags, *self.flags,
+                "-C", "save-temps", "-Zlink-only", str(unit.output)]
+
+    def inputs(self):
+        return linker_inputs(self.dirs), []
+
+    def waits(self):
+        return [(step, True) for step in [self.unit, *self.unit.below]]
+
+    def prepare(self):
+        shutil.rmtree(self.unit.linked, ignore_errors=True)
+        self.unit.linked.mkdir()
+        for library in self.unit.libraries:
+            path = self.unit.rlibs / library.output.name
+            path.unlink(missing_ok=True)
+            path.symlink_to(library.output)
+
+    def finish(self):
+        (self.unit.linked / self.name).replace(self.output)
+        shutil.rmtree(self.unit.linked)
 
 
 ENV_DEP = "# env-dep:"
+
+
+def is_library(step):
+    return isinstance(step, Unit) and step.kind == "lib"
+
+
+def linker_inputs(dirs):
+    return [path for dir in dirs for path in sorted(str(p) for p in Path(dir).glob("*") if p.suffix in LINKER_INPUTS)]
+
+
+def archive(name, data):
+    """An `ar` archive with one file."""
+    header = f"{name + '/':<16}{0:<12}{0:<6}{0:<6}{644:<8}{len(data):<10}`\n"
+    return b"!<arch>\n" + header.encode() + data + b"\n" * (len(data) % 2)
+
+
+def rustc(program, name, crate_type):
+    return [program, "--crate-name", name, "--edition", EDITION, "--crate-type", crate_type,
+            "--error-format=json", "--json=diagnostic-rendered-ansi,artifacts"]
 
 
 def crate_type(kind):
@@ -274,11 +427,8 @@ def run(steps, prints, jobs):
 
     def make(step):
         try:
-            # Linking takes the whole outputs of all crates below, not just
-            # those of the direct dependencies.
-            needs = order([step])[:-1] if isinstance(step, Unit) and step.links else step.needs
-            for need in needs:
-                if need in done and not wait(done[need] if step.waits_for_all_of(need) else metadata[need]):
+            for need, whole in step.waits():
+                if need in done and not wait((done if whole else metadata)[need]):
                     return
             with slots:
                 if failed.is_set():
@@ -309,6 +459,7 @@ def run(steps, prints, jobs):
         # of.
         step.stamp.unlink(missing_ok=True)
         started[step] = time.time_ns()
+        step.prepare()
         process = subprocess.Popen(step.command(), stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
         for line in process.stderr:
             report(step, line)
@@ -316,6 +467,7 @@ def run(steps, prints, jobs):
             return False
         if isinstance(step, Unit) and step.lint:
             step.diagnostics.write_text("".join(said[step]))
+        step.finish()
         return True
 
     def report(step, line):

@@ -78,8 +78,9 @@ checks, and without optimization, except in crates that set their own
 in flash. Each target and profile has its own build directory, so going back and
 forth does not rebuild, and a crate is only built again when its sources, the
 environment variables that it reads with `env!` or `option_env!`, its flags or a
-crate it depends on change. The bootloader is always built for release. A second
-build of the same target waits for the first.
+crate it depends on change. The bootloader is always built for release, and
+procedural macros without optimization, unless they set `rustc.opt_level`. A
+second build of the same target waits for the first.
 
 ## Devices
 
@@ -279,6 +280,7 @@ All are in the project, and none belong in git.
 | `target/devkit/<target>/<profile>/` | the build directory, with `devkit_config.rs`, and `clippy/` for what clippy checks |
 | `target/devkit/<target>/generated/` | [linker scripts](configuration.md#generated-files), of each program |
 | `target/devkit/<target>/programs/<program>/` | the build directories of a program with an arch or settings of its own |
+| `target/devkit/host/<toolchain>/` | procedural macros, which all targets and profiles share |
 | `target/devkit/test/<crate>/<test target>/` | the build directories of tests |
 | `target/devkit/resources/<crate>/` | the [resources](resources.md) of crates |
 | `target/devkit/project.json`, `index.json`, `switched`, `devices.json` | what the project's `devkit.ncl` says about it, the crates that the CLI found, the switched target, and the devices that targets keep to |

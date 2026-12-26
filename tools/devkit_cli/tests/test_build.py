@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from devkit_cli import lock
-from devkit_cli.build import Step, Unit, build
+from devkit_cli.build import Link, Step, Unit, Unlinked, build
 from devkit_cli.error import Error
 
 # Each line of a source is something to do. Its output is the source and the
@@ -22,6 +22,12 @@ from pathlib import Path
 args = sys.argv[1:]
 option = lambda name: args[args.index(name) + 1]
 name, kind, out, source = option("--crate-name"), option("--crate-type"), Path(option("--out-dir")), Path(args[-1])
+if "-Zlink-only" in args:
+    code, linked, rlibs, log = json.loads(source.read_text())
+    with open(log, "a") as log:
+        log.write("link:" + name + "\\n")
+    Path(linked).write_text(code + "".join(sorted(p.read_text() for p in Path(rlibs).iterdir())))
+    sys.exit("-Cfail" in args)
 base = source.parent
 with open(base / "log", "a") as log:
     log.write(name + "\\n")
@@ -39,7 +45,12 @@ for line in lines:
 externs = [args[i + 1].partition("=")[2] for i, a in enumerate(args) if a == "--extern"]
 text += "".join(Path(e).read_text() for e in externs if e)
 output = out / (name if kind == "bin" else f"lib{{name}}.rlib")
-(out / f"{{name}}.d").write_text(
+dep_info = out / f"{{name}}.d"
+if "-Zno-link" in args:
+    emit = dict(e.split("=") for e in args[args.index("-Zno-link") + 1].removeprefix("--emit=").split(","))
+    dep_info, output = Path(emit["dep-info"]), out / f"{{name}}.rlink"
+    text = json.dumps([text, emit["link"], option("-L").removeprefix("dependency="), str(base / "log")])
+dep_info.write_text(
     "".join(f"{{output}}: {{f}}\\n\\n{{f}}:\\n".replace("\\\\ ", " ") for f in files)
     + "".join(f"# env-dep:{{v}}" + (f"={{os.environ[v]}}" if v in os.environ else "") + "\\n" for v in variables))
 if kind == "rlib":
@@ -90,6 +101,7 @@ class Build(unittest.TestCase):
         other.after = list(after)
         app = self.unit("app", "bin", self.unit("middle", "lib", base), other)
         app.link_dirs = [self.dir]
+        app = self.program(app)
         log = self.dir / "log"
         log.write_text("")
         with contextlib.redirect_stderr(io.StringIO()):
@@ -99,7 +111,13 @@ class Build(unittest.TestCase):
             else:
                 build([app, *more], self.dir)
                 self.output = app.output.read_text()
-        return sorted(log.read_text().split())
+        done = log.read_text().split()
+        self.linked = [name.removeprefix("link:") for name in done if name.startswith("link:")]
+        return sorted(name for name in done if not name.startswith("link:"))
+
+    def program(self, app):
+        """The step that makes `app`."""
+        return app
 
     def copy(self, source, output):
         """A step that copies a file, and adds its name to `log`."""
@@ -208,7 +226,45 @@ class Build(unittest.TestCase):
         self.assertEqual(self.build(), ["app", "base", "middle", "other"])
 
 
-class Locks(unittest.TestCase):
+class LinkedApart(Build):
+    """The same with a step of its own that links `app`."""
+    link_flags = ()
+
+    def program(self, app):
+        unit = Unlinked(app.program, app.name, app.kind, app.source, app.host, app.out, app.flags, app.deps, app.after)
+        return Link(unit, list(self.link_flags), app.link_dirs)
+
+    def test_files_that_the_linker_reads(self):
+        self.build()
+        before = self.output
+        for name in ["script.x", "rom.ld", "libblob.a"]:
+            (self.dir / name).write_text("")
+            self.assertEqual(self.build(), [], name)
+            self.assertEqual((self.linked, self.output), (["app"], before), name)
+        self.build()
+        self.assertEqual(self.linked, [])
+
+    def test_the_program_starts_once_there_is_metadata(self):
+        self.write("base", "await app")
+        self.write("other", "await app")
+        self.assertEqual(self.build(), ["app", "base", "middle", "other"])
+        # It compiled with what stands for `middle` and `other`, and is linked
+        # with the three libraries, of which `middle` has `base` in it.
+        self.assertEqual(self.output.count("!<arch>"), 2)
+        self.assertEqual(self.output.count("await app"), 2 + 3)
+
+    def test_a_link_that_failed_is_done_again(self):
+        self.build()
+        self.link_flags = ["-Cfail"]
+        self.assertEqual(self.build(fails="could not build app"), [])
+        self.link_flags = []
+        self.assertEqual((self.build(), self.linked), ([], ["app"]))
+
+    def test_a_program_that_did_not_compile_is_not_linked(self):
+        self.write("app", "fail")
+        self.build(fails="could not build app")
+        self.assertEqual(self.linked, [])
+
     def test_one_at_a_time(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "below" / "lock"
         said, waiting, got = io.StringIO(), threading.Event(), []

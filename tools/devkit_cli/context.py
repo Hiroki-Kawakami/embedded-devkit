@@ -116,7 +116,7 @@ class Target:
     def build(self, profile):
         """The ELF of each program, by its name, and `resolved` with the images
         of resources in its partitions."""
-        plans, units = [], {}
+        plans, steps = [], {}
         for group in self.groups:
             by_profile = {}
             for program in group.programs:
@@ -124,11 +124,11 @@ class Target:
             for own, programs in by_profile.items():
                 plan = self.plan(group, programs, own)
                 plans.append(plan)
-                units |= {p.name: plan.unit(p.crate) for p in programs}
-        build.build(units.values(), self.dir)
+                steps |= {p.name: plan.program(p.crate) for p in programs}
+        build.build(steps.values(), self.dir)
         made = {name: r for plan in plans for name, r in plan.resources.items()}
         partitions = resources.place(made.values(), self.resolved.partitions, self.dir / "resources.partition")
-        return {name: unit.output for name, unit in units.items()}, replace(self.resolved, partitions=partitions)
+        return {name: step.output for name, step in steps.items()}, replace(self.resolved, partitions=partitions)
 
     def lint(self, profile, crates, args):
         """Checks `crates` of the programs with clippy."""
