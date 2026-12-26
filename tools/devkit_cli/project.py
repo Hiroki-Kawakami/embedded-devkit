@@ -5,6 +5,10 @@ from .error import Error
 from .index import FILE, PROJECT, Index, describe, is_project
 
 
+class NoProject(Error):
+    pass
+
+
 class Project:
     def __init__(self, root, index, definition):
         self.root = root
@@ -29,7 +33,7 @@ class Project:
             if is_project(data):
                 index = Index.load(work, path, data["external_crates"])
                 return Project(candidate, index, index.get(data["name"] or PROJECT))
-        raise Error(f"no {FILE} of a project, which has `targets`, at or above {dir}")
+        raise NoProject(f"no {FILE} of a project, which has `targets`, at or above {dir}")
 
     def switched(self):
         try:

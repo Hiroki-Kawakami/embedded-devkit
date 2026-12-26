@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from devkit_cli.error import Error
+from devkit_cli.main import crates_of
 from devkit_cli.project import Project
 
 
@@ -105,6 +106,18 @@ class Crates(unittest.TestCase):
         (self.dir / "devkit.ncl").unlink()
         with self.assertRaisesRegex(Error, "no devkit.ncl of a project"):
             Project.find(self.dir / "devkit")
+
+    def test_crates_are_tested_without_a_project_but_not_with_a_broken_one(self):
+        index, work = crates_of(self.dir / "devkit")
+        self.assertEqual((sorted(index.crates), work), (["devkit"], self.dir / "devkit/target/devkit"))
+        index, work = crates_of(self.dir / "project")
+        self.assertEqual((sorted(index.crates), work), (["devkit", "product"], self.dir / "project/target/devkit"))
+        self.app('external_crates = ["../none"]')
+        with self.assertRaisesRegex(Error, "there is no devkit.ncl in ../none"):
+            crates_of(self.dir / "project")
+        (self.dir / "project/devkit.ncl").write_text("fun devkit => {")
+        with self.assertRaisesRegex(Error, "project/devkit.ncl"):
+            crates_of(self.dir / "project")
 
 
 if __name__ == "__main__":

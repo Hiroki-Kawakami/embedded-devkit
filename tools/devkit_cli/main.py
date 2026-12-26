@@ -9,7 +9,7 @@ from .context import Target
 from .error import Error
 from .host import check_options, load as load_host
 from .index import Index
-from .project import Project
+from .project import NoProject, Project
 from .terminal import out, say, style
 
 PROJECT = "project (the nearest devkit.ncl that has targets)"
@@ -205,7 +205,7 @@ def crates_of(dir):
     try:
         project = Project.find(dir)
         return project.index, project.work
-    except Error:
+    except NoProject:
         work = Path(dir).resolve() / "target" / "devkit"
         return Index.load(work), work
 
