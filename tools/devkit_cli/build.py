@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -123,18 +124,41 @@ class Hashes:
         self.path.write_text(json.dumps(self.known))
 
 
-def sources(unit):
-    """The files that the last build of `unit` read, from its dep-info."""
+ENV_DEP = "# env-dep:"
+
+
+def inputs(unit):
+    """The files that the last build of `unit` read, and the names of the
+    environment variables, from its dep-info. None if there is none."""
     try:
         text = unit.dep_info.read_text()
     except OSError:
         return None
-    files = []
+    files, variables = [], []
     for line in text.splitlines():
+        if line.startswith(ENV_DEP):
+            variables.append(line.removeprefix(ENV_DEP).partition("=")[0])
+            continue
         target, _, rest = line.partition(": ")
         if not rest and target.endswith(":"):
             files.append(target[:-1].replace("\\ ", " "))
-    return files
+    for dir in unit.link_dirs:
+        files += sorted(str(p) for p in Path(dir).glob("*.x"))
+    return files, variables
+
+
+def changed_since(unit, start):
+    """Whether a file that the build of `unit` read may have changed since
+    `start`, the time in ns when it began."""
+    def changed(path):
+        try:
+            # Unlike the time of modification, it is also that of a file that
+            # was moved or copied here.
+            return os.stat(path).st_ctime_ns >= start
+        except OSError:
+            return True
+    read = inputs(unit)
+    return read is None or any(changed(path) for path in read[0])
 
 
 def fingerprint(rustc, unit, prints, hashes, clippy):
@@ -142,11 +166,12 @@ def fingerprint(rustc, unit, prints, hashes, clippy):
     h.update("\0".join(command(rustc, unit, clippy)).encode())
     for dep, _ in unit.deps:
         h.update(prints[dep].encode())
-    files = sources(unit)
-    if files is None:
+    read = inputs(unit)
+    if read is None:
         return None
-    for dir in unit.link_dirs:
-        files += sorted(str(p) for p in Path(dir).glob("*.x"))
+    files, variables = read
+    for name in variables:
+        h.update(f"{name}\0{os.environ.get(name)!r}\n".encode())
     for path in files:
         digest = hashes.get(path)
         if digest is None:
@@ -199,7 +224,9 @@ def build(rustc, root, jobs=None, clippy=None):
         for unit in dirty:
             if unit not in built:
                 continue
-            unit_print = fingerprint(rustc, unit, prints, hashes, clippy)
+            unit_print = None
+            if not changed_since(unit, built[unit]):
+                unit_print = fingerprint(rustc, unit, prints, hashes, clippy)
             if unit_print is not None:
                 unit.stamp.write_text(unit_print)
             prints[unit] = unit_print or f"dirty:{unit.name}"
@@ -210,6 +237,9 @@ def build(rustc, root, jobs=None, clippy=None):
 
 
 def run(rustc, units, jobs, clippy):
+    """Builds `units`. Returns when each that was built began, in ns, and what
+    failed."""
+    started = {}
     metadata = {u: threading.Event() for u in units}
     done = {u: threading.Event() for u in units}
     said = {u: [] for u in units}
@@ -239,6 +269,10 @@ def run(rustc, units, jobs, clippy):
                 with output:
                     verb = "checking" if unit.lint else "compiling"
                     print(f"{verb:>12} {unit.name}{' (host)' if unit.host else ''}", file=sys.stderr)
+                # What this leaves if it is interrupted is not what the
+                # fingerprint is of.
+                unit.stamp.unlink(missing_ok=True)
+                started[unit] = time.time_ns()
                 process = subprocess.Popen(command(rustc, unit, clippy), stderr=subprocess.PIPE,
                                            stdout=subprocess.DEVNULL, text=True)
                 for line in process.stderr:
@@ -274,4 +308,4 @@ def run(rustc, units, jobs, clippy):
         t.start()
     for t in threads:
         t.join()
-    return {u for u in units if done[u].is_set()}, errors
+    return {u: started[u] for u in units if done[u].is_set()}, errors

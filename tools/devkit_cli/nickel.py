@@ -4,6 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from . import lock
 from .error import Error
 
 LIBRARY = Path(__file__).with_name("devkit.ncl")
@@ -16,12 +17,12 @@ def literal(text):
 
 def export(source, path):
     """Writes the Nickel `source` to `path` and returns its value."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(source)
-    try:
-        done = subprocess.run(["nickel", "export", "--format", "json", str(path)], capture_output=True, text=True)
-    except FileNotFoundError:
-        raise Error("nickel is not in this devShell")
+    with lock.held(path.with_suffix(".lock")):
+        path.write_text(source)
+        try:
+            done = subprocess.run(["nickel", "export", "--format", "json", str(path)], capture_output=True, text=True)
+        except FileNotFoundError:
+            raise Error("nickel is not in this devShell")
     if done.returncode != 0:
         raise Error(message(done.stderr))
     return json.loads(done.stdout)

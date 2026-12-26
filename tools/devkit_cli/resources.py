@@ -50,6 +50,8 @@ class Step:
         print_ = self.fingerprint()
         if self.stamp.is_file() and self.stamp.read_text() == print_ and all(o.is_file() for o in self.outputs):
             return
+        # What this leaves if it is interrupted is not what the fingerprint is of.
+        self.stamp.unlink(missing_ok=True)
         if subprocess.run(self.command).returncode != 0:
             raise Error(f"devkit-resgen failed for {self.command[2]}")
         self.stamp.parent.mkdir(parents=True, exist_ok=True)

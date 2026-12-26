@@ -1,0 +1,181 @@
+# When crates are built again and in which order, with a stand-in for rustc.
+# Run with `PYTHONPATH=tools python3 tools/devkit_cli/tests/test_build.py`.
+import contextlib
+import io
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from devkit_cli import lock
+from devkit_cli.build import Unit, build
+from devkit_cli.error import Error
+
+# Each line of a source is something to do. Its output is the source and the
+# outputs of its dependencies. Each run adds the name of the crate to `log`.
+RUSTC = """#!{python}
+import json, os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+option = lambda name: args[args.index(name) + 1]
+name, kind, out, source = option("--crate-name"), option("--crate-type"), Path(option("--out-dir")), Path(args[-1])
+base = source.parent
+with open(base / "log", "a") as log:
+    log.write(name + "\\n")
+text = source.read_text()
+lines = text.splitlines()
+files, variables = [source], []
+for line in lines:
+    do, _, what = line.partition(" ")
+    if do == "include":
+        files.append(base / what)
+        text += (base / what).read_text()
+    elif do == "env":
+        variables.append(what)
+        text += str(os.environ.get(what))
+externs = [args[i + 1].partition("=")[2] for i, a in enumerate(args) if a == "--extern"]
+text += "".join(Path(e).read_text() for e in externs if e)
+output = out / (name if kind == "bin" else f"lib{{name}}.rlib")
+(out / f"{{name}}.d").write_text(
+    "".join(f"{{output}}: {{f}}\\n\\n{{f}}:\\n".replace("\\\\ ", " ") for f in files)
+    + "".join(f"# env-dep:{{v}}" + (f"={{os.environ[v]}}" if v in os.environ else "") + "\\n" for v in variables))
+if kind == "rlib":
+    (out / f"lib{{name}}.rmeta").write_text(text)
+    print(json.dumps({{"$message_type": "artifact", "emit": "metadata"}}), file=sys.stderr, flush=True)
+output.write_text(text)
+for line in lines:
+    do, _, what = line.partition(" ")
+    if do == "edit":
+        (base / what).write_text("edited")
+    elif do == "fail":
+        sys.exit(1)
+    elif do == "await":
+        end = time.monotonic() + 10
+        while what not in (base / "log").read_text().split():
+            if time.monotonic() > end:
+                sys.exit(1)
+            time.sleep(0.01)
+"""
+
+
+class Build(unittest.TestCase):
+    """`app` uses `middle`, which uses `base`, and `other`."""
+
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.rustc = self.dir / "rustc"
+        self.rustc.write_text(RUSTC.format(python=sys.executable))
+        self.rustc.chmod(0o755)
+        self.enterContext(mock.patch.dict(os.environ))
+        os.environ.pop("TEST_VALUE", None)
+        for name in ["base", "middle", "other", "app"]:
+            self.write(name, name)
+        self.flags = {}
+
+    def write(self, name, text):
+        (self.dir / f"{name}.rs").write_text(text)
+
+    def unit(self, name, kind, *deps):
+        return Unit(name, kind, self.dir / f"{name}.rs", False, self.dir / "out", self.flags.get(name, []),
+                    [(dep, dep.name) for dep in deps])
+
+    def build(self, fails=None):
+        """Builds `app`, and returns what was compiled for it."""
+        base = self.unit("base", "lib")
+        app = self.unit("app", "bin", self.unit("middle", "lib", base), self.unit("other", "lib"))
+        app.link_dirs = [self.dir]
+        log = self.dir / "log"
+        log.write_text("")
+        with contextlib.redirect_stderr(io.StringIO()):
+            if fails:
+                with self.assertRaisesRegex(Error, fails):
+                    build(str(self.rustc), app)
+            else:
+                self.output = build(str(self.rustc), app).read_text()
+        return sorted(log.read_text().split())
+
+    def test_only_what_changed_and_what_uses_it(self):
+        self.assertEqual(self.build(), ["app", "base", "middle", "other"])
+        self.assertEqual(self.build(), [])
+        self.write("other", "changed")
+        self.assertEqual(self.build(), ["app", "other"])
+        self.assertIn("changed", self.output)
+        self.write("base", "changed too")
+        self.assertEqual(self.build(), ["app", "base", "middle"])
+        self.flags["middle"] = ["-C", "opt-level=0"]
+        self.assertEqual(self.build(), ["app", "middle"])
+        self.write("base", "changed too")
+        self.assertEqual(self.build(), [])
+
+    def test_files_that_a_crate_includes(self):
+        (self.dir / "data").write_text("1")
+        self.write("other", "include data")
+        self.build()
+        (self.dir / "data").write_text("2")
+        self.assertEqual(self.build(), ["app", "other"])
+        (self.dir / "script.x").write_text("")
+        self.assertEqual(self.build(), ["app"])
+
+    def test_environment_variables(self):
+        self.write("other", "env TEST_VALUE")
+        self.build()
+        for value in ["a", "b", "", None]:
+            if value is None:
+                del os.environ["TEST_VALUE"]
+            else:
+                os.environ["TEST_VALUE"] = value
+            self.assertEqual(self.build(), ["app", "other"], value)
+            self.assertEqual(self.build(), [], value)
+
+    def test_going_back_after_a_build_that_did_not_end(self):
+        self.build()
+        self.write("other", "fail")
+        self.assertIn("other", self.build(fails="could not compile other"))
+        self.write("other", "other")
+        self.assertIn("other", self.build())
+        self.assertNotIn("fail", self.output)
+
+    def test_what_was_built_before_a_failure_stays(self):
+        self.write("middle", "fail")
+        self.assertIn("base", self.build(fails="could not compile middle"))
+        self.write("middle", "middle")
+        self.assertNotIn("base", self.build())
+
+    def test_a_file_that_changes_while_it_is_compiled(self):
+        self.write("other", "edit other.rs")
+        self.build()
+        self.assertNotIn("edited", self.output)
+        self.assertEqual(self.build(), ["app", "other"])
+        self.assertIn("edited", self.output)
+        self.assertEqual(self.build(), [])
+
+    def test_a_crate_starts_once_there_is_metadata(self):
+        self.write("base", "await middle")
+        self.assertEqual(self.build(), ["app", "base", "middle", "other"])
+
+
+class Locks(unittest.TestCase):
+    def test_one_at_a_time(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "below" / "lock"
+        said, waiting, got = io.StringIO(), threading.Event(), []
+        said.flush = waiting.set
+
+        def other():
+            with lock.held(path, "another build"):
+                got.append("other")
+
+        thread = threading.Thread(target=other)
+        with contextlib.redirect_stderr(said), lock.held(path, "nobody"):
+            thread.start()
+            self.assertTrue(waiting.wait(10))
+            got.append("first")
+        thread.join(10)
+        self.assertEqual(got, ["first", "other"])
+        self.assertEqual(said.getvalue().split(), "waiting for another build".split())
+
+
+if __name__ == "__main__":
+    unittest.main()

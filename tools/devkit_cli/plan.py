@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import resources
+from . import lock, resources
 from .build import OPT_LEVELS, Unit
 from .error import Error, check_keys
 
@@ -68,8 +68,10 @@ class Plan:
             return self.units[key]
         if name not in self.resources:
             definition = self.evaluation.crates[name]["resources"]
-            self.resources[name] = resources.generate(name, self.index.get(name).dir, definition, self.work,
-                                                      self.resources_apart)
+            # Those of all targets go to the same place.
+            with lock.held(self.work / "resources" / name / "build.lock", f"another build of the resources of {name}"):
+                self.resources[name] = resources.generate(name, self.index.get(name).dir, definition, self.work,
+                                                          self.resources_apart)
         made = self.resources[name]
         out = self.out / "host" if host and self.triple is not None else self.out
         unit = Unit(key[0], "lib", made.source, host, out, self.common(host))

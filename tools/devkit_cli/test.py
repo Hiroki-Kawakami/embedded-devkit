@@ -3,7 +3,7 @@
 # checks them with clippy instead.
 import subprocess
 
-from . import build, generate
+from . import build, generate, lock
 from .context import target_checks, toolchain
 from .error import Error
 from .evaluate import evaluate
@@ -33,16 +33,17 @@ def run(index, work, names, only_target, args, lint=False):
             if "board" in evaluation.target:
                 raise Error(f"{label}: test targets with a board are not supported yet")
             source = dir / "devkit_config.rs"
-            generate.write_if_changed(source, generate.devkit_config(evaluation, evaluation.closure(name), None))
-            plan = Plan(evaluation, index, "debug", dir, source, checks=target_checks(index, None), work=work)
-            ran += 1
-            if lint:
-                try:
-                    build.build(rustc, plan.lint_unit(name, args, host=True, test=True), clippy=clippy)
-                except Error:
-                    failed.append(label)
-                continue
-            program = build.build(rustc, plan.unit(name, host=True, test=True))
+            with lock.held(dir / "build.lock", f"another build of {label}"):
+                generate.write_if_changed(source, generate.devkit_config(evaluation, evaluation.closure(name), None))
+                plan = Plan(evaluation, index, "debug", dir, source, checks=target_checks(index, None), work=work)
+                ran += 1
+                if lint:
+                    try:
+                        build.build(rustc, plan.lint_unit(name, args, host=True, test=True), clippy=clippy)
+                    except Error:
+                        failed.append(label)
+                    continue
+                program = build.build(rustc, plan.unit(name, host=True, test=True))
             print(f"     running {label}", flush=True)
             if subprocess.run([str(program), *args]).returncode != 0:
                 failed.append(label)

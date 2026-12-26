@@ -70,8 +70,10 @@ Builds are for release, unless `--debug`: with debug assertions and overflow
 checks, and without optimization, except in crates that set their own
 `rustc.opt_level`. Both have debug information in the ELF, which is not stored
 in flash. Each target and profile has its own build directory, so going back and
-forth does not rebuild, and a crate is only built again when its sources, its
-flags or a crate it depends on change. The bootloader is always built for release.
+forth does not rebuild, and a crate is only built again when its sources, the
+environment variables that it reads with `env!` or `option_env!`, its flags or a
+crate it depends on change. The bootloader is always built for release. A second
+build of the same target waits for the first.
 
 ## Devices
 

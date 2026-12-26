@@ -5,7 +5,7 @@ import tomllib
 from dataclasses import replace
 from pathlib import Path
 
-from . import build, generate, resources
+from . import build, generate, lock, resources
 from .error import Error
 from .evaluate import evaluate
 from .partitions import for_resources
@@ -57,6 +57,10 @@ class Target:
         self.resolved = resolve(self.evaluation, project.root)
         self.rustc = toolchain(self.resolved.toolchain)["rustc"]
         self.image_dir = project.root / "target" / "image" / name
+
+    def lock(self):
+        """To hold while writing builds, images or generated files."""
+        return lock.held(self.dir / "build.lock", f"another build of {self.name}")
 
     @property
     def crates(self):

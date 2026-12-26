@@ -48,7 +48,8 @@ def switch(args):
     name = project.target(args.target or project.app.default_target)
     target = Target(project, name)
     project.switch(name)
-    path = rustproject.write(target, "release")
+    with target.lock():
+        path = rustproject.write(target, "release")
     print(f"switched to {name}; wrote {path}")
     return 0
 
@@ -67,10 +68,11 @@ def choose_runner(args, target, host, functions):
 
 
 def build_target(args, target, host):
-    elf, resolved = target.build_app(profile(args))
-    if target.project.switched() is None and not (target.project.root / "rust-project.json").exists():
-        rustproject.write(target, profile(args))
-    made = host.make_images(resolved, elf, target.build_bootloader, target.image_dir / profile(args), target.dir)
+    with target.lock():
+        elf, resolved = target.build_app(profile(args))
+        if target.project.switched() is None and not (target.project.root / "rust-project.json").exists():
+            rustproject.write(target, profile(args))
+        made = host.make_images(resolved, elf, target.build_bootloader, target.image_dir / profile(args), target.dir)
     print(f"    finished {elf}", flush=True)
     return made
 
@@ -212,7 +214,8 @@ def clippy(args):
     project = Project.find(args.dir)
     name, crates = target_first(project, args.names)
     target = Target(project, project.target(name))
-    target.lint(profile(args), crates or [project.app.name], args.rest)
+    with target.lock():
+        target.lint(profile(args), crates or [project.app.name], args.rest)
     return 0
 
 

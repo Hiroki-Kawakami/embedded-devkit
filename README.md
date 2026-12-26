@@ -100,6 +100,7 @@ The rules of the evaluation of `devkit.ncl`, how `host.py` files are combined,
 and what the CLI does for images and resources, have tests of their own:
 
 ```sh
+PYTHONPATH=tools python3 tools/devkit_cli/tests/test_build.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_evaluate.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_host.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_images.py
