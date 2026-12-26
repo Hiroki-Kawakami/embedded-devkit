@@ -62,6 +62,10 @@ TRIGGER_WATCHDOG = (
     f"mww {WATCHDOG + WATCHDOG_LOAD:#x} {WATCHDOG_DELAY:#x}",
     f"mww {WATCHDOG:#x} {WATCHDOG_CTRL_ENABLE:#x}",
 )
+# The reset stops the access ports of the Cortex-M33s from incrementing the
+# address. OpenOCD relies on it, and reads and writes one address over and over,
+# until it examines the cores again.
+EXAMINE_AGAIN = {"armv8m": ("rp2350.cm0 arp_examine", "rp2350.cm1 arp_examine"), "rv32imac": ()}
 
 
 def chip(build):
@@ -84,7 +88,7 @@ def chip(build):
         trigger_watchdog=TRIGGER_WATCHDOG,
         # The flash driver follows the cores that become available only while
         # OpenOCD polls, which it does not during the reset.
-        after_reset=(f"rp2xxx _switch_target {other} {CORE0[arch]}",),
+        after_reset=(f"rp2xxx _switch_target {other} {CORE0[arch]}", *EXAMINE_AGAIN[arch]),
         **(riscv if arch == "rv32imac" else {}),
     )
 
