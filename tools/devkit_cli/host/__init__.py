@@ -184,7 +184,6 @@ class Host:
             make(build)
         else:
             build = self.make_flash_images(build)
-        print(f"    images in {dir}", flush=True)
         return build
 
     def program_content(self, build, program):

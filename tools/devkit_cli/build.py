@@ -12,9 +12,10 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import lock
+from . import lock, terminal
 from .changes import Hashes, changed_since, fingerprint
 from .error import Error
+from .terminal import Progress, err, style
 
 EDITION = "2024"
 OPT_LEVELS = {"0", "1", "2", "3", "s", "z"}
@@ -31,6 +32,11 @@ class Action:
     verb = None
     # The steps whose inputs are also those of this one.
     made_of = ()
+
+    @property
+    def diagnostics(self):
+        """What the command said, shown again while the step is fresh."""
+        return self.stamp.with_name(f"{self.stamp.name}.diagnostics")
 
     def waits(self):
         """The steps to wait for, each with whether it has to end, or only to
@@ -131,11 +137,6 @@ class Unit(Action):
     @property
     def stamp(self):
         return self.out / f"{self.name}.fingerprint"
-
-    @property
-    def diagnostics(self):
-        """What clippy said, shown again while the unit is fresh."""
-        return self.out / f"{self.name}.clippy"
 
     @property
     def below(self):
@@ -382,9 +383,10 @@ class Fingerprints:
             step.stamp.write_text(made)
 
 
-def build(roots, work, jobs=None):
-    """Runs the steps `roots` and those that they need. `work` is a directory
-    for what is known about files."""
+def build(roots, work, jobs=None, title="", verb="Building"):
+    """Runs the steps `roots` and those that they need, and returns whether
+    there were any to run. `work` is a directory for what is known about files,
+    and `title` what the progress calls all of it."""
     steps = order(roots)
     hashes = Hashes(work / "hashes.json")
     prints, dirty = Fingerprints(hashes), {}
@@ -393,21 +395,28 @@ def build(roots, work, jobs=None):
             path.parent.mkdir(parents=True, exist_ok=True)
         if any(need in dirty for need in step.needs) or not prints.is_fresh(step):
             dirty[step] = None
-        elif isinstance(step, Unit) and step.lint and step.diagnostics.exists():
-            sys.stderr.write(step.diagnostics.read_text())
+        else:
+            repeat_diagnostics(step)
     errors = []
     if dirty:
-        started, errors = run(list(dirty), prints, jobs or os.cpu_count() or 4)
+        with Progress(verb, title, len(dirty)) as progress:
+            started, errors = run(list(dirty), prints, jobs or os.cpu_count() or 4, progress)
         # Those that were built are not built again after a failure elsewhere.
         for step in dirty:
             if step in started and not step.shared:
                 prints.settle(step, started[step])
     hashes.save()
     if errors:
-        raise Error(f"could not build {', '.join(errors)}")
+        raise Error("could not build ", ", ".join(errors))
+    return bool(dirty)
 
 
-def run(steps, prints, jobs):
+def repeat_diagnostics(step):
+    if step.diagnostics.exists():
+        err.write(step.diagnostics.read_text())
+
+
+def run(steps, prints, jobs, progress):
     """Runs `steps`. Returns when each that succeeded began, in ns, and what
     failed."""
     started = {}
@@ -416,7 +425,6 @@ def run(steps, prints, jobs):
     said = {s: [] for s in steps}
     failed = threading.Event()
     slots = threading.Semaphore(jobs)
-    output = threading.Lock()
     errors = []
 
     def wait(event):
@@ -433,14 +441,8 @@ def run(steps, prints, jobs):
             with slots:
                 if failed.is_set():
                     return
-                if step.shared:
-                    with lock.held(step.stamp.with_name(f"{step.stamp.name}.lock")):
-                        # Another build may have made it meanwhile.
-                        succeeded = prints.is_fresh(step) or execute(step)
-                        if succeeded and step in started:
-                            prints.settle(step, started[step])
-                else:
-                    succeeded = execute(step)
+                with progress.step(step.name):
+                    succeeded = execute_shared(step) if step.shared else execute(step)
             if not succeeded:
                 errors.append(step.name)
                 failed.set()
@@ -451,10 +453,20 @@ def run(steps, prints, jobs):
             errors.append(f"{step.name}: {e}")
             failed.set()
 
+    def execute_shared(step):
+        with lock.held(step.stamp.with_name(f"{step.stamp.name}.lock")):
+            # Another build may have made it meanwhile.
+            if prints.is_fresh(step):
+                repeat_diagnostics(step)
+                return True
+            succeeded = execute(step)
+            if succeeded:
+                prints.settle(step, started[step])
+            return succeeded
+
     def execute(step):
-        if step.verb:
-            with output:
-                print(f"{step.verb:>12} {step.name}{' (host)' if step.host else ''}", file=sys.stderr)
+        if step.verb and (terminal.verbose or not err.live):
+            err.write(style(f"{step.verb:>12} {step.name}{' (host)' if step.host else ''}", "dim"))
         # What this leaves if it is interrupted is not what the fingerprint is
         # of.
         step.stamp.unlink(missing_ok=True)
@@ -465,8 +477,10 @@ def run(steps, prints, jobs):
             report(step, line)
         if process.wait() != 0:
             return False
-        if isinstance(step, Unit) and step.lint:
+        if said[step]:
             step.diagnostics.write_text("".join(said[step]))
+        else:
+            step.diagnostics.unlink(missing_ok=True)
         step.finish()
         return True
 
@@ -475,14 +489,16 @@ def run(steps, prints, jobs):
         with contextlib.suppress(ValueError):
             message = json.loads(line)
         if not isinstance(message, dict):
-            with output:
-                sys.stderr.write(line)
+            text = line
         elif message.get("emit") == "metadata":
             metadata[step].set()
+            return
         elif message.get("$message_type") == "diagnostic" and message.get("rendered"):
-            said[step].append(message["rendered"])
-            with output:
-                sys.stderr.write(message["rendered"])
+            text = message["rendered"]
+        else:
+            return
+        said[step].append(text)
+        err.write(text)
 
     threads = [threading.Thread(target=make, args=(s,)) for s in steps]
     for t in threads:

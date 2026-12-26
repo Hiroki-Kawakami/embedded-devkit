@@ -7,6 +7,7 @@ from .. import process, usb
 from ..error import Error
 from ..image import Elf
 from ..openocd import OpenOcd
+from ..terminal import task
 
 UF2_MAGIC = 0x0a324655, 0x9e5d5157
 UF2_MAGIC_END = 0x0ab16f30
@@ -161,7 +162,8 @@ def swd_write(build, contents):
 
 
 def flash_swd(build, chip, debugger):
-    openocd(debugger, chip, "reset halt", *swd_write(build, build.contents))
+    with task("Writing", "Wrote", "the flash over SWD"):
+        openocd(debugger, chip, "reset halt", *swd_write(build, build.contents))
 
 
 def run_swd(build, chip, debugger):
@@ -178,11 +180,12 @@ def run_swd(build, chip, debugger):
         # Reset needs only the PC. Bit 0 of the entry is the Thumb bit. Not
         # `resume` with the address: it starts all cores of an SMP group there,
         # also core 1, which waits in the boot ROM.
-        openocd(debugger, chip, "reset halt", *reset_to_wait_loop(chip), *write, *loads,
-                f"load_image {{{build.elf}}}", f"reg pc {bootloader.entry & ~1:#x}", "resume")
+        with task("Loading", "Loaded", "the program into RAM over SWD"):
+            openocd(debugger, chip, "reset halt", *reset_to_wait_loop(chip), *write, *loads,
+                    f"load_image {{{build.elf}}}", f"reg pc {bootloader.entry & ~1:#x}", "resume")
     else:
-        openocd(debugger, chip, "reset halt", *swd_write(build, build.contents),
-                *watchdog_reset(chip, 0))
+        with task("Writing", "Wrote", "the flash over SWD"):
+            openocd(debugger, chip, "reset halt", *swd_write(build, build.contents), *watchdog_reset(chip, 0))
 
 
 def by_serial(serial):
@@ -213,18 +216,17 @@ def flash_usb(build, chip, serial):
     if others:
         raise Error(f"{others[0]} is in BOOTSEL mode too, and picotool would mix it up with the board; "
                     "start its program or disconnect it")
-    for i, content in enumerate(build.contents):
-        load = ["load", "-u", "-v", build.file(content), "-t", "bin", "-o", f"{origin + content.offset:#x}"]
-        try:
-            if running and i == 0:
-                # Reboots a program with the reset interface into BOOTSEL mode,
-                # where the device then stays.
-                process.run([process.tool("picotool"), *load, "-F", *by_serial(serial)])
-            else:
-                process.run([process.tool("picotool"), *load, *selection])
-        except Error as e:
-            raise Error(f"{e}; the board has to run a program with the reset interface, such as the USB "
-                        "console, or be in BOOTSEL mode: hold its BOOTSEL button while connecting it to USB")
+    with task("Writing", "Wrote", "the flash over USB", shows_progress=True):
+        for i, content in enumerate(build.contents):
+            load = ["load", "-u", "-v", build.file(content), "-t", "bin", "-o", f"{origin + content.offset:#x}"]
+            # Reboots a program with the reset interface into BOOTSEL mode,
+            # where the device then stays.
+            board = ["-F", *by_serial(serial)] if running and i == 0 else selection
+            try:
+                process.run([process.tool("picotool"), *load, *board], shows_progress=True)
+            except Error as e:
+                raise Error(f"{e}; the board has to run a program with the reset interface, such as the USB "
+                            "console, or be in BOOTSEL mode: hold its BOOTSEL button while connecting it to USB")
 
 
 def run_usb(build, chip, serial):

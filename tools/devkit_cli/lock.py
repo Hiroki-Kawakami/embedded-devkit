@@ -1,7 +1,8 @@
 # Keeps processes from writing the same files at once.
 import contextlib
 import fcntl
-import sys
+
+from . import terminal
 
 
 @contextlib.contextmanager
@@ -14,6 +15,6 @@ def held(path, what=None):
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             if what:
-                print(f"     waiting for {what}", file=sys.stderr, flush=True)
+                terminal.say("Waiting", f"for {what}", "yellow")
             fcntl.flock(file, fcntl.LOCK_EX)
         yield

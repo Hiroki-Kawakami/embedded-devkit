@@ -21,7 +21,8 @@ def write(target, profile):
             steps.append(step)
             triples[step] = group.resolved.triple
     units = [s for s in steps if isinstance(s, build.Unit)]
-    build.build([s for s in steps if s not in units or s.kind == "proc-macro"], target.dir)
+    build.build([s for s in steps if s not in units or s.kind == "proc-macro"], target.dir,
+                title="what rust-analyzer needs")
 
     numbers = {unit: i for i, unit in enumerate(units)}
     crates = []

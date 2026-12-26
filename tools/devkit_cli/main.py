@@ -1,14 +1,16 @@
 # embedded-devkit command line. See docs/cli.md.
 import sys
+import time
 from pathlib import Path
 
-from . import devices, monitor, rustproject, test
+from . import devices, monitor, rustproject, summary, terminal, test
 from .args import arg, command, overview, parse
 from .context import Target
 from .error import Error
 from .host import check_options, load as load_host
 from .index import Index
 from .project import Project
+from .terminal import out, say, style
 
 PROJECT = "project (the nearest devkit.ncl that has targets)"
 PROGRAM = "the program that runs on the board or in the simulator"
@@ -17,6 +19,7 @@ DEVICES = "devices, each by the path of its serial port, its serial number or it
 
 TARGET = arg("target", nargs="?", help="default: the switched target, or that of devkit.ncl")
 DEBUG = arg("--debug", action="store_true", help="the debug build")
+VERBOSE = arg("-v", "--verbose", action="store_true", help="show each crate, and all that the tools say")
 RUNNER = arg("--runner", metavar="R", help="default: that of the target, or of its soc")
 PORT = arg("--port", metavar="D", help="the device for the console and to write to flash through")
 CONSOLE_PORT = arg("--console-port", metavar="D", help="that for the console only")
@@ -37,7 +40,8 @@ def targets(args):
     default = project.definition.default_target
     for name in project.definition.targets:
         marks = [m for m, on in [("default", name == default), ("switched", name == switched)] if on]
-        print(name + (f" ({', '.join(marks)})" if marks else ""))
+        shown = style(name, "bold", "green") if name == (switched or default) else name
+        out.write(shown + (style(f" ({', '.join(marks)})", "dim") if marks else ""))
     return 0
 
 
@@ -69,15 +73,19 @@ def choose_runner(args, target, host, functions):
 
 def build_target(args, target, host):
     with target.lock():
-        programs, resolved = target.build(profile(args))
+        began, images = time.monotonic(), target.image_dir / profile(args)
+        programs, resolved, changed = target.build(profile(args))
         if target.project.switched() is None and not (target.project.root / "rust-project.json").exists():
             rustproject.write(target, profile(args))
-        made = host.make_images(resolved, programs, target.image_dir / profile(args), target.dir)
-    print(f"    finished {made.elf}", flush=True)
+        before = summary.contents(images)
+        made = host.make_images(resolved, programs, images, target.dir)
+        # What runners made there is gone.
+        changed = changed or not summary.contents(images).items() <= before.items()
+    summary.show(target.title(profile(args)), made, began, changed)
     return made
 
 
-@command(PROJECT, "build", TARGET, DEBUG)
+@command(PROJECT, "build", TARGET, DEBUG, VERBOSE)
 def build(args):
     """build the application of the target, its other programs and the images
     for the flash"""
@@ -87,7 +95,7 @@ def build(args):
 
 @command(PROJECT, "run", TARGET, RUNNER, PORT, CONSOLE_PORT, FLASH_PORT, DEBUGGER,
          arg("--script", metavar="FILE", help="carry out the commands in the file, and end"), PLAIN, DEBUG,
-         rest="args")
+         VERBOSE, rest="args")
 def run(args):
     """build, then start it with a runner of the soc, which may take arguments,
     and show it as `monitor` does, or carry out a script and end"""
@@ -102,7 +110,7 @@ def run(args):
     return host.run(runner, made, connection, selected.debugger, args.rest, args.script, args.plain)
 
 
-@command(PROJECT, "flash", TARGET, RUNNER, PORT, FLASH_PORT, DEBUGGER, DEBUG)
+@command(PROJECT, "flash", TARGET, RUNNER, PORT, FLASH_PORT, DEBUGGER, DEBUG, VERBOSE)
 def flash(args):
     """build, then write it to flash without starting it"""
     target, host = named_target(args)
@@ -158,7 +166,8 @@ def list_devices(args):
     """list those that are connected, or give one a name"""
     match args.action, args.names:
         case None, []:
-            print("\n".join(devices.table()))
+            heading, *rows = devices.table()
+            out.write("\n".join([style(heading, "bold") if rows else heading, *rows]))
         case "name", [name, device]:
             print(f"{name} is {devices.set_name(name, device)}")
         case "unname", [name]:
@@ -204,7 +213,7 @@ def crates_of(dir):
 @command(CRATES, "clippy", arg("names", nargs="*", metavar=("[target]", "crate"), help="default: the application"),
          arg("--tests", action="store_true",
              help="check the crates with their tests, for the test targets without a board; takes no target"),
-         DEBUG, rest="args")
+         DEBUG, VERBOSE, rest="args")
 def clippy(args):
     """check the application of the target, or the crates of it that are named,
     with clippy, which gets the args"""
@@ -216,11 +225,12 @@ def clippy(args):
     target = Target(project, project.target(name))
     with target.lock():
         target.lint(profile(args), crates or [target.app_crate], args.rest)
+    say("Checked", target.title(profile(args)), "green")
     return 0
 
 
 @command(CRATES, "test", arg("crates", nargs="*", metavar="crate", help="default: all that have test_targets"),
-         arg("--target", metavar="T", help="only this test target"), rest="args")
+         arg("--target", metavar="T", help="only this test target"), VERBOSE, rest="args")
 def run_tests(args):
     """build and run the tests of the crates for each of their test targets;
     the programs get the args"""
@@ -235,10 +245,11 @@ def execute(args):
             raise Error("-C needs a directory")
         dir, args = args[1], args[2:]
     if not args or args[0] in ("help", "-h", "--help"):
-        print(overview())
+        out.write(overview())
         return 0 if args else 1
     parsed = parse(args[0], args[1:])
     parsed.dir = dir
+    terminal.verbose = getattr(parsed, "verbose", False)
     return parsed.function(parsed)
 
 
@@ -246,5 +257,6 @@ def main():
     try:
         sys.exit(execute(sys.argv[1:]))
     except Error as e:
-        print(f"devkit: {e}", file=sys.stderr)
+        message = str(e).removesuffix(e.failed)
+        terminal.err.write(f"{style('error:', 'bold', 'red')} {message}{style(e.failed, 'bold', 'red')}")
         sys.exit(1)

@@ -82,6 +82,16 @@ crate it depends on change. The bootloader is always built for release, and
 procedural macros without optimization, unless they set `rustc.opt_level`. A
 second build of the same target waits for the first.
 
+A build ends with what it takes of the flash, each program of its part, and of
+the RAM, where `static` is all but the heap, with the stacks. It repeats the
+warnings of crates that it does not compile again. What OpenOCD and other tools
+say is shown if they fail.
+
+On a terminal, a line shows the progress, and esptool and picotool show theirs.
+Anywhere else, each crate has a line of its own, and there are no colors.
+`NO_COLOR` turns them off on a terminal too. `-v`, for `build`, `run`, `flash`,
+`clippy` and `test`, shows each crate and all that the tools say.
+
 ## Devices
 
 A device is named by the path of its serial port, by its USB serial number,
@@ -264,7 +274,8 @@ these modules. For all of them, there are:
 |---|---|
 | `image.Elf` | the entry point and segments of an ELF file |
 | `openocd.OpenOcd` | runs OpenOCD commands, with the OpenOCD of a host tool and a `debugger` |
-| `process.run` | runs a command, and turns a failure into an error message |
+| `process.run` | runs a command, and turns a failure into an error message, after what the command said; one that `shows_progress` has the terminal |
+| `terminal.task` | within `with`, says what is being done, and at the end how long it took |
 | `process.tool(name)` | the path of a host tool |
 
 The host tools come from the devShell, whose `nix/platforms.nix` lists those of

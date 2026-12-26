@@ -107,6 +107,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_images.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_project.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_resources.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_target.py
+PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 ```
 
 ## Crates

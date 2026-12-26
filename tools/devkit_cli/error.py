@@ -1,5 +1,9 @@
 class Error(Exception):
-    pass
+    """`failed`, if given, is the end of the message, and names what failed."""
+
+    def __init__(self, message, failed=""):
+        super().__init__(message + failed)
+        self.failed = failed
 
 
 def check_keys(where, table, allowed, required=frozenset()):

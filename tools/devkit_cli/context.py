@@ -9,6 +9,7 @@ from .error import Error
 from .evaluate import evaluate
 from .partitions import for_resources
 from .plan import Plan
+from .summary import title
 from .target import APP, resolve
 
 
@@ -113,9 +114,12 @@ class Target:
         """Where `build` leaves the application."""
         return self.dir / profile / self.app_crate
 
+    def title(self, profile):
+        return title(self.app_crate, self.name, profile)
+
     def build(self, profile):
-        """The ELF of each program, by its name, and `resolved` with the images
-        of resources in its partitions."""
+        """The ELF of each program, by its name, `resolved` with the images of
+        resources in its partitions, and whether anything had to be built."""
         plans, steps = [], {}
         for group in self.groups:
             by_profile = {}
@@ -125,10 +129,11 @@ class Target:
                 plan = self.plan(group, programs, own)
                 plans.append(plan)
                 steps |= {p.name: plan.program(p.crate) for p in programs}
-        build.build(steps.values(), self.dir)
+        changed = build.build(steps.values(), self.dir, title=self.title(profile))
         made = {name: r for plan in plans for name, r in plan.resources.items()}
         partitions = resources.place(made.values(), self.resolved.partitions, self.dir / "resources.partition")
-        return {name: step.output for name, step in steps.items()}, replace(self.resolved, partitions=partitions)
+        programs = {name: step.output for name, step in steps.items()}
+        return programs, replace(self.resolved, partitions=partitions), changed
 
     def lint(self, profile, crates, args):
         """Checks `crates` of the programs with clippy."""
@@ -139,4 +144,4 @@ class Target:
             if plan is None:
                 raise Error(f"crate `{crate}` is not part of target `{self.name}`")
             units.append(plan.lint_unit(crate, args))
-        build.build(units, self.dir)
+        build.build(units, self.dir, title=self.title(profile), verb="Checking")

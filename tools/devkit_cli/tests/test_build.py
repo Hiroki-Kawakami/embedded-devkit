@@ -61,6 +61,8 @@ for line in lines:
     do, _, what = line.partition(" ")
     if do == "edit":
         (base / what).write_text("edited")
+    elif do == "warn":
+        print(json.dumps({{"$message_type": "diagnostic", "rendered": f"warning: {{what}}\\n"}}), file=sys.stderr)
     elif do == "fail":
         sys.exit(1)
     elif do == "await":
@@ -104,7 +106,7 @@ class Build(unittest.TestCase):
         app = self.program(app)
         log = self.dir / "log"
         log.write_text("")
-        with contextlib.redirect_stderr(io.StringIO()):
+        with contextlib.redirect_stderr(io.StringIO()) as self.said:
             if fails:
                 with self.assertRaisesRegex(Error, fails):
                     build([app, *more], self.dir)
@@ -137,6 +139,17 @@ class Build(unittest.TestCase):
         self.assertEqual(self.build(), ["app", "middle"])
         self.write("base", "changed too")
         self.assertEqual(self.build(), [])
+
+    def test_warnings_until_they_are_fixed(self):
+        self.write("other", "warn unused")
+        self.write("app", "warn dead")
+        for built in (["app", "base", "middle", "other"], []):
+            self.assertEqual(self.build(), built)
+            self.assertEqual([self.said.getvalue().count(f"warning: {w}\n") for w in ("unused", "dead")], [1, 1])
+        self.write("other", "fixed")
+        self.build()
+        self.build()
+        self.assertEqual(self.said.getvalue(), "warning: dead\n")
 
     def test_files_that_a_crate_includes(self):
         (self.dir / "data").write_text("1")
@@ -281,7 +294,7 @@ class LinkedApart(Build):
             got.append("first")
         thread.join(10)
         self.assertEqual(got, ["first", "other"])
-        self.assertEqual(said.getvalue().split(), "waiting for another build".split())
+        self.assertEqual(said.getvalue().split(), "Waiting for another build".split())
 
 
 if __name__ == "__main__":

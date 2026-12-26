@@ -8,6 +8,8 @@ from .context import target_checks, toolchain
 from .error import Error
 from .evaluate import evaluate
 from .plan import Plan
+from .summary import title
+from .terminal import out, say
 
 HOST_TOOLCHAIN = "nightly"
 
@@ -39,16 +41,18 @@ def run(index, work, names, only_target, args, lint=False):
                 ran += 1
                 if lint:
                     try:
-                        build.build([plan.lint_unit(name, args, host=True, test=True)], dir)
+                        build.build([plan.lint_unit(name, args, host=True, test=True)], dir, title=title(name, target),
+                                    verb="Checking")
+                        say("Checked", title(name, target), "green")
                     except Error:
                         failed.append(label)
                     continue
                 program = plan.unit(name, host=True, test=True)
-                build.build([program], dir)
-            print(f"     running {label}", flush=True)
+                build.build([program], dir, title=title(name, target))
+            say("Running", title(name, target), "cyan", stream=out)
             if subprocess.run([str(program.output), *args]).returncode != 0:
                 failed.append(label)
     if only_target is not None and ran == 0:
         raise Error(f"no crate has a test target `{only_target}`")
     if failed:
-        raise Error(f"{'clippy failed' if lint else 'tests failed'}: {', '.join(failed)}")
+        raise Error("clippy failed: " if lint else "tests failed: ", ", ".join(failed))

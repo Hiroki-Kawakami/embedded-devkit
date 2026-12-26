@@ -4,6 +4,7 @@ import argparse
 import textwrap
 
 from .error import Error
+from .terminal import style
 
 GROUPS = {}
 COMMANDS = {}
@@ -41,10 +42,12 @@ def command(group, name, *args, rest=None):
 def overview():
     lines = ["usage: devkit [-C dir] <command> [args]", "       devkit <command> --help"]
     for group, parsers in GROUPS.items():
-        lines += ["", f"{group}:"]
+        lines += ["", style(f"{group}:", "bold")]
         for parser in parsers:
             usage = " ".join(parser.format_usage().split()).removeprefix("usage: devkit ")
-            lines += textwrap.wrap(usage, 90, initial_indent="  ", subsequent_indent="      ")
+            name = usage.split()[0]
+            first, *others = textwrap.wrap(usage, 90, initial_indent="  ", subsequent_indent="      ")
+            lines += [first.replace(name, style(name, "bold", "cyan"), 1), *others]
             lines += textwrap.wrap(parser.description, 80, initial_indent="          ", subsequent_indent="          ")
     return "\n".join(lines)
 

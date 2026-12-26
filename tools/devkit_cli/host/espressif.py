@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from .. import process
 from ..error import Error
 from ..image import Elf
+from ..terminal import task
 
 PORT_VARIABLE = "ESPTOOL_PORT"
 
@@ -70,15 +71,16 @@ def write_release(build):
 
 
 def esptool(chip, port, *args, env=None):
-    process.run([process.tool("esptool"), "--chip", chip.name, "--port", port, *args], env=env)
+    process.run([process.tool("esptool"), "--chip", chip.name, "--port", port, *args], env=env, shows_progress=True)
 
 
 def write_flash(build, chip, port, contents, *options):
     args = []
     for content in contents:
         args += [f"{content.offset:#x}", str(build.file(content))]
-    esptool(chip, port, *options, "write-flash", "--flash-mode", "keep", "--flash-freq", "keep", "--flash-size", "keep",
-            *args)
+    with task("Writing", "Wrote", "the flash over USB", shows_progress=True):
+        esptool(chip, port, *options, "write-flash", "--flash-mode", "keep", "--flash-freq", "keep", "--flash-size",
+                "keep", *args)
 
 
 def flash(build, chip, port):
@@ -97,4 +99,5 @@ def run(build, chip, port):
     path.write_bytes(image(chip, build.resolved, segments, bootloader.entry))
     config = build.dir / "esptool.cfg"
     config.write_text(KEEP_RUNNING_CONFIG)
-    esptool(chip, port, "--no-stub", "load-ram", str(path), env={"ESPTOOL_CFGFILE": str(config)})
+    with task("Loading", "Loaded", "the program into RAM", shows_progress=True):
+        esptool(chip, port, "--no-stub", "load-ram", str(path), env={"ESPTOOL_CFGFILE": str(config)})
