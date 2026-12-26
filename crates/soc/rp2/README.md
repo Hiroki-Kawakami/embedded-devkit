@@ -57,10 +57,8 @@ reset starts, and the code of the wait loop.
 
 ### How `swd` works
 
-OpenOCD erases blocks of 64 KB. The runner therefore first reads the blocks that
-it writes only partly, and writes back what it does not change. Otherwise,
-erasing for one file could erase what was already written of another, or a data
-partition without an image.
+The runner erases and writes only the sectors of 4 KB that hold what it writes,
+so a data partition without an image, such as that of NVS, keeps its contents.
 
 OpenOCD's `reset` leaves clocks and peripherals as the last program set them, so
 `devkit run` resets everything but the oscillators through the watchdog. On the

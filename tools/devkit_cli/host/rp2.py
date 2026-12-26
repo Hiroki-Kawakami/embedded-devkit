@@ -12,10 +12,8 @@ UF2_MAGIC = 0x0a324655, 0x9e5d5157
 UF2_MAGIC_END = 0x0ab16f30
 UF2_FAMILY_ID_PRESENT = 0x2000
 UF2_PAYLOAD = 256
+# The least of the flash that can be erased.
 SECTOR = 0x1000
-
-# What OpenOCD's driver erases at once.
-ERASE_BLOCK = 0x10000
 
 WATCHDOG_CTRL_TRIGGER = 0x80000000
 WATCHDOG_SCRATCH4 = 0x1c
@@ -35,21 +33,34 @@ BOOTSEL_USB_IDS = RP2040_BOOTSEL_USB_ID, RP2350_BOOTSEL_USB_ID
 RP2040_BOOTSEL_SERIAL = "E0C9125B0D9B"
 
 
+def whole_sectors(contents):
+    """The data of each run of sectors that `contents` are in, by its offset in
+    the flash. The rest of them is as erased."""
+    sectors = {}
+    for content in contents:
+        at, end = content.offset, content.offset + len(content.data)
+        while at < end:
+            start = at % SECTOR
+            part = content.data[at - content.offset:][:SECTOR - start]
+            sectors.setdefault(at - start, bytearray(b"\xff" * SECTOR))[start:start + len(part)] = part
+            at += len(part)
+    runs = {}
+    begin = end = None
+    for offset, data in sorted(sectors.items()):
+        if offset != end:
+            begin = offset
+        runs.setdefault(begin, bytearray()).extend(data)
+        end = offset + SECTOR
+    return runs
+
+
 def uf2(contents, origin, family):
     """A UF2 file that writes `contents` to the flash at `origin`, and leaves
     the sectors that have none of them alone."""
     # Whole sectors, as the RP2040's boot ROM may leave others wrong (erratum
     # RP2040-E14).
-    sectors = {}
-    for content in contents:
-        at, end = content.offset, content.offset + len(content.data)
-        while at < end:
-            sector, start = divmod(at, SECTOR)
-            part = content.data[at - content.offset:][:SECTOR - start]
-            sectors.setdefault(sector, bytearray(b"\xff" * SECTOR))[start:start + len(part)] = part
-            at += len(part)
-    pages = [(origin + sector * SECTOR + at, data[at:at + UF2_PAYLOAD])
-             for sector, data in sorted(sectors.items()) for at in range(0, SECTOR, UF2_PAYLOAD)]
+    pages = [(origin + offset + at, data[at:at + UF2_PAYLOAD])
+             for offset, data in whole_sectors(contents).items() for at in range(0, len(data), UF2_PAYLOAD)]
     return b"".join(struct.pack("<8I476sI", *UF2_MAGIC, UF2_FAMILY_ID_PRESENT, address, UF2_PAYLOAD, i, len(pages),
                                 family, bytes(page), UF2_MAGIC_END) for i, (address, page) in enumerate(pages))
 
@@ -132,53 +143,31 @@ def reset_to_wait_loop(chip):
     ]
 
 
-def swd_write(build, chip, debugger, contents):
-    """OpenOCD commands that write `contents`, with the chip halted. OpenOCD
-    erases whole blocks, so this first reads back what else is in those that
-    `contents` cover only partly."""
-    blocks = {}
-    for content in contents:
-        end = content.offset + len(content.data)
-        for block in range(content.offset // ERASE_BLOCK, -(-end // ERASE_BLOCK)):
-            start = block * ERASE_BLOCK
-            data, covered = blocks.setdefault(block, (bytearray(b"\xff" * ERASE_BLOCK), bytearray(ERASE_BLOCK)))
-            lo, hi = max(content.offset, start), min(end, start + ERASE_BLOCK)
-            data[lo - start:hi - start] = content.data[lo - content.offset:hi - content.offset]
-            covered[lo - start:hi - start] = b"\1" * (hi - lo)
-
+def swd_write(build, contents):
+    """OpenOCD commands that write `contents`, with the chip halted, and leave
+    the sectors that have none of them alone."""
     dir = build.dir / "swd"
     dir.mkdir(parents=True, exist_ok=True)
-    partial = sorted(block for block, (_, covered) in blocks.items() if 0 in covered)
-    if partial:
-        openocd(debugger, chip, "reset halt", *(f"flash read_bank 0 {{{dir / f'read-{b}.bin'}}} "
-                                                f"{b * ERASE_BLOCK:#x} {ERASE_BLOCK:#x}" for b in partial))
-        for block in partial:
-            old = (dir / f"read-{block}.bin").read_bytes()
-            data, covered = blocks[block]
-            for i, written in enumerate(covered):
-                if not written:
-                    data[i] = old[i]
-
     origin = build.resolved.memory["flash"].origin
     commands = []
-    for block, (data, _) in sorted(blocks.items()):
-        path = dir / f"block-{block}.bin"
+    for offset, data in whole_sectors(contents).items():
+        path = dir / f"flash-{offset:#x}.bin"
         path.write_bytes(data)
-        address = origin + block * ERASE_BLOCK
-        commands += [f"flash erase_address {address:#x} {ERASE_BLOCK:#x}",
+        address = origin + offset
+        commands += [f"flash erase_address {address:#x} {len(data):#x}",
                      f"flash write_image {{{path}}} {address:#x} bin",
                      f"verify_image {{{path}}} {address:#x} bin"]
     return commands
 
 
 def flash_swd(build, chip, debugger):
-    openocd(debugger, chip, "reset halt", *swd_write(build, chip, debugger, build.contents))
+    openocd(debugger, chip, "reset halt", *swd_write(build, build.contents))
 
 
 def run_swd(build, chip, debugger):
     if build.boot_mode == "lrun":
         app = Elf(build.elf)
-        write = swd_write(build, chip, debugger, build.data)
+        write = swd_write(build, build.data)
         bootloader = Elf(build.bootloader)
         dir = build.dir / "swd"
         loads = []
@@ -192,7 +181,7 @@ def run_swd(build, chip, debugger):
         openocd(debugger, chip, "reset halt", *reset_to_wait_loop(chip), *write, *loads,
                 f"load_image {{{build.elf}}}", f"reg pc {bootloader.entry & ~1:#x}", "resume")
     else:
-        openocd(debugger, chip, "reset halt", *swd_write(build, chip, debugger, build.contents),
+        openocd(debugger, chip, "reset halt", *swd_write(build, build.contents),
                 *watchdog_reset(chip, 0))
 
 

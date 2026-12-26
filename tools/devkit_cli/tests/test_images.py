@@ -89,6 +89,22 @@ class Release(unittest.TestCase):
         self.assertEqual(blocks[1][8][:6], b"table\xff")
         self.assertEqual(blocks[32][8][:2], b"\0\xff")
 
+    def test_swd_erases_only_the_sectors_it_writes(self):
+        contents = [Content("bootloader", 0, bytes(0x1001)), Content("app", 0xa000, b"app"),
+                    Content("partitions", 0x3000, b"table")]
+        with tempfile.TemporaryDirectory() as dir:
+            build = SimpleNamespace(dir=Path(dir), resolved=SimpleNamespace(
+                memory={"flash": SimpleNamespace(origin=0x10000000)}))
+            commands = rp2.swd_write(build, contents)
+            self.assertEqual([c for c in commands if "erase" in c],
+                             [f"flash erase_address {0x10000000 + at:#x} {size:#x}"
+                              for at, size in [(0, 0x2000), (0x3000, 0x1000), (0xa000, 0x1000)]])
+            self.assertEqual({p.name: p.read_bytes() for p in (Path(dir) / "swd").iterdir()}, {
+                "flash-0x0.bin": bytes(0x1001).ljust(0x2000, b"\xff"),
+                "flash-0x3000.bin": b"table".ljust(0x1000, b"\xff"),
+                "flash-0xa000.bin": b"app".ljust(0x1000, b"\xff"),
+            })
+
 
 if __name__ == "__main__":
     unittest.main()
