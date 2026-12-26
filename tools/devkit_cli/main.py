@@ -2,23 +2,26 @@
 import sys
 from pathlib import Path
 
-from . import monitor, rustproject, test
+from . import devices, monitor, rustproject, test
 from .args import arg, command, overview, parse
 from .context import Target
 from .error import Error
-from .host import load as load_host
+from .host import check_options, load as load_host
 from .index import Index
 from .project import Project
 
 PROJECT = "project (the nearest devkit.ncl of an app)"
 PROGRAM = "the program that runs on the board or in the simulator"
 CRATES = "crates"
+DEVICES = "devices, each by the path of its serial port, its serial number or its name"
 
 TARGET = arg("target", nargs="?", help="default: the switched target, or that of devkit.ncl")
 DEBUG = arg("--debug", action="store_true", help="the debug build")
 RUNNER = arg("--runner", metavar="R", help="default: that of the target, or of its soc")
-PORT = arg("--port", metavar="P", help="the serial port of the board, by its path or serial number")
-DEBUGGER = arg("--debugger", metavar="S", help="the serial number of the debugger, if there are several")
+PORT = arg("--port", metavar="D", help="the device for the console and to write to flash through")
+CONSOLE_PORT = arg("--console-port", metavar="D", help="that for the console only")
+FLASH_PORT = arg("--flash-port", metavar="D", help="that to write to flash through only")
+DEBUGGER = arg("--debugger", metavar="D", help="the debugger, for a runner that goes through one")
 PLAIN = arg("--plain", action="store_true", help="print lines rather than use the whole screen")
 
 
@@ -56,6 +59,13 @@ def named_target(args):
     return target, load_host(target)
 
 
+def choose_runner(args, target, host, functions):
+    name = host.runner_name(args.runner or target.resolved.runner)
+    if name in functions:
+        check_options(name, functions[name], args.flash_port, args.debugger)
+    return name
+
+
 def build_target(args, target, host):
     elf, resolved = target.build_app(profile(args))
     if target.project.switched() is None and not (target.project.root / "rust-project.json").exists():
@@ -73,7 +83,7 @@ def build(args):
     return 0
 
 
-@command(PROJECT, "run", TARGET, RUNNER, PORT, DEBUGGER,
+@command(PROJECT, "run", TARGET, RUNNER, PORT, CONSOLE_PORT, FLASH_PORT, DEBUGGER,
          arg("--script", metavar="FILE", help="carry out the commands in the file, and end"), PLAIN, DEBUG,
          rest="args")
 def run(args):
@@ -83,39 +93,42 @@ def run(args):
         raise Error(f"there is no script {args.script}")
     target, host = named_target(args)
     needs_console = args.script or target.resolved.console != "none"
-    connection = (host.console if needs_console else host.connection)(target, args.port)
+    selected = host.select(target, args.port, args.console_port, args.flash_port, args.debugger)
+    runner = choose_runner(args, target, host, host.runners)
+    connection = (host.console if needs_console else host.connection)(target, selected)
     made = build_target(args, target, host)
-    runner = host.runner_name(args.runner or made.resolved.runner)
-    return host.run(runner, made, connection, args.debugger, args.rest, args.script, args.plain)
+    return host.run(runner, made, connection, selected.debugger, args.rest, args.script, args.plain)
 
 
-@command(PROJECT, "flash", TARGET, RUNNER, PORT, DEBUGGER, DEBUG)
+@command(PROJECT, "flash", TARGET, RUNNER, PORT, FLASH_PORT, DEBUGGER, DEBUG)
 def flash(args):
     """build, then write it to flash without starting it"""
     target, host = named_target(args)
-    connection = host.connection(target, args.port)
-    made = build_target(args, target, host)
-    host.flash(host.runner_name(args.runner or made.resolved.runner), made, connection, args.debugger)
+    selected = host.select(target, args.port, None, args.flash_port, args.debugger)
+    runner = choose_runner(args, target, host, host.flashers)
+    connection = host.connection(target, selected)
+    host.flash(runner, build_target(args, target, host), connection, selected.debugger)
     return 0
 
 
-def running(project, name, profile, port):
+def running(project, name, profile, args):
     """The options of devkit-monitor for the program that runs, and its ELF."""
     target = Target(project, project.target(name))
-    return load_host(target).console(target, port).options, target.elf(profile)
+    host = load_host(target)
+    return host.console(target, host.select(target, args.port, args.console_port)).options, target.elf(profile)
 
 
-@command(PROGRAM, "monitor", TARGET, PORT, PLAIN, DEBUG)
+@command(PROGRAM, "monitor", TARGET, PORT, CONSOLE_PORT, PLAIN, DEBUG)
 def show(args):
     """show its logs and output, and send it commands and input"""
-    program = running(Project.find(args.dir), args.target, profile(args), args.port)
+    program = running(Project.find(args.dir), args.target, profile(args), args)
     return monitor.execute(monitor.command(*program, plain=args.plain))
 
 
-@command(PROGRAM, "script", TARGET, arg("file", metavar="FILE"), PORT, DEBUG)
+@command(PROGRAM, "script", TARGET, arg("file", metavar="FILE"), PORT, CONSOLE_PORT, DEBUG)
 def script(args):
     """carry out the commands in a file"""
-    program = running(Project.find(args.dir), args.target, profile(args), args.port)
+    program = running(Project.find(args.dir), args.target, profile(args), args)
     return monitor.execute(monitor.command(*program, script=args.file))
 
 
@@ -125,15 +138,55 @@ def target_first(project, names):
 
 
 @command(PROGRAM, "cmd", arg("lines", nargs="+", metavar=("[target] LINE", "LINE"),
-                        help="what to carry out, after the target if it is not the default"), PORT)
+                        help="what to carry out, after the target if it is not the default"), PORT, CONSOLE_PORT)
 def cmd(args):
     """carry out commands, each of them quoted"""
     project = Project.find(args.dir)
     name, lines = target_first(project, args.lines)
     if not lines:
         raise Error("there is no command")
-    connection, _ = running(project, name, "release", args.port)
+    connection, _ = running(project, name, "release", args)
     return monitor.execute([monitor.tool(), "cmd", *connection, "--", *lines])
+
+
+@command(DEVICES, "devices",
+         arg("action", nargs="?", metavar="name|unname", help="give a device a name, for all projects, or remove it"),
+         arg("names", nargs="*", metavar=("NAME", "DEVICE")))
+def list_devices(args):
+    """list those that are connected, or give one a name"""
+    match args.action, args.names:
+        case None, []:
+            print("\n".join(devices.table()))
+        case "name", [name, device]:
+            print(f"{name} is {devices.set_name(name, device)}")
+        case "unname", [name]:
+            devices.remove_name(name)
+        case _:
+            raise Error("expected `devices`, `devices name NAME DEVICE` or `devices unname NAME`")
+    return 0
+
+
+@command(DEVICES, "use", arg("names", nargs="*", metavar=("[target]", "device"), help="the same as --port"),
+         PORT, CONSOLE_PORT, FLASH_PORT, DEBUGGER,
+         arg("--clear", action="store_true", help="find the devices again"))
+def use(args):
+    """make the target keep to devices where the options of a command name none,
+    or show those that it keeps to"""
+    project = Project.find(args.dir)
+    name, others = target_first(project, args.names)
+    if len(others) > 1 or others and args.port:
+        raise Error("expected a target and one device")
+    target = Target(project, project.target(name))
+    wanted = devices.by_use(args.port or next(iter(others), None), args.console_port, args.flash_port, args.debugger)
+    if args.clear and wanted:
+        raise Error("name devices or --clear, not both")
+    if target.resolved.console == "socket":
+        raise Error("the simulator has no serial port or debugger")
+    if wanted or args.clear:
+        devices.use(project, target.name, wanted or None)
+    for kind, kept in devices.used(project, target.name).items():
+        print(f"{target.name}: {kind} {devices.shown(kept)}")
+    return 0
 
 
 def crates_of(dir):

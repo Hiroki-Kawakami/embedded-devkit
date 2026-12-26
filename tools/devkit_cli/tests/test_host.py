@@ -8,9 +8,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from devkit_cli import monitor, usb
+from devkit_cli import devices, monitor, usb
 from devkit_cli.error import Error
-from devkit_cli.host import Host, flasher, runner
+from devkit_cli.host import Host, check_options, flasher, runner
 from devkit_cli.target import Debugger, resolve_host
 
 
@@ -88,14 +88,18 @@ class Connections(unittest.TestCase):
             def __exit__(self, *_):
                 pass
 
+        self.devices = []
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(mock.patch.object(monitor, "Lent", Lent))
-        self.enterContext(mock.patch.dict(os.environ))
+        self.enterContext(mock.patch.object(usb, "devices", lambda: self.devices))
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.dir / "config")}))
         os.environ.pop("TOOL_PORT", None)
 
-    def connect(self, console, port=None, usb_ids=("1:2", "3:4"), needed=False):
-        target = SimpleNamespace(resolved=SimpleNamespace(console=console, usb_ids=usb_ids), dir="dir")
+    def connect(self, console, port=None, usb_ids=("1:2", "3:4"), needed=False, **options):
+        target = SimpleNamespace(resolved=SimpleNamespace(console=console, usb_ids=usb_ids), dir=self.dir, name="t",
+                                 project=SimpleNamespace(work=self.dir))
         host = Host([module(PORT_VARIABLE="TOOL_PORT")])
-        return (host.console if needed else host.connection)(target, port)
+        return (host.console if needed else host.connection)(target, host.select(target, port, **options))
 
     def ports(self, connection, uses_port):
         """What is lent, and the port that the tool gets."""
@@ -115,15 +119,50 @@ class Connections(unittest.TestCase):
 
     def test_uart(self):
         uart, usb = ["--port", "p"], ["--usb", "1:2,3:4"]
-        self.assertEqual(self.ports(self.connect("uart", "p"), True), ([(uart, "shared"), (usb, "closed")], "/dev/found"))
+        self.assertEqual(self.ports(self.connect("uart", "p"), True), ([(uart, "closed")], "/dev/found"))
         self.assertEqual(self.ports(self.connect("uart", "p"), False), ([(uart, "shared")], None))
+        self.assertEqual(self.ports(self.connect("uart", console_port="p"), True)[0],
+                         [(uart, "shared"), (usb, "closed")])
+        self.assertEqual(self.ports(self.connect("uart", console_port="p", flash_port="q"), True)[0],
+                         [(uart, "shared"), (["--port", "q"], "closed")])
         self.assertEqual(self.ports(self.connect("uart"), True), ([(usb, "closed")], "/dev/found"))
+        for flash_port in [None, "q"]:
+            with self.assertRaisesRegex(Error, "is a UART; name the serial port"):
+                self.connect("uart", flash_port=flash_port, needed=True)
         os.environ["TOOL_PORT"] = "variable"
-        self.assertEqual(self.ports(self.connect("uart"), True)[0], [(["--port", "variable"], "closed")])
-        with self.assertRaisesRegex(Error, "is a UART; name the serial port"):
-            self.connect("uart", needed=True)
+        connection = self.connect("uart", needed=True)
+        self.assertEqual(self.ports(connection, True)[0], [(["--port", "variable"], "closed")])
+        self.assertEqual(self.connect("uart", console_port="p").flash_device, "variable")
+
+    def test_usb_with_one_port_named(self):
+        self.devices = [usb.Device("1:2", "A", (), ("/dev/a",)), usb.Device("7:8", "U", (), ("/dev/u",))]
+        ids = ["--usb", "1:2,3:4"]
+        for option in ["console_port", "flash_port"]:
+            # The board, also if it is not connected now.
+            for name in ["/dev/a", "A", "B"]:
+                connection = self.connect("usb", **{option: name})
+                self.assertEqual((connection.options, connection.flash_device), (["--port", name], name))
+        connection = self.connect("usb", flash_port="U")
+        self.assertEqual(self.ports(connection, True)[0], [(ids, "shared"), (["--port", "U"], "closed")])
+        connection = self.connect("usb", console_port="U")
+        self.assertEqual(self.ports(connection, True)[0], [(["--port", "U"], "shared"), (ids, "closed")])
+
+    def test_the_same_port_by_other_names(self):
+        self.devices = [usb.Device("1:2", "A", (), ("/dev/a",))]
+        connection = self.connect("uart", console_port="/dev/a", flash_port="A")
+        self.assertEqual(self.ports(connection, True)[0], [(["--port", "A"], "closed")])
+        connection = self.connect("uart", console_port="/dev/a")
+        self.assertEqual(self.ports(connection, True)[0], [(["--usb", "1:2,3:4"], "closed")])
+
+    def test_several_boards(self):
+        self.devices = [usb.Device("1:2", serial, (), (f"/dev/{serial}",)) for serial in "AB"]
+        for console, option in [("usb", "--port"), ("none", "--port"), ("uart", "--flash-port")]:
+            with self.assertRaisesRegex(Error, f"(?s)choose one with {option}:.*number A.*number B"):
+                self.ports(self.connect(console), True)
 
     def test_none(self):
+        with self.assertRaisesRegex(Error, "has no console"):
+            self.connect("none", console_port="p")
         self.assertEqual(self.ports(self.connect("none", "p"), True), ([(["--port", "p"], "closed")], "/dev/found"))
         self.assertEqual(self.ports(self.connect("none"), False), ([], None))
         self.assertEqual(self.connect("none").run(lambda port: None, False, None), 0)
@@ -143,8 +182,79 @@ class Connections(unittest.TestCase):
 
     def test_simulator(self):
         self.assertEqual(self.connect("socket").options[0], "--socket")
-        with self.assertRaisesRegex(Error, "no serial port"):
-            self.connect("socket", "p")
+        for option in ["port", "console_port", "flash_port", "debugger"]:
+            with self.assertRaisesRegex(Error, "no serial port or debugger"):
+                self.connect("socket", **{option: "p"})
+
+
+class Kept(unittest.TestCase):
+    """The names of devices, and those that a target keeps to."""
+
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.project = SimpleNamespace(work=self.dir / "work")
+        self.board = usb.Device("1:2", "A", ("Board",), ("/dev/a",))
+        self.probe = usb.Device("5:6", "P", ("Some CMSIS-DAP",), ("/dev/p",))
+        self.devices = [self.board, self.probe]
+        self.enterContext(mock.patch.object(usb, "devices", lambda: self.devices))
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.dir / "config")}))
+
+    def select(self, variable=None, **options):
+        options = {"port": None, "console_port": None, "flash_port": None, "debugger": None, **options}
+        return devices.select(devices.by_use(**options), variable, devices.used(self.project, "t"))
+
+    def use(self, **options):
+        options = {"port": None, "console_port": None, "flash_port": None, "debugger": None, **options}
+        devices.use(self.project, "t", devices.by_use(**options))
+
+    def test_names(self):
+        self.assertEqual(devices.set_name("board1", "/dev/a"), "A")
+        self.assertEqual(devices.set_name("same", "board1"), "A")
+        self.assertEqual(self.select(port="board1"), devices.Devices("A", "A"))
+        self.assertEqual(self.select(debugger="board1", port="/dev/x"), devices.Devices("/dev/x", "/dev/x", "A"))
+        self.assertRegex(devices.table()[1], r"^/dev/a +1:2 +A +board1, same +Board$")
+        devices.remove_name("board1")
+        with self.assertRaisesRegex(Error, "no device has the name `board1`"):
+            devices.remove_name("board1")
+
+    def test_names_that_are_not_possible(self):
+        for name, device, message in [("a/b", "A", "cannot be a name"), ("P", "A", "is the serial number of a device"),
+                                      ("b", "B", "B is not connected")]:
+            with self.assertRaisesRegex(Error, message):
+                devices.set_name(name, device)
+        self.devices = [usb.Device("1:9", "A", ("Boot ROM",), ())]
+        with self.assertRaisesRegex(Error, "has neither a serial port nor a debugger"):
+            devices.set_name("b", "A")
+
+    def test_devices_without_a_number_of_their_own(self):
+        self.devices = [usb.Device("1:2", "", (), ("/dev/a",)), usb.Device("1:2", "0", (), ("/dev/b",)),
+                        usb.Device("1:2", "0", (), ("/dev/c",)), usb.Device("1:2", "D", (), ("/dev/d0", "/dev/d1"))]
+        for path in ["/dev/a", "/dev/b", "/dev/d1"]:
+            self.assertEqual(devices.set_name("n", path), path)
+
+    def test_use(self):
+        self.use(port="/dev/a", debugger="P")
+        self.assertEqual(self.select(), devices.Devices("A", "A", "P"))
+        self.use(console_port="P")
+        self.assertEqual(self.select(), devices.Devices("P", "A", "P"))
+        self.assertEqual(self.select("v"), devices.Devices("v", "v", "P"))
+        self.assertEqual(self.select("v", flash_port="f"), devices.Devices("v", "f", "P"))
+        self.assertEqual(self.select(port="p", console_port="c"), devices.Devices("c", "p", "P"))
+        self.assertEqual(devices.used(self.project, "other"), {})
+        devices.use(self.project, "t", None)
+        self.assertEqual(self.select(), devices.Devices())
+
+    def test_use_by_name(self):
+        devices.set_name("n", "A")
+        self.devices = [self.probe]
+        self.use(port="n")
+        self.assertEqual(self.select().flash, "A")
+        devices.set_name("n", "P")
+        self.assertEqual(self.select().flash, "P")
+        devices.remove_name("n")
+        with self.assertRaisesRegex(Error, "no device has the name `n`, which `devkit use` keeps"):
+            self.select()
+        self.assertEqual(self.select(port="x").flash, "x")
 
 
 class Selection(unittest.TestCase):
@@ -162,7 +272,8 @@ class Selection(unittest.TestCase):
             got.update(selection)
 
         resolved = SimpleNamespace(usb_ids=("1:2",), debugger=interface and Debugger(interface, 1000))
-        connection = SimpleNamespace(name=name, flash=lambda write, uses_port: write("port" if uses_port else None))
+        connection = SimpleNamespace(flash_device=name, flash_option="--flash-port",
+                                     flash=lambda write, uses_port: write("port" if uses_port else None))
         Host([module(flash, BOOT_ROM_USB_ID="1:9")]).flash("f", SimpleNamespace(resolved=resolved), connection, debugger)
         return got
 
@@ -183,7 +294,7 @@ class Selection(unittest.TestCase):
         self.board("A", "/dev/a")
         self.assertEqual(self.flash("serial"), {"serial": "A"})
         self.board("B", id="1:9")
-        with self.assertRaisesRegex(Error, "(?s)choose one with --port:.*number A.*number B"):
+        with self.assertRaisesRegex(Error, "(?s)choose one with --flash-port:.*number A.*number B"):
             self.flash("serial")
 
     def test_a_board_by_name(self):
@@ -225,8 +336,15 @@ class Selection(unittest.TestCase):
     def test_debugger_errors(self):
         with self.assertRaisesRegex(Error, "no `host.debugger`"):
             self.flash("debugger", interface=None)
-        with self.assertRaisesRegex(Error, "`f` uses no debugger"):
-            self.flash("path", debugger="P")
+
+    def test_options_that_a_runner_does_not_use(self):
+        for selects_by, flash_port, debugger, message in [
+                ("path", None, "P", "`f` uses no debugger"), ("debugger", "p", None, "choose it with --debugger"),
+                (None, "p", None, "uses no port")]:
+            with self.assertRaisesRegex(Error, message):
+                check_options("f", SimpleNamespace(selects_by=selects_by), flash_port, debugger)
+        check_options("f", SimpleNamespace(selects_by="debugger"), None, "P")
+        check_options("f", SimpleNamespace(selects_by="serial"), "p", None)
 
 
 class Devices(unittest.TestCase):

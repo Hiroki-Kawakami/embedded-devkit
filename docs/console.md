@@ -82,8 +82,9 @@ whole screen, with a line for input:
 
 With `--plain`, or if the output is not a terminal, it prints lines instead.
 
-The port is that with [`--port`](cli.md#commands), or the only one with the USB
-IDs of the board. A UART behind an adapter always needs `--port`.
+The port is that of the [device](cli.md#devices) that is named or kept to, or the
+only one with the USB IDs of the board. A UART behind an adapter always has to be
+named.
 
 ## Sharing the port
 

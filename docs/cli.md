@@ -42,15 +42,20 @@ targets for the same board.
 | `targets` | list the targets |
 | `switch [target]` | make the target the one to use, and write `rust-project.json` for rust-analyzer |
 | `build [target] [--debug]` | build the application of the target, its bootloader and the [images](#images) for the flash |
-| `run [target] [--runner R] [--port P] [--debugger S] [--script FILE] [--plain] [--debug] [-- args]` | build, then start it with a runner, which may take arguments, and show it as `monitor` does, or carry out a script and end |
-| `flash [target] [--runner R] [--port P] [--debugger S] [--debug]` | build, then write it to flash without starting it |
-| `monitor [target] [--port P] [--plain] [--debug]` | show the logs and output of the program that runs, and send it [commands and input](console.md) |
-| `script [target] FILE [--port P] [--debug]` | have it carry out the commands in a file |
-| `cmd [target] LINE... [--port P]` | have it carry out commands, each of them quoted |
+| `run [target] [--runner R] [devices] [--script FILE] [--plain] [--debug] [-- args]` | build, then start it with a runner, which may take arguments, and show it as `monitor` does, or carry out a script and end |
+| `flash [target] [--runner R] [devices] [--debug]` | build, then write it to flash without starting it |
+| `monitor [target] [devices] [--plain] [--debug]` | show the logs and output of the program that runs, and send it [commands and input](console.md) |
+| `script [target] FILE [devices] [--debug]` | have it carry out the commands in a file |
+| `cmd [target] LINE... [devices]` | have it carry out commands, each of them quoted |
+| `devices` | list the [devices](#devices) that are connected |
+| `devices name NAME DEVICE`, `devices unname NAME` | give a device a name, for all projects, or remove it |
+| `use [target] [device] [devices]` | make the target keep to devices, or show those that it keeps to |
+| `use [target] --clear` | find the devices again |
 | `clippy [target] [crate...] [--debug] [-- args]` | check the application, or the named crates of the target, with clippy |
 | `test [crate...] [--target T] [-- args]` | build and run the tests of crates |
 | `clippy --tests [crate...] [-- args]` | check crates with their tests, for the host |
 
+`[devices]` are the options that name [devices](#devices).
 `devkit <command> --help` describes the arguments, which can come in any order.
 
 Without a target, they use the switched target, else `default_target`, else the
@@ -61,29 +66,62 @@ the first build writes `rust-project.json` for its target.
 On a board, the program goes on after either. `monitor`, `script` and `cmd` need
 the ELF file of the last build, and build nothing.
 
-`--port` names a serial port, by its path or by the serial number of its USB
-device, which stays the same wherever it is connected. What it is depends on
-where the target has its console, [`host.console`](configuration.md#the-host):
-
-| `host.console` | without `--port` | with it |
-|---|---|---|
-| `usb` | the only port with the board's USB IDs; an error if there are several | the board, for the console and to write to |
-| `uart` | an error, before anything is built, except for `flash` | the port that the UART is connected to; tools write through the only port with the board's USB IDs |
-| `none` | `run` ends once the program is started; `monitor`, `script`, `cmd` and `run --script` are errors | the board to write to |
-| `socket` | the simulator | an error |
-
-The `usb` runners write to the board that `--port` names. A runner that goes
-through a debugger writes to what that is connected to. `--debugger` names it by
-its serial number; without it, there must be only one of the kind that
-[`host.debugger`](configuration.md#the-host) of the target says. An error about
-several boards or debuggers lists their serial numbers.
-
 Builds are for release, unless `--debug`: with debug assertions and overflow
 checks, and without optimization, except in crates that set their own
 `rustc.opt_level`. Both have debug information in the ELF, which is not stored
 in flash. Each target and profile has its own build directory, so going back and
 forth does not rebuild, and a crate is only built again when its sources, its
 flags or a crate it depends on change. The bootloader is always built for release.
+
+## Devices
+
+A device is named by the path of its serial port, by its USB serial number,
+which stays the same wherever it is connected, or by the name that `devices name`
+gave it:
+
+| option | names |
+|---|---|
+| `--port` | what has the console, and what to write to the flash through |
+| `--console-port` | only the former; not for `flash` |
+| `--flash-port` | only the latter; for `run`, `flash` and `use` |
+| `--debugger` | the debugger, for a runner that goes through one, such as `swd`; for `run`, `flash` and `use` |
+
+For each of the three uses, it is the device of the option, `--port` after the
+others, else that of the environment variable of the SoC's tools, if they have
+one, such as `ESPTOOL_PORT`, which is like `--port`, else what the target keeps
+to by `use`. Otherwise it is found:
+
+- What to write through is the only device with the board's USB IDs, and the
+  debugger the only one of the kind that
+  [`host.debugger`](configuration.md#the-host) says. An error about several of
+  them lists their serial numbers.
+- Where the console is depends on [`host.console`](configuration.md#the-host).
+  For `usb`, it is the board that is written to, and the other way round if only
+  the console is named. For `uart`, it has to be named, except for `flash`. For
+  `none`, `run` ends once the program is started, and what needs a console is an
+  error. For `socket`, the simulator, naming any device is an error.
+
+A runner that goes through a debugger writes to what that is connected to, and
+`--flash-port` is an error; `--port` is then for the console only. `--debugger`
+is an error for the other runners. What a target keeps to is not, so that it can
+have devices for several runners.
+
+```sh
+devkit devices name board1 /dev/cu.usbmodem1101
+devkit use pico board1             # the same as --port board1
+devkit use pico --debugger probe1  # besides that
+devkit run pico                    # on board1, wherever it is connected
+devkit run pico --runner swd       # through probe1
+```
+
+`use` keeps the serial number of a device, its path if it has none of its own, or
+its name if it was given by that. If the device is not connected, commands fail
+rather than take another. Only what has a serial port or is a debugger can be
+given a name or used, so not a board whose boot ROM waits for a program.
+
+The names are in `$XDG_CONFIG_HOME/embedded-devkit/devices.json`, by default in
+`~/.config`, and what the targets keep to in `target/devkit/devices.json` of the
+project.
 
 ## Images
 
@@ -169,7 +207,7 @@ def flash_usb(build, port):
 | `bootloader_image(resolved, elf)` | returns the bootloader's image, from its ELF as an `image.Elf` |
 | `write_release(build)` | writes `build.contents` to `build.dir` as one file |
 | `make_images(build)` | instead of these two, for a SoC without a bootloader: writes all that its runners need |
-| `PORT_VARIABLE` | an environment variable that names the port to write through, if `--port` does not |
+| `PORT_VARIABLE` | an environment variable that names a [device](#devices) as `--port` does |
 | `BOOT_ROM_USB_ID` | the USB ID of a board whose boot ROM waits for a program, if that is not one of `host.usb_id` |
 
 The images are made before a runner is called. What differs between boot modes is
@@ -234,5 +272,5 @@ All are in the project, and none belong in git.
 | `target/devkit/<target>/generated/` | [linker scripts](configuration.md#generated-files), of the application and the bootloader |
 | `target/devkit/test/<crate>/<test target>/` | the build directories of tests |
 | `target/devkit/resources/<crate>/` | the [resources](resources.md) of crates |
-| `target/devkit/index.json`, `switched` | the crates that the CLI found, and the switched target |
+| `target/devkit/index.json`, `switched`, `devices.json` | the crates that the CLI found, the switched target, and the devices that targets keep to |
 | `target/image/<target>/<profile>/` | the [images](#images), and what runners make from them; each build starts it anew |

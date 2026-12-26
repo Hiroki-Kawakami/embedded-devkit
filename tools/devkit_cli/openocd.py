@@ -5,15 +5,19 @@ from .error import Error
 USB_NAMES = {"cmsis-dap": "CMSIS-DAP"}
 
 
-def find_debugger(interface, serial):
-    """The serial number of the debugger with `serial`, or of the only one that
-    is connected. None if it has none, or this cannot tell which there are."""
+def is_debugger(device, interfaces=tuple(USB_NAMES)):
+    return any(USB_NAMES[interface] in name for interface in interfaces for name in device.names)
+
+
+def find_debugger(interface, name):
+    """The serial number of the debugger that `name`, that number or the path of
+    a port it has, stands for, or of the only one that is connected. None if it
+    has none, or this cannot tell which there are."""
     if interface not in USB_NAMES:
-        return serial
-    device = usb.choose(serial, lambda d: any(USB_NAMES[interface] in name for name in d.names),
-                        f"{interface} debugger", "--debugger")
+        return name
+    device = usb.choose(name, lambda d: is_debugger(d, [interface]), f"{interface} debugger", "--debugger")
     if device is None:
-        raise Error(f"there is no debugger with the serial number {serial}")
+        raise Error(f"there is no debugger with the serial number {name}")
     return device.serial or None
 
 

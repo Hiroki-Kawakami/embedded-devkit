@@ -42,7 +42,8 @@ reset starts, and the code of the wait loop.
   interface of pico-sdk, such as the USB console of the generic boards. The
   first write reboots such a program into BOOTSEL mode, where `devkit flash`
   leaves the board. Otherwise, hold its BOOTSEL button while connecting it to
-  USB. [`--port`](../../../docs/cli.md#commands) selects one of several boards.
+  USB. [`--port` or `--flash-port`](../../../docs/cli.md#devices) selects one of
+  several boards; it cannot write through a UART.
   Its serial number is the same in BOOTSEL mode, though an RP2040, which has none
   of its own, shows one over USB there that all have in common: `--port` takes
   that of its flash, which `picotool info -a` lists as the flash ID. A board that

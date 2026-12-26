@@ -7,7 +7,7 @@ import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .. import monitor, openocd, partitions, usb
+from .. import devices, monitor, openocd, partitions, usb
 from ..error import Error
 from ..image import Elf, app_image
 
@@ -82,9 +82,15 @@ def data_contents(resolved):
     )
 
 
-def check_debugger(name, function, debugger):
+def check_options(name, function, flash_port, debugger):
+    """That the runner `name` uses what the options name. What the target keeps
+    to may be for its other runners."""
     if debugger and function.selects_by != "debugger":
         raise Error(f"runner `{name}` uses no debugger")
+    if flash_port and function.selects_by == "debugger":
+        raise Error(f"runner `{name}` writes through a debugger; choose it with --debugger")
+    if flash_port and function.selects_by is None:
+        raise Error(f"runner `{name}` uses no port to write through")
 
 
 def marked(module, kind):
@@ -113,27 +119,53 @@ class Host:
             raise Error(f"no runner `{name}`; expected one of {', '.join(sorted(self.runners))}")
         return name
 
-    def connection(self, target, port):
-        """To the program of `target`, on the board that `port` names, or the
-        only one there is. Its `options` are None if that does not tell where
-        the console is."""
-        kind, usb_ids = target.resolved.console, target.resolved.usb_ids
-        if kind == "socket":
-            if port:
-                raise Error("the simulator has no serial port")
-            return monitor.Socket(monitor.socket_path(target.dir))
-        variable = os.environ.get(self.find("PORT_VARIABLE") or "")
-        name = variable if kind == "uart" else port or variable
-        usb = monitor.port_options(name, usb_ids)
-        return monitor.Board({"usb": usb, "uart": monitor.port_options(port)}.get(kind), usb, name)
+    def board_ids(self, resolved):
+        """The USB IDs of the board, also while its boot ROM waits."""
+        return [*resolved.usb_ids, *filter(None, [self.find("BOOT_ROM_USB_ID")])]
 
-    def console(self, target, port):
+    def select(self, target, port=None, console_port=None, flash_port=None, debugger=None):
+        """The `Devices` to use for `target`, with these options."""
+        named = devices.by_use(port, console_port, flash_port, debugger)
+        if target.resolved.console == "socket":
+            if named:
+                raise Error("the simulator has no serial port or debugger")
+            return devices.Devices()
+        if console_port and target.resolved.console == "none":
+            raise Error("the target has no console")
+        variable = os.environ.get(self.find("PORT_VARIABLE") or "")
+        return devices.select(named, variable, devices.used(target.project, target.name))
+
+    def connection(self, target, selected):
+        """To the program of `target`, on the `selected` devices, or the only
+        board there is. Its `options` are None if that does not tell where the
+        console is."""
+        resolved = target.resolved
+        if resolved.console == "socket":
+            return monitor.Socket(monitor.socket_path(target.dir))
+        console, flash = selected.console, selected.flash
+        option = "--flash-port" if console or resolved.console == "uart" else "--port"
+        if resolved.console == "usb":
+            # The console and what is written to are the same board, unless one
+            # of them goes through something else.
+            ids = self.board_ids(resolved)
+            if console and not flash and usb.can_be_board(console, ids):
+                flash = console
+            elif flash and not console and usb.can_be_board(flash, ids):
+                console = flash
+        options = {
+            "usb": monitor.port_options(console, resolved.usb_ids),
+            "uart": monitor.port_options(console),
+        }.get(resolved.console)
+        return monitor.Board(options, flash, resolved.usb_ids, option)
+
+    def console(self, target, selected):
         """The `connection`, for what needs the console."""
-        connection = self.connection(target, port)
+        connection = self.connection(target, selected)
         if connection.options is None:
             raise Error({
                 "none": "the target has no console",
-                "uart": "the console of the target is a UART; name the serial port that it is connected to with --port",
+                "uart": "the console of the target is a UART; name the serial port that it is connected to with "
+                        "--port or --console-port",
                 "usb": "the target has no `host.usb_id` to find the serial port by; name it with --port",
             }[target.resolved.console])
         return connection
@@ -172,13 +204,13 @@ class Host:
         return build
 
     def selection(self, function, build, connection, port, debugger):
-        """The argument of `function` for the board. `debugger` is the serial
-        number of the one to use, if it was given."""
+        """The argument of `function` for the board. `debugger` is the one to
+        use, or None to find it."""
         if function.selects_by == "path":
             return {"port": port}
         if function.selects_by == "serial":
-            ids = [*build.resolved.usb_ids, *filter(None, [self.find("BOOT_ROM_USB_ID")])]
-            return {"serial": usb.board(connection.name, ids)}
+            ids = self.board_ids(build.resolved)
+            return {"serial": usb.board(connection.flash_device, ids, connection.flash_option)}
         if function.selects_by == "debugger":
             wanted = build.resolved.debugger
             if wanted is None:
@@ -191,7 +223,6 @@ class Host:
         if name not in self.flashers:
             raise Error(f"runner `{name}` cannot write to flash")
         function = self.flashers[name]
-        check_debugger(name, function, debugger)
         connection.flash(lambda port: function(build, **self.selection(function, build, connection, port, debugger)),
                          function.selects_by == "path")
 
@@ -201,7 +232,6 @@ class Host:
         function = self.runners[name]
         if args and not function.takes_args:
             raise Error(f"runner `{name}` takes no arguments")
-        check_debugger(name, function, debugger)
         options = {"args": args, "scripted": script is not None} if function.takes_args else {}
 
         def launch(port):

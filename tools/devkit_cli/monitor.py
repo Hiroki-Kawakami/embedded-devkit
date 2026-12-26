@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from . import process
+from . import process, usb
 from .error import Error
 
 
@@ -98,28 +98,40 @@ def port_options(name, usb_ids=()):
 
 class Board:
     """The connection to a board. `options` are devkit-monitor's for the port of
-    its console, and `usb` for that of its USB connector. None if it is not
-    known, or there is none. `name` is that of the latter, if it was given."""
+    its console. None if it is not known, or there is none. `flash_device` is
+    what to write through, by its path or serial number, or None to find one
+    with one of `usb_ids`, and `flash_option` what the user chooses it with."""
 
-    def __init__(self, options, usb, name):
+    def __init__(self, options, flash_device, usb_ids, flash_option):
         self.options = options
-        self.usb = usb
-        self.name = name
+        self.flash_device = flash_device
+        self.usb_ids = usb_ids
+        self.flash_option = flash_option
+
+    def same_port(self, flash):
+        """Whether the options `flash` are for the port of the console too."""
+        if self.options == flash:
+            return True
+        named = [value for kind, value in (self.options, flash) if kind == "--port"]
+        return usb.same(*named) if len(named) == 2 else usb.is_only_board(named[0], self.usb_ids)
 
     @contextlib.contextmanager
     def lent(self, uses_port):
         """The path of the port for a tool that uses it, or None."""
+        flash = port_options(self.flash_device, self.usb_ids)
+        if uses_port and flash is None:
+            raise Error("the target has no `host.usb_id` to find the serial port by; name it with "
+                        f"{self.flash_option}")
+        if uses_port and not self.flash_device:
+            usb.check_only_port(self.usb_ids, self.flash_option)
         with contextlib.ExitStack() as stack:
-            if self.options and not (uses_port and self.options == self.usb):
+            if self.options and not (uses_port and self.same_port(flash)):
                 stack.enter_context(Lent(self.options, shared=True))
             port = None
             if uses_port:
-                if self.usb is None:
-                    raise Error("the target has no `host.usb_id` to find the serial port by; name it with --port")
-                port = stack.enter_context(Lent(self.usb, shared=False)).port
+                port = stack.enter_context(Lent(flash, shared=False)).port
                 if port is None:
-                    kind, value = self.usb
-                    raise Error(f"there is no serial port {value if kind == '--port' else 'of the board'}")
+                    raise Error(f"there is no serial port {self.flash_device or 'of the board'}")
             yield port
 
     def flash(self, write, uses_port):
