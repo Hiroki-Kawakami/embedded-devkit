@@ -6,8 +6,6 @@ fun devkit => devkit.soc {
   arch = "armv6m",
   max_cores = 2,
   cores = 2,
-  main_stack_size = 8192,
-  interrupt_stack_size = 2048,
   memory = {
     sram = { origin = 0x20000000, length = 0x42000 },
     flash = { origin = 0x10000000, xip = true },
@@ -17,15 +15,23 @@ fun devkit => devkit.soc {
     lrun = { code = "sram", data = "sram" },
   },
   boot_mode = "xip",
-  bootloader = {
-    crate = "soc_rp2_boot",
-    flash = { offset = 0x0, length = 0x4000 },
-    sram = { offset = 0x3c000, length = 0x6000 },
-    partition_table = 0x3000,
+  programs = {
+    bootloader = { crate = "soc_rp2_boot", profile = "release" },
+    app = {
+      main_stack_size = 8192,
+      interrupt_stack_size = 2048,
+      code = { kernel = "ram", uart_isr = "normal" },
+    },
+  },
+  layout = {
+    flash = {
+      bootloader = { offset = 0x0, length = 0x3000 },
+      partition_table = { offset = 0x3000 },
+    },
+    ram.bootloader = { memory = "sram", offset = 0x3c000, length = 0x6000 },
   },
   partition_align = { app = 0x1000, data = 0x1000 },
   code_memory = { ram = "sram" },
-  code = { kernel = "ram", uart_isr = "normal" },
   host = {
     usb_id = "2e8a:000a",
     debugger = { interface = "cmsis-dap", speed = 5000 },

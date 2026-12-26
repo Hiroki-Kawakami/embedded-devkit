@@ -6,32 +6,29 @@ from dataclasses import replace
 
 from .error import Error
 from .image import HEADER_SIZE
-from .target import section_group
+from .target import APP, PARTITION_TABLE, section_group
 
 # What the kernel needs besides the interrupt stacks of the other cores, and
 # some for the application.
 MIN_HEAP = 0x1000
 
 
-def app_memory(resolved):
-    """The memories for code, data and code in RAM that the application is
-    linked to, the sizes of its main stack, its interrupt stack and the smallest
-    heap it can have, and its other places for code."""
+def program_memory(resolved, program):
+    """The memories for code, data and code in RAM that `program` is linked to,
+    the sizes of its main stack, its interrupt stack and the smallest heap it can
+    have, and its other places for code."""
+    if program.name != APP:
+        # It has no heap, and only one stack, which takes what is left.
+        ram = resolved.layout.ram[program.name]
+        return ram, ram, ram, 0, 0, 0, []
     code = resolved.code
     if code.xip:
-        flash = resolved.app_flash
+        flash = resolved.layout.flash[APP]
         code = replace(flash, origin=flash.origin + HEADER_SIZE, length=flash.length - HEADER_SIZE)
-    interrupt_stack = resolved.interrupt_stack_size
+    interrupt_stack = program.interrupt_stack_size
     heap = MIN_HEAP + (resolved.cores - 1) * interrupt_stack
-    return (code, resolved.data, resolved.ram_code, resolved.main_stack_size, interrupt_stack, heap,
+    return (code, resolved.data, resolved.ram_code, program.main_stack_size, interrupt_stack, heap,
             resolved.places)
-
-
-def bootloader_memory(resolved):
-    """The same for the bootloader, which runs from RAM. It has no heap, and
-    only one stack, which takes what is left."""
-    sram = resolved.bootloader_sram
-    return sram, sram, sram, 0, 0, 0, []
 
 
 def region(memory):
@@ -97,10 +94,10 @@ def write_if_changed(path, text):
         path.write_text(text)
 
 
-def write_linker_files(dir, resolved, memory, ram_groups):
-    *memories, places = memory
-    write_if_changed(dir / "memory.x", memory_x(*memories, places, resolved.partition_table.origin))
-    write_if_changed(dir / "code.x", code_x(ram_groups))
+def write_linker_files(dir, resolved, program):
+    *memories, places = program_memory(resolved, program)
+    write_if_changed(dir / "memory.x", memory_x(*memories, places, resolved.layout.flash[PARTITION_TABLE].origin))
+    write_if_changed(dir / "code.x", code_x(resolved.ram_groups if program.name == APP else []))
     write_if_changed(dir / "places.x", places_x(places))
     write_if_changed(dir / "copy.x", copy_x(places))
 
@@ -122,25 +119,25 @@ def target_module(resolved, settings):
     def spans(xip):
         return ", ".join(span(m) for m in resolved.memory.values() if m.xip == xip)
 
-    bootloader = [
-        "    /// Where the bootloader is stored.",
-        f"    pub const BOOTLOADER_FLASH: Range<usize> = {span(resolved.bootloader_flash)};",
-        "    /// What the bootloader uses while it runs.",
-        f"    pub const BOOTLOADER_SRAM: Range<usize> = {span(resolved.bootloader_sram)};",
-    ] if resolved.bootloader_crate else []
+    def places(kind, doc, table):
+        return [
+            f"        /// {doc}",
+            f"        pub mod {kind} {{",
+            "            use core::ops::Range;",
+            "",
+            *(f"            pub const {name.upper()}: Range<usize> = {span(m)};" for name, m in table.items()),
+            "        }",
+        ] if table else []
+
+    app = resolved.programs[APP]
     lines = [
         f"    {constant('arch', resolved.arch_name)}",
         f"    {constant('soc', resolved.soc_name)}",
         f"    {constant('board', resolved.board_name)}",
         f"    {constant('boot_mode', resolved.boot_mode)}",
         f"    {constant('cores', resolved.cores)}",
-        f"    {constant('main_stack_size', resolved.main_stack_size)}",
-        f"    {constant('interrupt_stack_size', resolved.interrupt_stack_size)}",
         "    /// All of the flash, mapped.",
         f"    pub const FLASH: Range<usize> = {span(resolved.memory['flash'])};",
-        "    /// Where the partition table is stored.",
-        f"    pub const PARTITION_TABLE: Range<usize> = {span(resolved.partition_table)};",
-        *bootloader,
         "    /// The memories code executes from in place.",
         f"    pub const XIP: &[Range<usize>] = &[{spans(True)}];",
         "    /// The memories that can be loaded to.",
@@ -151,6 +148,20 @@ def target_module(resolved, settings):
         "        use core::ops::Range;",
         "",
         *(f"        pub const {region(m).upper()}: Range<usize> = {span(m)};" for m in resolved.memory.values()),
+        "    }",
+        "",
+        "    pub mod programs {",
+        "        pub mod app {",
+        f"            {constant('main_stack_size', app.main_stack_size)}",
+        f"            {constant('interrupt_stack_size', app.interrupt_stack_size)}",
+        "        }",
+        "    }",
+        "",
+        "    /// Of the programs besides the application, by their names.",
+        "    pub mod layout {",
+        *places("flash", "Where they and the partition table are stored.",
+                {name: m for name, m in resolved.layout.flash.items() if name != APP}),
+        *places("ram", "What they use while they run.", resolved.layout.ram),
         "    }",
     ]
     names = {m.group(1).upper() for line in lines if (m := re.match(r"    pub (?:const|mod) (\w+)", line))}

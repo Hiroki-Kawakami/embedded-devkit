@@ -10,7 +10,7 @@ from .host import check_options, load as load_host
 from .index import Index
 from .project import Project
 
-PROJECT = "project (the nearest devkit.ncl of an app)"
+PROJECT = "project (the nearest devkit.ncl that has targets)"
 PROGRAM = "the program that runs on the board or in the simulator"
 CRATES = "crates"
 DEVICES = "devices, each by the path of its serial port, its serial number or its name"
@@ -34,9 +34,9 @@ def targets(args):
     """list the targets"""
     project = Project.find(args.dir)
     switched = project.switched()
-    for name in project.app.targets:
-        marks = [m for m, on in [("default", name == project.app.default_target), ("switched", name == switched)]
-                 if on]
+    default = project.definition.default_target
+    for name in project.definition.targets:
+        marks = [m for m, on in [("default", name == default), ("switched", name == switched)] if on]
         print(name + (f" ({', '.join(marks)})" if marks else ""))
     return 0
 
@@ -45,7 +45,7 @@ def targets(args):
 def switch(args):
     """make the target the one to use, and write rust-project.json for it"""
     project = Project.find(args.dir)
-    name = project.target(args.target or project.app.default_target)
+    name = project.target(args.target or project.definition.default_target)
     target = Target(project, name)
     project.switch(name)
     with target.lock():
@@ -69,18 +69,18 @@ def choose_runner(args, target, host, functions):
 
 def build_target(args, target, host):
     with target.lock():
-        elf, resolved = target.build_app(profile(args))
+        programs, resolved = target.build(profile(args))
         if target.project.switched() is None and not (target.project.root / "rust-project.json").exists():
             rustproject.write(target, profile(args))
-        made = host.make_images(resolved, elf, target.build_bootloader, target.image_dir / profile(args), target.dir)
-    print(f"    finished {elf}", flush=True)
+        made = host.make_images(resolved, programs, target.image_dir / profile(args), target.dir)
+    print(f"    finished {made.elf}", flush=True)
     return made
 
 
 @command(PROJECT, "build", TARGET, DEBUG)
 def build(args):
-    """build the application of the target, its bootloader and the images for
-    the flash"""
+    """build the application of the target, its other programs and the images
+    for the flash"""
     build_target(args, *named_target(args))
     return 0
 
@@ -136,7 +136,7 @@ def script(args):
 
 def target_first(project, names):
     """The target, if `names` start with one, and the others."""
-    return (names[0], names[1:]) if names and names[0] in project.app.targets else (None, names)
+    return (names[0], names[1:]) if names and names[0] in project.definition.targets else (None, names)
 
 
 @command(PROGRAM, "cmd", arg("lines", nargs="+", metavar=("[target] LINE", "LINE"),
@@ -215,7 +215,7 @@ def clippy(args):
     name, crates = target_first(project, args.names)
     target = Target(project, project.target(name))
     with target.lock():
-        target.lint(profile(args), crates or [project.app.name], args.rest)
+        target.lint(profile(args), crates or [target.app_crate], args.rest)
     return 0
 
 

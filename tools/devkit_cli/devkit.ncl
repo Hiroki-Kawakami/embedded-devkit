@@ -11,9 +11,11 @@ let get_or = fun key fallback record => if std.record.has_field key record then 
 let join = fun path => std.string.join "." path in
 
 # Fields of a file that describe the crate rather than being merged.
-let META = ["name", "extends", "targets", "test_targets", "default_target"] in
+let META = ["name", "extends", "targets", "test_targets", "default_target", "external_crates"] in
 # Fields of a file that belong to its own crate.
 let OWN = ["kind", "options", "dependencies", "resources", "rustc"] in
+# What a project, which is no crate, does not have.
+let CRATE_ONLY = OWN @ ["name", "extends", "test_targets"] in
 let RESERVED = ["arch", "soc", "board"] in
 
 let unwrap = fun value =>
@@ -99,6 +101,7 @@ let library = {
   crate = fun b => { "%{LAYER}" = "crate", body = b },
   soc = fun b => { "%{LAYER}" = "soc", body = b },
   board = fun b => { "%{LAYER}" = "board", body = b },
+  project = fun b => { "%{LAYER}" = "project", body = b },
   app = fun b => { "%{LAYER}" = "app", body = b },
 
   bool = fun s => { "%{OPTION}" = "bool", spec = s },
@@ -132,7 +135,7 @@ let implicit_dependencies = fun layer body =>
     ["devkit", "arch"]
   else if layer == "board" then
     ["devkit", "soc"] @ (if std.record.has_field "extends" body then ["board_%{body.extends}"] else [])
-  else if layer == "app" then
+  else if layer == "app" || layer == "project" then
     ["devkit", "soc", "board"]
   else
     []
@@ -156,25 +159,62 @@ let cfg_value = fun name given =>
     std.fail_with "rustc.cfg.%{name}: expected a bool, an option of devkit.options, or { value, values }"
 in
 
+# `body` of `crate`, where the images of partitions say who set them, as the
+# merge does not keep it.
+let mark_images = fun crate body =>
+  let mark = fun entry =>
+    if std.is_record entry && std.record.has_field "image" entry && std.is_string entry.image then
+      std.record.update "image" { from = crate, path = entry.image } entry
+    else
+      entry
+  in
+  let rec mark_all = fun value =>
+    if has FIXED value then
+      { "%{FIXED}" = mark_all value."%{FIXED}" }
+    else if has REPLACE value then
+      { "%{REPLACE}" = mark_all value."%{REPLACE}" }
+    else if std.is_array value then
+      std.array.map mark value
+    else
+      value
+  in
+  if std.record.has_field "partitions" body then
+    std.record.update "partitions" (mark_all body.partitions) body
+  else
+    body
+in
+
+# `body`, of a project or of one of its targets.
+let check_project = fun body =>
+  let found = std.record.fields body |> std.array.filter (fun k => std.array.elem k CRATE_ONLY) in
+  if found == [] then
+    body
+  else
+    std.fail_with "`%{std.array.first found}` is for a crate, which a devkit.project is not"
+in
+
 let functions = library in
 {
   library = functions,
 
-  # The name, layer and targets of a file, without evaluating the rest.
+  # What a file says about its crate, without evaluating the rest.
   describe = fun file =>
     let made = file (functions & { config = {}, options = {}, target = {} }) in
     {
-      name = made.body.name,
+      name = if made."%{LAYER}" == "project" then std.seq (check_project made.body) null else made.body.name,
       layer = made."%{LAYER}",
       targets = std.record.fields (get_or "targets" {} made.body),
       default_target = get_or "default_target" null made.body,
       test_targets = std.record.fields (get_or "test_targets" {} made.body),
+      external_crates = get_or "external_crates" [] made.body,
     },
 
-  # `files`: the devkit.ncl of each crate of the build, by name. `root`: the
-  # crate that is built, whose `targets` (or `test_targets`, by `kind`) has
-  # `target`, or null for none.
-  evaluate = fun { files, root, target, kind } =>
+  # `files`: the devkit.ncl of each crate of the build, by name, and that of the
+  # project. `root`: the one whose `targets` (or `test_targets`, by `kind`) has
+  # `target`, or null for none. `program`: the one of the target's `programs`
+  # to evaluate with its own `arch` and `config`, or null for all those that
+  # have neither.
+  evaluate = fun { files, root, target, kind, program ? null } =>
     let rec result =
       let view_options =
         std.record.map
@@ -195,8 +235,8 @@ let functions = library in
           (fun name file =>
             let made = file (functions & { config = result.config, options = view_options, target = result.target }) in
             if !(has LAYER made) then
-              std.fail_with "crate `%{name}`: devkit.ncl has to return devkit.crate, devkit.soc, devkit.board or devkit.app"
-            else if made.body.name != name then
+              std.fail_with "crate `%{name}`: devkit.ncl has to return devkit.crate, devkit.soc, devkit.board, devkit.project or devkit.app"
+            else if made."%{LAYER}" != "project" && made.body.name != name then
               std.fail_with "crate `%{name}`: its devkit.ncl has the name `%{made.body.name}`"
             else
               { layer = made."%{LAYER}", body = made.body })
@@ -218,11 +258,14 @@ let functions = library in
           -200
         else if info.layer == "board" then
           -100 + board_depth name
-        else
+        else if name == root then
           0
+        else
+          50
       in
 
-      let contribution = fun crate body implicit =>
+      let contribution = fun crate given implicit =>
+        let body = if loaded."%{crate}".layer == "project" then check_project given else given in
         let options = get_or "options" {} body in
         let defaults =
           std.record.fields options
@@ -246,7 +289,7 @@ let functions = library in
         in
         {
           config = config_set,
-          target = drop (META @ OWN @ ["config"]) body,
+          target = mark_images crate (drop ((if implicit then META else []) @ OWN @ ["config"]) body),
           crates = { "%{crate}" = drop ["dependencies"] own & { dependencies = deps } },
         }
       in
@@ -272,7 +315,7 @@ let functions = library in
         |> std.array.fold_left (fun acc p => if std.array.elem p acc then acc else acc @ [p]) []
         |> std.array.sort (fun a b => if a < b then 'Lesser else if a > b then 'Greater else 'Equal)
       in
-      let merged =
+      let shared =
         priorities
         |> std.array.fold_left
           (fun acc p =>
@@ -284,6 +327,19 @@ let functions = library in
             in
             override [] (p >= 0) acc same)
           { config = {}, target = {}, crates = {} }
+      in
+      let merged =
+        if program == null then
+          shared
+        else
+          # Missing until the crate that has it is one of `files`.
+          let own = strip (get_or program {} (get_or "programs" {} shared.target)) in
+          {
+            # It may be for a core that differs in what the soc fixes.
+            config = override ["config"] false shared.config (get_or "config" {} own),
+            target = if std.record.has_field "arch" own then std.record.update "arch" own.arch shared.target else shared.target,
+            crates = shared.crates,
+          }
       in
       let stripped = strip merged in
       let settings =
@@ -322,14 +378,12 @@ let functions = library in
     {
       # Just what decides which crates the build has.
       closure = {
-        target =
-          pick RESERVED result.target
-          & (
-            if has "bootloader" result.target && std.record.has_field "crate" result.target.bootloader then
-              { bootloader = result.target.bootloader.crate }
-            else
-              {}
-          ),
+        programs =
+          std.record.to_array (get_or "programs" {} result.target)
+          |> std.array.filter
+            (fun { field = name, value } =>
+              has "crate" value && (if program == null then !(has "arch" value || has "config" value) else name == program))
+          |> std.array.map (fun p => p.value.crate),
         dependencies =
           std.record.map
             (fun name own => std.array.map (fun d => d.crate) (resolve_dependencies result.target (get_or "dependencies" [] own)))

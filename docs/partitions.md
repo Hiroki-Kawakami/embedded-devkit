@@ -5,14 +5,15 @@ them is the application's, the others are data, such as storage, keys and values
 of [`devkit_nvs`](../crates/nvs/README.md) or [resources](resources.md).
 
 ```
-start of the flash   the bootloader          bootloader.flash of the SoC
-                     the partition table     its last 4 KB, at bootloader.partition_table
+start of the flash   the bootloader          layout.flash.bootloader of the SoC
+                     the partition table     4 KB at layout.flash.partition_table of the SoC
                      the partitions          in the order of the target's partitions
 end
 ```
 
-A SoC without a bootloader has the table where its `partition_table` says, and the
-partitions after it.
+The partitions come after all that is in [`layout.flash`](configuration.md#layout),
+which has the table and all programs but the application. A SoC without a
+bootloader only has the table before them.
 
 The table in the flash is what counts: the bootloader finds the application
 there, and applications their partitions.
@@ -48,7 +49,7 @@ of the flash after the bootloader.
 | `type` | `app`, `data`, `nvs` for data in the format of `devkit_nvs`, or `resources` for the [resources](resources.md#in-a-partition) of the crates, which are in the application without it (required) |
 | `offset` | from the start of the flash; by default right after the one before |
 | `size` | only the last one may leave it out, to take the rest of the flash |
-| `image` | for data and nvs partitions: a file to write there, from the directory of the project |
+| `image` | for data and nvs partitions: a file to write there, from the directory of the `devkit.ncl` that sets it, or from that of the project with `$project/` at the start: `"$project/images/data.bin"` |
 
 There is exactly one `app`, and at most one `resources`. Partitions are in the
 order of their offsets, and `partition_align` of the SoC aligns them by their

@@ -168,7 +168,7 @@ def run_swd(build, chip, debugger):
     if build.boot_mode == "lrun":
         app = Elf(build.elf)
         write = swd_write(build, build.data)
-        bootloader = Elf(build.bootloader)
+        bootloader = Elf(build.programs["bootloader"])
         dir = build.dir / "swd"
         loads = []
         for i, segment in enumerate(bootloader.with_word("PRELOADED_ENTRY", app.entry)):

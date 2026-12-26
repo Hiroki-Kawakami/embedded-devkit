@@ -1,19 +1,24 @@
 # The crates that builds can use: each directory with a devkit.ncl under
-# $DEVKIT_SRC/crates, and the project's own, by the name in the file.
-import hashlib
+# $DEVKIT_SRC/crates and where the project has its own, by the name in the file.
 import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import nickel
+from .changes import Hashes, fingerprint
 from .error import Error
 
 FILE = "devkit.ncl"
+# What a project that is no crate goes by. No crate can have the name.
+PROJECT = "devkit.project"
+# The directories of a project that have crates.
+CRATE_DIRS = ("apps", "crates")
 
 
 @dataclass(frozen=True)
 class Crate:
+    """What a devkit.ncl describes: a crate, or a project."""
     name: str
     dir: Path
     layer: str
@@ -44,16 +49,12 @@ def scan(root):
 
 
 def describe(paths, cache):
-    """The name, layer and targets of each file, from `cache` (a JSON file)
-    while the files and the library are as they were."""
-    stamp = hashlib.sha256()
-    for path in [nickel.LIBRARY, *paths]:
-        st = path.stat()
-        stamp.update(f"{path}\0{st.st_mtime_ns}\0{st.st_size}\n".encode())
-    stamp = stamp.hexdigest()
+    """What each file says about its crate, from `cache` (a JSON file) while the
+    files and the library are as they were."""
+    stamp = fingerprint(["describe"], [nickel.LIBRARY, *paths], [], Hashes())
     try:
         cached = json.loads(cache.read_text())
-        if cached.get("stamp") == stamp:
+        if stamp is not None and cached.get("stamp") == stamp:
             return cached["files"]
     except (OSError, ValueError):
         pass
@@ -64,20 +65,40 @@ def describe(paths, cache):
     return files
 
 
+def is_project(described):
+    return described["layer"] == "project" or described["layer"] == "app" and bool(described["targets"])
+
+
 class Index:
     def __init__(self, crates):
         self.crates = crates
 
     @staticmethod
-    def load(work, extra=()):
-        """The crates of $DEVKIT_SRC and the devkit.ncl files `extra`. `work` is
-        a directory for the CLI's own files."""
-        paths = scan(devkit_src() / "crates") + [Path(p) for p in extra]
+    def load(work, project=None, external=()):
+        """The crates of $DEVKIT_SRC and, if given, of the project with the
+        devkit.ncl `project`: its own, those in its `CRATE_DIRS`, and those in
+        the directories `external`, which are relative to it. `work` is a
+        directory for the CLI's own files."""
+        paths = scan(devkit_src() / "crates")
+        if project is not None:
+            paths += [project, *(path for dir in CRATE_DIRS for path in scan(project.parent / dir))]
+            for dir in external:
+                found = scan(project.parent / dir)
+                if not found:
+                    raise Error(f"{project}: external_crates: there is no {FILE} in {dir}")
+                paths += found
+        # A directory may be in another one that is named.
+        paths = list({path.resolve(): path for path in paths}.values())
         files = describe(paths, work / "index.json")
         crates = {}
         for path in paths:
             data = files[str(path)]
-            name = data["name"]
+            if data["external_crates"] and not is_project(data):
+                raise Error(f"{path}: `external_crates` has to be next to the `targets` of the project")
+            if data["layer"] == "project" and path != project:
+                # Another project, in a directory with crates.
+                continue
+            name = data["name"] or PROJECT
             if name in crates:
                 raise Error(f"two crates are named `{name}`: {crates[name].file} and {path}")
             crates[name] = Crate(name, path.parent, data["layer"], data["targets"], data["default_target"],

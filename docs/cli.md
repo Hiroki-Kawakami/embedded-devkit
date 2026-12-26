@@ -8,8 +8,9 @@ each crate.
 
 ## Projects and targets
 
-A project is the directory of the nearest `devkit.ncl` of an app, at or above
-the current one or the one given with `-C <dir>`.
+A project is the directory of the nearest `devkit.ncl` that has `targets`, at or
+above the current one or the one given with `-C <dir>`. With one application, it
+is that of the app:
 
 ```nickel
 fun devkit => devkit.app {
@@ -35,13 +36,18 @@ and cfgs like the other layers, the target over the app: `runner`,
 `partitions`, `boot_mode`, `config.soc.sys_clock_hz`. A project may have several
 targets for the same board.
 
+A project can have several applications under `apps`, for which its `devkit.ncl`
+is a [`devkit.project`](configuration.md#programs), and crates of its own under
+`crates`. It can also [name directories with
+others](configuration.md#the-crates-of-a-project).
+
 ## Commands
 
 | command | does |
 |---|---|
 | `targets` | list the targets |
 | `switch [target]` | make the target the one to use, and write `rust-project.json` for rust-analyzer |
-| `build [target] [--debug]` | build the application of the target, its bootloader and the [images](#images) for the flash |
+| `build [target] [--debug]` | build the application of the target, its other [programs](configuration.md#programs) and the [images](#images) for the flash |
 | `run [target] [--runner R] [devices] [--script FILE] [--plain] [--debug] [-- args]` | build, then start it with a runner, which may take arguments, and show it as `monitor` does, or carry out a script and end |
 | `flash [target] [--runner R] [devices] [--debug]` | build, then write it to flash without starting it |
 | `monitor [target] [devices] [--plain] [--debug]` | show the logs and output of the program that runs, and send it [commands and input](console.md) |
@@ -133,7 +139,7 @@ something does not fit.
 
 | file | |
 |---|---|
-| `bootloader.bin`, `partitions.bin`, `app.bin`, `data/<name>.bin` | the parts, which the runners write each to its place |
+| `<program>.bin`, such as `bootloader.bin` and `app.bin`, `partitions.bin`, `data/<name>.bin` | the parts, which the runners write each to its place |
 | a file of the SoC's own | all of them in one, to release: `flash.bin` of [Espressif's](../crates/soc/esp/README.md#images), `flash.uf2` of [Raspberry Pi's](../crates/soc/rp2/README.md#images) |
 
 For the [simulator](simulator.md#the-file) there is only `app.sim`, which has
@@ -143,7 +149,7 @@ everything.
 
 `devkit test` builds and runs the tests of the crates it is given, or of all
 those that have `test_targets`, for each of them, or for `T` only. A test target
-is like an entry of an app's `targets`; one without a `board` runs on the host:
+is like an entry of a project's `targets`; one without a `board` runs on the host:
 
 ```nickel
 test_targets = {
@@ -206,9 +212,9 @@ def flash_usb(build, port):
 
 | | |
 |---|---|
-| `bootloader_image(resolved, elf)` | returns the bootloader's image, from its ELF as an `image.Elf` |
+| `<program>_image(resolved, elf)` | for each [program](configuration.md#programs) besides the application, such as `bootloader`: returns what is stored of it, from its ELF as an `image.Elf` |
 | `write_release(build)` | writes `build.contents` to `build.dir` as one file |
-| `make_images(build)` | instead of these two, for a SoC without a bootloader: writes all that its runners need |
+| `make_images(build)` | instead of these, for a SoC whose flash is not written: writes all that its runners need |
 | `PORT_VARIABLE` | an environment variable that names a [device](#devices) as `--port` does |
 | `BOOT_ROM_USB_ID` | the USB ID of a board whose boot ROM waits for a program, if that is not one of `host.usb_id` |
 
@@ -242,7 +248,7 @@ What is built does not change any more. `build` has:
 | | |
 |---|---|
 | `resolved` | the fields of the target, and `config`, the settings of each crate |
-| `elf`, `bootloader` | the paths of the ELFs of the application and of the bootloader, the crate that the target's `bootloader.crate` names |
+| `programs`, `elf` | the path of the ELF of each [program](configuration.md#programs), by its name, and that of the application |
 | `contents` | everything to store in the flash, as `Content`s: a name, the offset in the flash and the data |
 | `data` | of those, the partition table and the images of data partitions |
 | `file(content)` | the file that has it, in `dir` |
@@ -271,8 +277,9 @@ All are in the project, and none belong in git.
 |---|---|
 | `rust-project.json` | written by `switch`: the crates of the target as rust-analyzer sees them |
 | `target/devkit/<target>/<profile>/` | the build directory, with `devkit_config.rs`, and `clippy/` for what clippy checks |
-| `target/devkit/<target>/generated/` | [linker scripts](configuration.md#generated-files), of the application and the bootloader |
+| `target/devkit/<target>/generated/` | [linker scripts](configuration.md#generated-files), of each program |
+| `target/devkit/<target>/programs/<program>/` | the build directories of a program with an arch or settings of its own |
 | `target/devkit/test/<crate>/<test target>/` | the build directories of tests |
 | `target/devkit/resources/<crate>/` | the [resources](resources.md) of crates |
-| `target/devkit/index.json`, `switched`, `devices.json` | the crates that the CLI found, the switched target, and the devices that targets keep to |
+| `target/devkit/project.json`, `index.json`, `switched`, `devices.json` | what the project's `devkit.ncl` says about it, the crates that the CLI found, the switched target, and the devices that targets keep to |
 | `target/image/<target>/<profile>/` | the [images](#images), and what runners make from them; each build starts it anew |

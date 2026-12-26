@@ -5,8 +5,6 @@ fun devkit => devkit.soc {
   arch = "rv32imafc",
   max_cores = 2,
   cores = 2,
-  main_stack_size = 8192,
-  interrupt_stack_size = 2048,
   memory = {
     sram = { origin = 0x80000000, length = 0xa0000 },
     flash = { origin = 0x40000000, xip = true },
@@ -15,10 +13,14 @@ fun devkit => devkit.soc {
     xip = { code = "flash", data = "sram" },
   },
   boot_mode = "xip",
-  partition_table = 0x0,
+  programs.app = {
+    main_stack_size = 8192,
+    interrupt_stack_size = 2048,
+    code = { kernel = "ram" },
+  },
+  layout.flash.partition_table = { offset = 0x0 },
   partition_align = { app = 0x1000, data = 0x1000 },
   code_memory = { ram = "sram" },
-  code = { kernel = "ram" },
   host.console = "socket",
 
   options.soc = {

@@ -24,16 +24,22 @@ fun devkit => devkit.soc {
 
 ## Layers
 
-`devkit.crate`, `devkit.soc`, `devkit.board` and `devkit.app` make the layer of a
-file. They differ in their priority, and in the dependencies they add:
+`devkit.crate`, `devkit.soc`, `devkit.board`, `devkit.project` and `devkit.app`
+make the layer of a file. They differ in their priority, and in the dependencies
+they add:
 
 | | priority | added dependencies |
 |---|---|---|
 | `devkit.crate` | -300 | |
 | `devkit.soc` | -200 | `devkit` and `arch` |
 | `devkit.board` | -100, plus one for each board it is based on | `devkit`, `soc` and the board it `extends` |
-| `devkit.app` | 0 | `devkit`, `soc` and `board` |
-| an entry of the app's `targets` | 100 | |
+| `devkit.project` | 0 | |
+| `devkit.app` | 50, or 0 if it is the project itself | `devkit`, `soc` and `board` |
+| an entry of the project's `targets` | 100 | |
+
+An app that has `targets` is a [project](cli.md#projects-and-targets) itself. A
+`devkit.project` is no crate: it has the targets of apps that are, and what it
+sets is for all of them.
 
 All layers of the crates that a build has are merged, those of a lower priority
 first:
@@ -58,21 +64,38 @@ and `devkit.target` are those of the whole build, after the merge.
 
 | field | |
 |---|---|
-| `name` | the crate's name, in `snake_case`; the CLI finds crates by it under `crates/` |
-| `kind` | `lib` (default, `bin` for apps) or `proc-macro` |
+| `name` | the crate's name, in `snake_case`, by which the CLI finds it |
+| `kind` | `lib` (default), `bin` (default for apps), for a [program](#programs), or `proc-macro` |
 | `dependencies` | the crates it uses; `arch`, `soc` and `board` are the target's, under those names |
 | `extends` | of a board: the board it is based on, by the name after `board_` |
 | `options` | its settings, by namespace |
 | `config` | values of settings, by namespace |
 | `resources` | the definition of its [fonts and images](resources.md) |
 | `rustc` | how rustc builds it |
-| `targets`, `default_target` | of an app: its targets, by name |
+| `targets`, `default_target` | of a project: its targets, by name |
+| `external_crates` | of a project: directories with [more crates](#the-crates-of-a-project) |
 | `test_targets` | the targets of its tests, by name |
 | anything else | a field of the target |
 
 A target's name, and that of a setting, is in `snake_case`. A crate's `options`,
 `resources`, `rustc` and `dependencies` are its own; those in an entry of
-`targets` or `test_targets` belong to the crate that has it.
+`targets` or `test_targets` belong to the crate that has it. A `devkit.project`
+and its targets have none of these, and it has no `name`, `kind` or
+`test_targets`.
+
+### The crates of a project
+
+Besides those of embedded-devkit, a project can use the crates under its
+directories `apps` and `crates`, and those outside of it in the directories that
+`external_crates` names:
+
+```nickel
+external_crates = ["../shared/crates", "../some_driver"],
+```
+
+Paths are relative to the `devkit.ncl` of the project. Each directory with a
+`devkit.ncl`, at any depth, is a crate, unless it is a `devkit.project`. All of
+them need names of their own, and only those that a build depends on are built.
 
 ## Settings
 
@@ -130,13 +153,12 @@ application set them like settings, in the same order.
 | `toolchain` | of the arch: which toolchain builds it |
 | `memory` | the memories |
 | `boot_modes`, `boot_mode` | the [boot modes](boot.md#boot-modes), and the one to build for |
-| `bootloader` | `crate`, the crate of the bootloader; `flash`, where it is stored, and `sram`, what it uses while it runs, each an `offset` and a `length` in the memory of the same name, or in the one that `memory` names; and `partition_table`, the offset of the [partition table](partitions.md) in the flash, within the bootloader's part |
-| `partition_table` | of a SoC without a bootloader, instead of `bootloader`: the offset of the partition table in the flash |
+| `programs` | the [programs](#programs) that it consists of, by their names |
+| `layout` | [where they are](#layout), and the partition table |
 | `partition_align` | the alignment of partitions of the types `app` and `data` |
 | `partitions` | the [partitions](partitions.md) (optional) |
-| `code_memory`, `code` | [where groups of code go](code-placement.md) |
+| `code_memory` | the memories that [groups of code](code-placement.md) can go to |
 | `max_cores`, `cores` | the cores of the SoC, and those to run on |
-| `main_stack_size`, `interrupt_stack_size` | in bytes |
 | `has` | what it is capable of, as values of the `devkit_has` cfg (optional) |
 | `runner` | the [runner](cli.md#runners) to use instead of the SoC's default (optional) |
 | `host` | [how the host reaches the board](#the-host) |
@@ -156,6 +178,86 @@ boot_modes = {
 
 A board can add memories, and boot modes that use them. If a memory has to be
 initialized first, the crate of the layer that defines it does that.
+
+### Programs
+
+A target consists of programs, which one build makes together. `app`, the
+application, is the one that starts as `boot_mode` says, and that is stored in
+the [partition](partitions.md) of type `app`. The SoC, its board, the app or a
+target can add others:
+
+```nickel
+programs = {
+  bootloader = { crate = "soc_rp2_boot", profile = "release" },
+  app = {
+    main_stack_size = 8192,
+    interrupt_stack_size = 2048,
+    code = { kernel = "ram", uart_isr = "normal" },
+  },
+},
+```
+
+| field | |
+|---|---|
+| `crate` | a crate of kind `bin`, of which no other program is. For `app`, it is that of the project unless set; a `devkit.project` has none |
+
+| field of `app` only | |
+|---|---|
+| `main_stack_size`, `interrupt_stack_size` | in bytes |
+| `code` | [where groups of code go](code-placement.md) |
+
+| field of the others only | |
+|---|---|
+| `profile` | `release` or `debug`, to always build it so (optional) |
+| `arch` | that of the core it runs on, if it is another than the target's. It need not be one of `archs` (optional) |
+| `config` | settings over those of the target, also over `devkit.fixed` ones (optional) |
+
+Programs without `arch` and `config` share the settings of the target, and the
+crates that are built with them. The others are evaluated and built on their own.
+What is stored of a program is up to a [function in
+`host.py`](cli.md#adding-images-and-runners).
+
+A project with several applications has a `devkit.project`, whose targets name
+the one to use, and each application in a directory of its own under `apps`:
+
+```nickel
+# devkit.ncl
+fun devkit => devkit.project {
+  default_target = "main",
+  targets = {
+    main = { board = "raspberrypi_pico2", programs.app.crate = "product_main" },
+    factory_test = { board = "raspberrypi_pico2", programs.app.crate = "product_factory_test" },
+  },
+}
+```
+
+```nickel
+# apps/main/devkit.ncl
+fun devkit => devkit.app {
+  name = "product_main",
+  programs.app.main_stack_size = 16384,
+}
+```
+
+What an application sets is over what the project does, and applies to each
+target that uses it.
+
+### Layout
+
+```nickel
+layout = {
+  flash = {
+    bootloader = { offset = 0x0, length = 0x3000 },
+    partition_table = { offset = 0x3000 },
+  },
+  ram.bootloader = { memory = "sram", offset = 0x3c000, length = 0x6000 },
+},
+```
+
+| field | |
+|---|---|
+| `flash` | where each program but `app` is stored, and the [partition table](partitions.md), which has 4 KB. They must not overlap. The partitions come after them |
+| `ram` | the memory that each program but `app` is linked to and uses, for code, data and its stack. It has no heap |
 
 ### The host
 
@@ -224,7 +326,7 @@ gets:
 | | |
 |---|---|
 | `devkit_config::<namespace>::<SETTING>` | each setting of the build: `devkit_config::soc::XOSC_HZ` |
-| `devkit_config::target` | `ARCH`, `SOC`, `BOARD`, `BOOT_MODE`, `CORES`, `MAIN_STACK_SIZE`, `INTERRUPT_STACK_SIZE`; `FLASH`, `PARTITION_TABLE`, `BOOTLOADER_FLASH`, `BOOTLOADER_SRAM`, `XIP` and `RAM`, which are address ranges; and `memory`, with the range of each memory under its name: `target::memory::SRAM` |
+| `devkit_config::target` | `ARCH`, `SOC`, `BOARD`, `BOOT_MODE`, `CORES`; `FLASH`, `XIP` and `RAM`, which are address ranges; `memory`, with the range of each memory under its name: `target::memory::SRAM`; `layout`, with those of `layout`: `target::layout::flash::PARTITION_TABLE`, `target::layout::ram::BOOTLOADER`; and `programs::app`, with `MAIN_STACK_SIZE` and `INTERRUPT_STACK_SIZE` |
 
 Settings are `bool`, `u32` or `&str`. Tests on the host have no target, so no
 values of the target in `devkit_config::target`. Settings in the namespace
@@ -237,7 +339,7 @@ devkit.ncl of each crate of the build
   | the CLI
   +-> rustc: cfgs, opt-level, link arguments
   +-> target/devkit/<target>/<profile>/devkit_config.rs
-  +-> target/devkit/<target>/generated/{app,bootloader}/
+  +-> target/devkit/<target>/generated/<program>/
         memory.x    the memories, their roles, the sizes of the stacks and the smallest heap,
                     and the address of the partition table
         code.x      the sections of the groups in RAM
@@ -246,10 +348,9 @@ devkit.ncl of each crate of the build
           | -L, for link.x of the arch
 ```
 
-The application and the bootloader are linked to different memories. They have
-separate files, and the bootloader's have no groups in RAM or other places. An
-arch whose linker script has no other places does not include `places.x` and
-`copy.x`.
+Each program is linked to memories of its own, so it has its own files. Only the
+application's have groups in RAM and other places. An arch whose linker script has
+no other places does not include `places.x` and `copy.x`.
 
 A file whose contents stay the same is not written again, so that nothing is
 rebuilt for it.

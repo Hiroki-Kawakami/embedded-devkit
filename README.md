@@ -96,15 +96,17 @@ devkit clippy pico devkit soc_rp2040 board_raspberrypi_pico
 devkit clippy --tests
 ```
 
-The rules of the evaluation of `devkit.ncl`, how `host.py` files are combined,
-and what the CLI does for images and resources, have tests of their own:
+What the CLI does has tests of its own, such as the rules of the evaluation of
+`devkit.ncl`, when crates are built again and how `host.py` files are combined:
 
 ```sh
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_build.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_evaluate.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_host.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_images.py
+PYTHONPATH=tools python3 tools/devkit_cli/tests/test_project.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_resources.py
+PYTHONPATH=tools python3 tools/devkit_cli/tests/test_target.py
 ```
 
 ## Crates

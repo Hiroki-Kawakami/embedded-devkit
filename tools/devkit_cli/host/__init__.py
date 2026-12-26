@@ -10,6 +10,7 @@ from pathlib import Path
 from .. import devices, monitor, openocd, partitions, usb
 from ..error import Error
 from ..image import Elf, app_image
+from ..target import APP, PARTITION_TABLE
 
 FILE = "host.py"
 
@@ -27,9 +28,8 @@ class Build:
     """An application that was built."""
     # The fields of the target, and the settings of each crate in `config`.
     resolved: object
-    elf: Path
-    # The ELF of the bootloader. None if there is none.
-    bootloader: Path | None
+    # The ELF of each program, by its name.
+    programs: dict
     # Everything to store in the flash, and what of it the application reads:
     # the partition table and the images of data partitions.
     contents: tuple
@@ -38,6 +38,11 @@ class Build:
     dir: Path
     # Of the target, kept.
     work: Path
+
+    @property
+    def elf(self):
+        """That of the application."""
+        return self.programs[APP]
 
     @property
     def boot_mode(self):
@@ -77,7 +82,8 @@ def flasher(name, selects_by=None):
 def data_contents(resolved):
     flash = resolved.memory["flash"]
     return (
-        Content("partitions", resolved.partition_table.origin - flash.origin, partitions.table(resolved.partitions)),
+        Content("partitions", resolved.layout.flash[PARTITION_TABLE].origin - flash.origin,
+                partitions.table(resolved.partitions)),
         *(Content(f"data/{p.name}", p.offset, partitions.image(p)) for p in resolved.partitions if p.image),
     )
 
@@ -170,27 +176,35 @@ class Host:
             }[target.resolved.console])
         return connection
 
-    def make_images(self, resolved, elf, build_bootloader, dir, work):
-        """What `devkit build` leaves besides the application `elf`."""
+    def make_images(self, resolved, programs, dir, work):
+        """What `devkit build` leaves besides `programs`, the ELF of each."""
         data = data_contents(resolved)
-        build = Build(resolved, elf, None, data, data, dir, work)
+        build = Build(resolved, programs, data, data, dir, work)
         if make := self.find("make_images"):
             make(build)
         else:
-            build = self.make_flash_images(build, build_bootloader())
+            build = self.make_flash_images(build)
         print(f"    images in {dir}", flush=True)
         return build
 
-    def make_flash_images(self, build, bootloader):
-        r = build.resolved
-        image = self.find("bootloader_image")(r, Elf(bootloader))
-        room = r.partition_table.origin - r.bootloader_flash.origin
-        if len(image) > room:
-            raise Error(f"the bootloader image is {len(image):#x} bytes; it has {room:#x}")
-        flash = r.memory["flash"]
-        build = replace(build, bootloader=bootloader, contents=(
-            Content("bootloader", r.bootloader_flash.origin - flash.origin, image),
-            Content("app", r.app_flash.origin - flash.origin, app_image(Elf(build.elf), r)),
+    def program_content(self, build, program):
+        """What is stored of `program`, as its function in host.py makes it."""
+        if program == APP:
+            image = app_image(Elf(build.elf), build.resolved)
+        else:
+            name = f"{program}_image"
+            make = self.find(name)
+            if make is None:
+                raise Error(f"program `{program}`: no {FILE} of the target has `{name}`")
+            image = make(build.resolved, Elf(build.programs[program]))
+        place = build.resolved.layout.flash[program]
+        if len(image) > place.length:
+            raise Error(f"the {program} image is {len(image):#x} bytes; it has {place.length:#x}")
+        return Content(program, place.origin - build.resolved.memory["flash"].origin, image)
+
+    def make_flash_images(self, build):
+        build = replace(build, contents=(
+            *(self.program_content(build, name) for name in build.resolved.programs),
             *build.data,
         ))
         # Without files of partitions that the target no longer has.

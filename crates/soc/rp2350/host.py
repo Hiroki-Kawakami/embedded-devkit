@@ -98,7 +98,7 @@ def words(*values):
 
 
 def bootloader_image(resolved, elf):
-    arch, origin = resolved.arch_name, resolved.bootloader_sram.origin
+    arch, origin = resolved.arch_name, resolved.layout.ram["bootloader"].origin
     payload = b""
     for segment in elf.segments:
         payload = payload.ljust(segment.address - origin, b"\0") + segment.data

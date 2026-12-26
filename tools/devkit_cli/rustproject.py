@@ -12,17 +12,16 @@ def cfgs(unit):
 
 
 def write(target, profile):
-    """Writes rust-project.json for the application and the bootloader of
-    `target`, building the procedural macros that rust-analyzer runs."""
-    plan = target.plan(profile, target.dir / "generated" / "app")
-    units = []
-    for root in target.evaluation.roots:
-        for unit in build.order(plan.unit(root)):
-            if unit not in units:
-                units.append(unit)
-    for unit in units:
-        if unit.kind == "proc-macro":
-            build.build(target.rustc, unit)
+    """Writes rust-project.json for the programs of `target`, building the
+    procedural macros that rust-analyzer runs and the sources of resources."""
+    plans = [(group, target.plan(group, group.programs, profile)) for group in target.groups]
+    triples, steps = {}, []
+    for group, plan in plans:
+        for step in build.order([plan.unit(p.crate) for p in group.programs]):
+            steps.append(step)
+            triples[step] = group.resolved.triple
+    units = [s for s in steps if isinstance(s, build.Unit)]
+    build.build([s for s in steps if s not in units or s.kind == "proc-macro"], target.dir)
 
     numbers = {unit: i for i, unit in enumerate(units)}
     crates = []
@@ -37,12 +36,12 @@ def write(target, profile):
             "is_proc_macro": unit.kind == "proc-macro",
         }
         if not unit.host:
-            crate["target"] = target.resolved.triple
+            crate["target"] = triples[unit]
         if unit.kind == "proc-macro":
             crate["proc_macro_dylib_path"] = str(unit.output)
         crates.append(crate)
 
-    sysroot = subprocess.run([target.rustc, "--print", "sysroot"], capture_output=True, text=True,
+    sysroot = subprocess.run([plans[0][1].tools["rustc"], "--print", "sysroot"], capture_output=True, text=True,
                              check=True).stdout.strip()
     project = {
         "sysroot": sysroot,

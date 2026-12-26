@@ -2,7 +2,7 @@
 
 The bootloader of Espressif's SoCs, in the flash before the
 [partition table](../../../../docs/partitions.md). The SoCs name it in their
-`bootloader.crate`, and the CLI builds it for each target, in release mode, and
+`programs.bootloader`, and the CLI builds it for each target, in release mode, and
 writes it with the application.
 [Booting](../../../../docs/boot.md) describes the image it loads.
 

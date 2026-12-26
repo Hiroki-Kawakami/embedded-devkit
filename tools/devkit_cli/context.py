@@ -1,8 +1,7 @@
-# A target of a project: its evaluation and the builds of its application and
-# bootloader.
+# A target of a project: its evaluation and the build of its programs.
 import os
 import tomllib
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import build, generate, lock, resources
@@ -10,7 +9,7 @@ from .error import Error
 from .evaluate import evaluate
 from .partitions import for_resources
 from .plan import Plan
-from .target import resolve
+from .target import APP, resolve
 
 
 def toolchain(name):
@@ -48,68 +47,96 @@ def target_checks(index, resolved):
     ]
 
 
+@dataclass(frozen=True)
+class Group:
+    """Programs of a target that have the same settings."""
+    evaluation: object
+    resolved: object
+    programs: list
+    # Of what is built for them.
+    dir: Path
+
+    @property
+    def crates(self):
+        """The crates of the programs."""
+        names = []
+        for program in self.programs:
+            names += [c for c in self.evaluation.closure(program.crate) if c not in names]
+        return names
+
+
 class Target:
     def __init__(self, project, name):
         self.project = project
         self.name = name
         self.dir = project.work / name
-        self.evaluation = evaluate(project.index, self.dir, project.app.name, name)
-        self.resolved = resolve(self.evaluation, project.root)
-        self.rustc = toolchain(self.resolved.toolchain)["rustc"]
+        self.evaluation = evaluate(project.index, self.dir, project.definition.name, name)
+        self.resolved = resolve(self.evaluation)
         self.image_dir = project.root / "target" / "image" / name
+        programs = self.resolved.programs.values()
+        self.groups = [Group(self.evaluation, self.resolved, [p for p in programs if not p.apart], self.dir)]
+        for program in programs:
+            if program.apart:
+                dir = self.dir / "programs" / program.name
+                evaluation = evaluate(project.index, dir, project.definition.name, name, program=program.name)
+                self.groups.append(Group(evaluation, resolve(evaluation), [program], dir))
+
+    @property
+    def app_crate(self):
+        return self.resolved.programs[APP].crate
 
     def lock(self):
         """To hold while writing builds, images or generated files."""
         return lock.held(self.dir / "build.lock", f"another build of {self.name}")
 
-    @property
-    def crates(self):
-        """The crates of the application and the bootloader."""
-        names = []
-        for root in self.evaluation.roots:
-            names += [c for c in self.evaluation.closure(root) if c not in names]
-        return names
-
-    def plan(self, profile, generated, app=True):
-        out = self.dir / profile
+    def plan(self, group, programs, profile):
+        """The plan for `programs` of `group`."""
+        link_dirs = {}
+        for program in programs:
+            if group.evaluation.crates[program.crate]["kind"] != "bin":
+                raise Error(f"program `{program.name}`: `{program.crate}` is not a crate of kind bin")
+            if program.crate in link_dirs:
+                raise Error(f"program `{program.name}`: `{program.crate}` is also the crate of another program")
+            generated = self.dir / "generated" / program.name
+            generate.write_linker_files(generated, group.resolved, program)
+            link_dirs[program.crate] = [generated]
+        out = group.dir / profile
         source = out / "devkit_config.rs"
-        generate.write_if_changed(source, generate.devkit_config(self.evaluation, self.crates, self.resolved))
-        return Plan(self.evaluation, self.project.index, profile, out, source, self.resolved.triple,
-                    self.resolved.custom_target, target_cfgs(self.resolved),
-                    target_checks(self.project.index, self.resolved), [generated], self.project.work,
-                    app and bool(for_resources(self.resolved.partitions)))
+        generate.write_if_changed(source, generate.devkit_config(group.evaluation, group.crates, group.resolved))
+        resolved = group.resolved
+        return Plan(group.evaluation, self.project.index, toolchain(resolved.toolchain), profile, out, source,
+                    resolved.triple, resolved.custom_target, target_cfgs(resolved),
+                    target_checks(self.project.index, resolved), link_dirs, self.project.work,
+                    bool(for_resources(resolved.partitions)))
 
     def elf(self, profile):
-        """Where `build_app` leaves the application."""
-        return self.dir / profile / self.project.app.name
+        """Where `build` leaves the application."""
+        return self.dir / profile / self.app_crate
 
-    def build_app(self, profile):
-        """The ELF of the application, and `resolved` with the images of
-        resources in its partitions."""
-        generated = self.dir / "generated" / "app"
-        generate.write_linker_files(generated, self.resolved, generate.app_memory(self.resolved),
-                                    self.resolved.ram_groups)
-        plan = self.plan(profile, generated)
-        root = plan.unit(self.project.app.name)
-        partitions = resources.place(plan.resources.values(), self.resolved.partitions,
-                                     self.dir / "resources.partition")
-        return build.build(self.rustc, root), replace(self.resolved, partitions=partitions)
+    def build(self, profile):
+        """The ELF of each program, by its name, and `resolved` with the images
+        of resources in its partitions."""
+        plans, units = [], {}
+        for group in self.groups:
+            by_profile = {}
+            for program in group.programs:
+                by_profile.setdefault(program.profile or profile, []).append(program)
+            for own, programs in by_profile.items():
+                plan = self.plan(group, programs, own)
+                plans.append(plan)
+                units |= {p.name: plan.unit(p.crate) for p in programs}
+        build.build(units.values(), self.dir)
+        made = {name: r for plan in plans for name, r in plan.resources.items()}
+        partitions = resources.place(made.values(), self.resolved.partitions, self.dir / "resources.partition")
+        return {name: unit.output for name, unit in units.items()}, replace(self.resolved, partitions=partitions)
 
     def lint(self, profile, crates, args):
-        """Checks `crates` of the application or the bootloader with clippy."""
-        clippy = toolchain(self.resolved.toolchain)["clippy-driver"]
-        plan = self.plan(profile, self.dir / "generated" / "app")
+        """Checks `crates` of the programs with clippy."""
+        plans = [(group.crates, self.plan(group, group.programs, profile)) for group in self.groups]
+        units = []
         for crate in crates:
-            if crate not in self.crates:
+            plan = next((plan for names, plan in plans if crate in names), None)
+            if plan is None:
                 raise Error(f"crate `{crate}` is not part of target `{self.name}`")
-            build.build(self.rustc, plan.lint_unit(crate, args), clippy=clippy)
-
-    def build_bootloader(self):
-        """The bootloader is always built for release."""
-        generated = self.dir / "generated" / "bootloader"
-        generate.write_linker_files(generated, self.resolved, generate.bootloader_memory(self.resolved), [])
-        crate = self.resolved.bootloader_crate
-        if self.evaluation.crates.get(crate, {}).get("kind") != "bin":
-            raise Error(f"bootloader `{crate}` is not a crate of kind bin")
-        root = self.plan("release", generated, app=False).unit(crate)
-        return build.build(self.rustc, root)
+            units.append(plan.lint_unit(crate, args))
+        build.build(units, self.dir)

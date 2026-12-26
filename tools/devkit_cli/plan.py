@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import lock, resources
+from . import resources
 from .build import OPT_LEVELS, Unit
 from .error import Error, check_keys
 
@@ -18,10 +18,12 @@ def quoted(values):
 
 @dataclass
 class Plan:
-    """`triple` is None for the host. `target_cfgs` are (name, value) for every
-    crate, and `checks` their `--check-cfg`s."""
+    """`tools` are the paths of a toolchain. `triple` is None for the host.
+    `target_cfgs` are (name, value) for every crate, and `checks` their
+    `--check-cfg`s."""
     evaluation: object
     index: object
+    tools: dict
     profile: str
     out: Path
     config_source: Path
@@ -29,7 +31,8 @@ class Plan:
     custom_target: bool = False
     target_cfgs: list = field(default_factory=list)
     checks: list = field(default_factory=list)
-    link_dirs: list = field(default_factory=list)
+    # Where the linker finds what is only for one crate, by crate.
+    link_dirs: dict = field(default_factory=dict)
     # Where the resources of crates go.
     work: Path | None = None
     # Whether a partition holds them, rather than the application.
@@ -54,27 +57,28 @@ class Plan:
                 flags.append("-Zunstable-options")
         return flags
 
+    def new_unit(self, name, kind, source, host, flags):
+        out = self.out / "host" if host and self.triple is not None else self.out
+        return Unit(self.tools["rustc"], name, kind, source, host, out, flags)
+
     def config_unit(self, host):
         key = ("devkit_config", host)
         if key not in self.units:
-            out = self.out / "host" if host and self.triple is not None else self.out
-            self.units[key] = Unit("devkit_config", "lib", self.config_source, host, out, self.common(host))
+            self.units[key] = self.new_unit("devkit_config", "lib", self.config_source, host, self.common(host))
         return self.units[key]
 
     def resources_unit(self, name, host):
-        """The crate of the resources of `name`, made first."""
+        """The crate of the resources of `name`."""
         key = (f"{name}_resources", host)
         if key in self.units:
             return self.units[key]
         if name not in self.resources:
             definition = self.evaluation.crates[name]["resources"]
-            # Those of all targets go to the same place.
-            with lock.held(self.work / "resources" / name / "build.lock", f"another build of the resources of {name}"):
-                self.resources[name] = resources.generate(name, self.index.get(name).dir, definition, self.work,
-                                                          self.resources_apart)
+            self.resources[name] = resources.plan(name, self.index.get(name).dir, definition, self.work,
+                                                  self.resources_apart)
         made = self.resources[name]
-        out = self.out / "host" if host and self.triple is not None else self.out
-        unit = Unit(key[0], "lib", made.source, host, out, self.common(host))
+        unit = self.new_unit(key[0], "lib", made.source, host, self.common(host))
+        unit.after = made.steps
         below = self.evaluation.closure(name)[1:]
         for crate in made.crates:
             if crate not in below:
@@ -152,8 +156,7 @@ class Plan:
             flags += self.cfg_flags_host_checks()
         else:
             flags += self.cfg_flags(name)
-        out = self.out / "host" if host and self.triple is not None else self.out
-        unit = Unit(name, kind, source, host, out, flags)
+        unit = self.new_unit(name, kind, source, host, flags)
         self.units[key] = unit
         for dep in {(d["crate"], d["name"]): d for d in info["dependencies"]}.values():
             unit.deps.append((self.unit(dep["crate"], host), dep["name"]))
@@ -170,8 +173,8 @@ class Plan:
         dependencies of the unit that builds it, and `args` for clippy."""
         unit = self.unit(name, host, test)
         out = self.out / "clippy" / ("host" if unit.host and self.triple is not None else "")
-        return Unit(unit.name, unit.kind, unit.source, unit.host, out, unit.flags + list(args), list(unit.deps),
-                    lint=True)
+        return Unit(self.tools["clippy-driver"], unit.name, unit.kind, unit.source, unit.host, out,
+                    unit.flags + list(args), list(unit.deps), lint=True)
 
     def cfg_flags_host_checks(self):
         return [f for check in ["cfg(test)", *self.checks] for f in ("--check-cfg", check)]
@@ -190,7 +193,7 @@ class Plan:
             dirs += [dir / path for path in own.get("link_search", [])]
             for arg in own.get("link_args", []):
                 flags += ["-C", f"link-arg={arg}"]
-        dirs += self.link_dirs
+        dirs += self.link_dirs.get(name, [])
         for dir in dirs:
             flags += ["-L", f"native={dir}"]
         return flags, dirs

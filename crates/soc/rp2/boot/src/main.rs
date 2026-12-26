@@ -52,7 +52,7 @@ fn main() -> ! {
     let app = Table::stored().and_then(|table| table.iter().find(|p| p.kind() == Kind::App));
     let Some(app) = app else { fail(Error::PartitionTable) };
     let mut soc = Rp2 { app: target::FLASH.start + app.offset() };
-    let layout = Layout { xip: target::XIP, ram: target::RAM, bootloader: target::BOOTLOADER_SRAM };
+    let layout = Layout { xip: target::XIP, ram: target::RAM, bootloader: target::layout::ram::BOOTLOADER };
     match unsafe { devkit_boot::load(&mut soc, &layout) } {
         Ok(entry) => start(entry),
         Err(error) => fail(error),

@@ -17,19 +17,20 @@ a SoC:
 | `ram` | in the RAM that `code_memory` of the SoC names, which all cores can run code from |
 | others | in other memories that `code_memory` names, such as one that is tightly coupled to the cores, which the SoC's README tells about |
 
-`code_memory` and `code` are [fields of the target](configuration.md#the-target).
-The SoC sets the defaults, which the board, the app and the target can override:
+`code_memory` is a [field of the target](configuration.md#the-target), and `code`
+one of its [application](configuration.md#programs). The SoC sets the defaults,
+which the board, the app and the target can override:
 
 ```nickel
 # the SoC's devkit.ncl
 code_memory = { ram = "sram", tcm = "tcm" },
-code = { kernel = "ram", uart_isr = "normal" },
+programs.app.code = { kernel = "ram", uart_isr = "normal" },
 ```
 
 ```nickel
 # the app's devkit.ncl
 targets = {
-  pico = { board = "raspberrypi_pico", code = { uart_isr = "ram", my_isr = "ram" } },
+  pico = { board = "raspberrypi_pico", programs.app.code = { uart_isr = "ram", my_isr = "ram" } },
 },
 ```
 

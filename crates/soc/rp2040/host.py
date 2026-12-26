@@ -44,7 +44,7 @@ def bootloader_image(resolved, elf):
     image = boot2[0].data.ljust(BOOT2_SIZE - 4, b"\0")
     image += struct.pack("<I", crc32(image))
 
-    origin = resolved.bootloader_sram.origin
+    origin = resolved.layout.ram["bootloader"].origin
     for segment in program:
         image = image.ljust(BOOT2_SIZE + segment.address - origin, b"\0") + segment.data
     return image

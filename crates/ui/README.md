@@ -60,7 +60,7 @@ What it needs:
   says otherwise. `App::new` fails if it is not there; nothing gets smaller by
   itself.
 - 16 KB of stack for the thread that runs it. For the main thread, that is
-  `main_stack_size = 16384` in the target of the application.
+  `programs.app.main_stack_size = 16384` in the target.
 
 The brightness is left to the application: a backlight is off until it is set.
 The touch panels on the display control the UI, also those found after it

@@ -6,8 +6,6 @@ fun devkit => devkit.soc {
   arch = "rv32imafc",
   max_cores = 2,
   cores = 2,
-  main_stack_size = 8192,
-  interrupt_stack_size = 2048,
   memory = {
     sram = { origin = 0x4ff40000, length = 0x60000 },
     sram_low = { origin = 0x4ff00000, length = 0x3fba4 },
@@ -19,15 +17,23 @@ fun devkit => devkit.soc {
     lrun = { code = "sram", data = "sram" },
   },
   boot_mode = "xip",
-  bootloader = {
-    crate = "soc_esp_boot",
-    flash = { offset = 0x2000, length = 0xe000 },
-    sram = { memory = "sram_low", offset = 0x0, length = 0x10000 },
-    partition_table = 0xf000,
+  programs = {
+    bootloader = { crate = "soc_esp_boot", profile = "release" },
+    app = {
+      main_stack_size = 8192,
+      interrupt_stack_size = 2048,
+      code = { kernel = "ram", uart_isr = "normal" },
+    },
+  },
+  layout = {
+    flash = {
+      bootloader = { offset = 0x2000, length = 0xd000 },
+      partition_table = { offset = 0xf000 },
+    },
+    ram.bootloader = { memory = "sram_low", offset = 0x0, length = 0x10000 },
   },
   partition_align = { app = 0x10000, data = 0x1000 },
   code_memory = { ram = "sram", tcm = "tcm" },
-  code = { kernel = "ram", uart_isr = "normal" },
   host.usb_id = "303a:1001",
 
   options.soc = {

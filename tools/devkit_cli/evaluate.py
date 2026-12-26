@@ -7,13 +7,15 @@ from . import nickel
 from .error import Error
 
 MAX_ROUNDS = 20
+IN_PROJECT = "$project/"
 
 
 @dataclass
 class Evaluation:
     root: str
-    # The root and, for a target, its bootloader.
-    roots: list
+    # The program of the target that it is for, with its own settings. None if
+    # it is for all that have none.
+    program: str | None
     target: dict
     # The value of each setting, by namespace.
     config: dict
@@ -36,23 +38,24 @@ class Evaluation:
         return order
 
 
-def source(paths, root, target, kind, select):
+def source(paths, root, target, kind, program, select):
+    def optional(value):
+        return "null" if value is None else nickel.literal(value)
+
     call = (f"devkit.evaluate {{\n  files = {nickel.files_record(paths)},\n  root = {nickel.literal(root)},\n"
-            f"  target = {'null' if target is None else nickel.literal(target)},\n  kind = {nickel.literal(kind)},\n}}")
+            f"  target = {optional(target)},\n  kind = {nickel.literal(kind)},\n  program = {optional(program)},\n}}")
     return nickel.entry(f"let r = {call} in\n{select}")
 
 
-def evaluate(index, work, root, target, kind="targets"):
-    """`root` built for `target`, an entry of its `targets` (or `test_targets`,
-    by `kind`), or for none."""
+def evaluate(index, work, root, target, kind="targets", program=None):
+    """`root`, a crate or a project, built for `target`, an entry of its
+    `targets` (or `test_targets`, by `kind`), or for none. With `program`, one
+    of the target's `programs`, as that one has it."""
     included = {root}
     for _ in range(MAX_ROUNDS):
         paths = {name: index.get(name).file for name in included}
-        closure = nickel.export(source(paths, root, target, kind, "r.closure"), work / "closure.ncl")
-        roots = [root]
-        if kind == "targets" and "bootloader" in closure["target"]:
-            roots.append(closure["target"]["bootloader"])
-        needed, stack = set(), [(r, None) for r in roots]
+        closure = nickel.export(source(paths, root, target, kind, program, "r.closure"), work / "closure.ncl")
+        needed, stack = set(), [(r, None) for r in [root, *closure["programs"]]]
         while stack:
             name, by = stack.pop()
             if name in needed:
@@ -67,11 +70,29 @@ def evaluate(index, work, root, target, kind="targets"):
         raise Error(f"the crates of `{root}` do not settle; a dependency depends on what it changes")
 
     select = "{ target = r.target, config = r.config, declared = r.declared, crates = r.crates, layers = r.layers }"
-    data = nickel.export(source(paths, root, target, kind, select), work / "evaluate.ncl")
-    evaluation = Evaluation(root, roots, data["target"], data["config"], data["declared"], data["crates"],
+    data = nickel.export(source(paths, root, target, kind, program, select), work / "evaluate.ncl")
+    find_images(data["target"], index, root)
+    evaluation = Evaluation(root, program, data["target"], data["config"], data["declared"], data["crates"],
                             data["layers"])
     check_config(evaluation)
     return evaluation
+
+
+def find_images(target, index, root):
+    """Makes the `image` of each partition a path: from the directory of the
+    devkit.ncl that sets it, or from that of `root` after `IN_PROJECT`."""
+    for entry in target.get("partitions") or []:
+        image = entry.get("image")
+        if image is None:
+            continue
+        if not isinstance(image, dict):
+            raise Error(f"partition `{entry.get('name')}`: image is `{image}`; expected a path")
+        dir, path = index.get(image["from"]).dir, image["path"]
+        if path.startswith(IN_PROJECT):
+            dir, path = index.get(root).dir, path.removeprefix(IN_PROJECT)
+        elif path.startswith("$"):
+            raise Error(f"partition `{entry.get('name')}`: image `{path}`: only `{IN_PROJECT}` can be at its start")
+        entry["image"] = dir / path
 
 
 def check_value(where, option, value):

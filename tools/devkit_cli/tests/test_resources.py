@@ -1,6 +1,8 @@
 # When resources are made again and where they go, with a stand-in for
 # devkit-resgen.
 # Run with `PYTHONPATH=tools python3 tools/devkit_cli/tests/test_resources.py`.
+import contextlib
+import io
 import json
 import os
 import sys
@@ -10,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from devkit_cli import partitions, resources
+from devkit_cli.build import build
 from devkit_cli.error import Error
 from devkit_cli.resources import Resources, place
 
@@ -74,7 +77,9 @@ class Generate(unittest.TestCase):
         """The resources, and what was run for them."""
         runs = self.dir / "runs"
         runs.unlink(missing_ok=True)
-        made = resources.generate("app", self.dir, "r.ncl", self.dir / "work", apart)
+        made = resources.plan("app", self.dir, "r.ncl", self.dir / "work", apart)
+        with contextlib.redirect_stderr(io.StringIO()):
+            build(made.steps, self.dir / "work")
         return made, sorted(runs.read_text().splitlines()) if runs.exists() else []
 
     def test_everything_is_made_once(self):
@@ -128,15 +133,15 @@ class Generate(unittest.TestCase):
     def test_a_failure_is_tried_again(self):
         (self.dir / "a").write_text("bad")
         for _ in range(2):
-            with self.assertRaisesRegex(Error, "devkit-resgen failed"):
+            with self.assertRaisesRegex(Error, "could not build a of the resources of app"):
                 self.generate()
 
     def test_missing_files_are_errors(self):
         (self.dir / "a").unlink()
-        with self.assertRaisesRegex(Error, "No such file"):
+        with self.assertRaisesRegex(Error, "could not build a of the resources of app"):
             self.generate()
         with self.assertRaisesRegex(Error, "none.ncl not found"):
-            resources.generate("app", self.dir, "none.ncl", self.dir / "work", True)
+            resources.plan("app", self.dir, "none.ncl", self.dir / "work", True)
 
 
 class Place(unittest.TestCase):
@@ -150,7 +155,7 @@ class Place(unittest.TestCase):
         if data is not None:
             image = self.dir / crate
             image.write_bytes(data)
-        return Resources(crate, self.dir / "source.rs", [], image)
+        return Resources(crate, self.dir / "source.rs", [], [], image)
 
     def partitions(self, *entries):
         app = {"name": "app", "type": "app", "size": 0x1000}

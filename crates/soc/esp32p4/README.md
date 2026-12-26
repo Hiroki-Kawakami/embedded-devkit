@@ -55,8 +55,8 @@ Boards and applications choose them in their `devkit.ncl`
 | `arch` | `rv32imafc` | `rv32imafc` | |
 | `boot_mode` | `xip`, `lrun` | `xip` | `xip` runs from flash, `lrun` from SRAM; see [booting](../../../docs/boot.md) |
 | `cores` | 1, 2 | 2 | |
-| `main_stack_size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
-| `interrupt_stack_size` | 512 to 65536 | 2048 | the stack for interrupts of each core, in bytes |
+| `programs.app.main_stack_size` | 1024 to 131072 | 8192 | the stack of `main`, in bytes |
+| `programs.app.interrupt_stack_size` | 512 to 65536 | 2048 | the stack for interrupts of each core, in bytes |
 
 | setting | values | default | |
 |---|---|---|---|

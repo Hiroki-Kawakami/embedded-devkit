@@ -80,8 +80,8 @@ class Elf:
 
 
 def app_image(elf, resolved):
-    """The image of the application `elf`, to store at `resolved.app_flash`."""
-    flash, bootloader = resolved.app_flash, resolved.bootloader_sram
+    """The image of the application `elf`, to store in its partition."""
+    flash, bootloader = resolved.layout.flash["app"], resolved.layout.ram["bootloader"]
     if len(elf.segments) > MAX_SEGMENTS:
         raise Error(f"the application has {len(elf.segments)} segments; the image holds {MAX_SEGMENTS}")
 

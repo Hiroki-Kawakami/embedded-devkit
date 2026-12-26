@@ -4,10 +4,10 @@
 boot ROM -> first stage (if the SoC needs one) -> bootloader -> application
 ```
 
-The bootloader is a program of its own, one for each SoC or family of SoCs: the
-crate that the SoC's `bootloader.crate` names, which the CLI builds for the
-target with the same settings as the application. `devkit_boot` has the common
-part: loading the application image. What the boot
+The bootloader is a [program](configuration.md#programs) of its own, one for each
+SoC or family of SoCs: the crate that the SoC's `programs.bootloader` names, which
+the CLI builds for the target with the same settings as the application.
+`devkit_boot` has the common part: loading the application image. What the boot
 ROM needs before it, and how the bootloader gets into RAM, is up to the SoC, as on
 [Raspberry Pi's SoCs](../crates/soc/rp2/boot/README.md) and
 [Espressif's SoCs](../crates/soc/esp/boot/README.md). The
@@ -106,8 +106,8 @@ low     the program: vector table, .text, .rodata     lrun only
         .ram_code                                     xip only
         .data, .bss
         heap
-        stack of main                                 main-stack-size
-        stack for interrupts of the first core        interrupt-stack-size
+        stack of main                                 main_stack_size
+        stack for interrupts of the first core        interrupt_stack_size
 high
 ```
 

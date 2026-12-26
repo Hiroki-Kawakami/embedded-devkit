@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from devkit_cli import lock
-from devkit_cli.build import Unit, build
+from devkit_cli.build import Step, Unit, build
 from devkit_cli.error import Error
 
 # Each line of a source is something to do. Its output is the source and the
@@ -79,23 +79,33 @@ class Build(unittest.TestCase):
         (self.dir / f"{name}.rs").write_text(text)
 
     def unit(self, name, kind, *deps):
-        return Unit(name, kind, self.dir / f"{name}.rs", False, self.dir / "out", self.flags.get(name, []),
-                    [(dep, dep.name) for dep in deps])
+        return Unit(str(self.rustc), name, kind, self.dir / f"{name}.rs", False, self.dir / "out",
+                    self.flags.get(name, []), [(dep, dep.name) for dep in deps])
 
-    def build(self, fails=None):
-        """Builds `app`, and returns what was compiled for it."""
+    def build(self, fails=None, after=(), more=()):
+        """Builds `app`, with the steps `after` before `other`, and the units
+        `more`. Returns what was compiled."""
         base = self.unit("base", "lib")
-        app = self.unit("app", "bin", self.unit("middle", "lib", base), self.unit("other", "lib"))
+        other = self.unit("other", "lib")
+        other.after = list(after)
+        app = self.unit("app", "bin", self.unit("middle", "lib", base), other)
         app.link_dirs = [self.dir]
         log = self.dir / "log"
         log.write_text("")
         with contextlib.redirect_stderr(io.StringIO()):
             if fails:
                 with self.assertRaisesRegex(Error, fails):
-                    build(str(self.rustc), app)
+                    build([app, *more], self.dir)
             else:
-                self.output = build(str(self.rustc), app).read_text()
+                build([app, *more], self.dir)
+                self.output = app.output.read_text()
         return sorted(log.read_text().split())
+
+    def copy(self, source, output):
+        """A step that copies a file, and adds its name to `log`."""
+        source, output = self.dir / source, self.dir / output
+        script = f"echo {output.name} >> {self.dir}/log && cp {source} {output}"
+        return Step(output.name, ["sh", "-c", script], [source], [output], self.dir / "stamps" / output.name)
 
     def test_only_what_changed_and_what_uses_it(self):
         self.assertEqual(self.build(), ["app", "base", "middle", "other"])
@@ -116,8 +126,49 @@ class Build(unittest.TestCase):
         self.build()
         (self.dir / "data").write_text("2")
         self.assertEqual(self.build(), ["app", "other"])
-        (self.dir / "script.x").write_text("")
-        self.assertEqual(self.build(), ["app"])
+
+    def test_files_that_the_linker_reads(self):
+        self.build()
+        for name in ["script.x", "rom.ld", "libblob.a"]:
+            (self.dir / name).write_text("")
+            self.assertEqual(self.build(), ["app"], name)
+        (self.dir / "README.md").write_text("")
+        self.assertEqual(self.build(), [])
+
+    def test_steps_that_make_what_a_crate_includes(self):
+        (self.dir / "data").write_text("1")
+        self.write("other", "include made")
+
+        def steps():
+            half = self.copy("data", "half")
+            made = self.copy("half", "made")
+            made.needs = [half]
+            return [half, made]
+
+        self.assertEqual(self.build(after=steps()), ["app", "base", "half", "made", "middle", "other"])
+        self.assertIn("1", self.output)
+        self.assertEqual(self.build(after=steps()), [])
+        (self.dir / "data").write_text("2")
+        self.assertEqual(self.build(after=steps()), ["app", "half", "made", "other"])
+        self.assertIn("2", self.output)
+        (self.dir / "data").unlink()
+        self.assertIn("half", self.build(after=steps(), fails="could not build half"))
+
+    def test_a_step_that_two_crates_need_apart_runs_once(self):
+        (self.dir / "data").write_text("1")
+        self.write("second", "include made")
+        self.write("other", "include made")
+        second = self.unit("second", "lib")
+        second.after = [self.copy("data", "made")]
+        self.assertEqual(self.build(after=[self.copy("data", "made")], more=[second]),
+                         ["app", "base", "made", "middle", "other", "second"])
+
+    def test_several_programs_share_their_crates(self):
+        self.write("second", "second")
+        second = self.unit("second", "bin", self.unit("base", "lib"))
+        self.build()
+        self.assertEqual(self.build(more=[second]), ["second"])
+        self.assertEqual(self.build(more=[second]), [])
 
     def test_environment_variables(self):
         self.write("other", "env TEST_VALUE")
@@ -133,14 +184,14 @@ class Build(unittest.TestCase):
     def test_going_back_after_a_build_that_did_not_end(self):
         self.build()
         self.write("other", "fail")
-        self.assertIn("other", self.build(fails="could not compile other"))
+        self.assertIn("other", self.build(fails="could not build other"))
         self.write("other", "other")
         self.assertIn("other", self.build())
         self.assertNotIn("fail", self.output)
 
     def test_what_was_built_before_a_failure_stays(self):
         self.write("middle", "fail")
-        self.assertIn("base", self.build(fails="could not compile middle"))
+        self.assertIn("base", self.build(fails="could not build middle"))
         self.write("middle", "middle")
         self.assertNotIn("base", self.build())
 

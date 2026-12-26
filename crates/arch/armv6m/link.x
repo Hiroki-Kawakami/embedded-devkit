@@ -88,4 +88,4 @@ SECTIONS
   }
 }
 
-ASSERT(_heap_start + _min_heap_size <= _heap_end, "no RAM is left for the heap: use less, or reduce main-stack-size or interrupt-stack-size");
+ASSERT(_heap_start + _min_heap_size <= _heap_end, "no RAM is left for the heap: use less, or reduce main_stack_size or interrupt_stack_size of programs.app");

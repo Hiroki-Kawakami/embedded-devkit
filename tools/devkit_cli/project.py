@@ -1,15 +1,16 @@
-# A project: the nearest devkit.ncl of an app, and which of its targets to use.
+# A project: the nearest devkit.ncl that has targets, and which of them to use.
 from pathlib import Path
 
 from .error import Error
-from .index import FILE, Index
+from .index import FILE, PROJECT, Index, describe, is_project
 
 
 class Project:
-    def __init__(self, root, index, app):
+    def __init__(self, root, index, definition):
         self.root = root
         self.index = index
-        self.app = app
+        # What its devkit.ncl describes.
+        self.definition = definition
 
     @property
     def work(self):
@@ -23,11 +24,12 @@ class Project:
             path = candidate / FILE
             if not path.is_file():
                 continue
-            index = Index.load(candidate / "target" / "devkit", [path])
-            app = next(c for c in index.crates.values() if c.file == path)
-            if app.layer == "app":
-                return Project(candidate, index, app)
-        raise Error(f"no {FILE} of an app at or above {dir}")
+            work = candidate / "target" / "devkit"
+            data = describe([path], work / "project.json")[str(path)]
+            if is_project(data):
+                index = Index.load(work, path, data["external_crates"])
+                return Project(candidate, index, index.get(data["name"] or PROJECT))
+        raise Error(f"no {FILE} of a project, which has `targets`, at or above {dir}")
 
     def switched(self):
         try:
@@ -42,12 +44,14 @@ class Project:
     def target(self, name=None):
         """`name`, else the switched target, else the default one, else the
         only one."""
-        targets = self.app.targets
-        name = name or self.switched() or self.app.default_target
+        targets, file = self.definition.targets, self.definition.file
+        if not targets:
+            raise Error(f"{file} has no targets")
+        name = name or self.switched() or self.definition.default_target
         if name is None:
             if len(targets) != 1:
-                raise Error(f"{self.app.file} has several targets and no default_target; name one")
+                raise Error(f"{file} has several targets and no default_target; name one")
             name = targets[0]
         if name not in targets:
-            raise Error(f"no target `{name}` in {self.app.file}; it has {', '.join(targets)}")
+            raise Error(f"no target `{name}` in {file}; it has {', '.join(targets)}")
         return name

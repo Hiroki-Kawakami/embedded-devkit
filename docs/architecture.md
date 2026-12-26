@@ -219,13 +219,14 @@ its own, in the directory `sim` of the real one, as `board_m5stack_tab5_sim`.
    them](cli.md#adding-images-and-runners).
 3. Add the bootloader as `crates/soc/<name>/boot`, a crate `soc_<name>_boot` of
    kind `bin` that implements `devkit_boot::Soc`, or use that of its family; the
-   SoC's `bootloader.crate` names it. The SoC's crate has `init_bootloader()`,
-   which sets up the clocks with their defaults, and `init_early()`; a generic
-   board, `crates/board/generic_<name>`, has the console. A SoC that needs no
-   bootloader sets `partition_table` instead.
+   SoC's `programs.bootloader` names it, and its `layout` places it. The SoC's
+   crate has `init_bootloader()`, which sets up the clocks with their defaults,
+   and `init_early()`; a generic board, `crates/board/generic_<name>`, has the
+   console. A SoC that needs no bootloader has no such program.
 4. Add the SoC to `nix/platforms.nix`, with its archs and host tools, and host
    tools that are new to `hostTools` in `nix/lib.nix`.
-5. Mark functions with the [groups](code-placement.md) its `code` sets.
+5. Mark functions with the [groups](code-placement.md) its `programs.app.code`
+   sets.
 
 A SoC with several archs lists them in `archs`. A SoC uses the target's arch
 as `arch`, which `devkit.soc` adds to its dependencies.

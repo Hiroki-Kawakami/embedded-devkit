@@ -3,9 +3,12 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import devkit_cli.evaluate
 from devkit_cli import nickel
 from devkit_cli.error import Error
+from devkit_cli.index import Crate, Index
 
 SOC = """fun devkit => devkit.soc {
   name = "soc_s",
@@ -47,12 +50,14 @@ def app(targets, extra=""):
 FILES = {"soc_s": SOC, "driver_d": DRIVER, "arch_a1": ARCH, "board_base": BASE, "board_b": BOARD}
 
 
-def evaluate(files, root="app", target="t", kind="targets"):
+def evaluate(files, root="app", target="t", kind="targets", program=None):
     record = "{\n" + "".join(f"  {nickel.literal(n)} = {source},\n" for n, source in files.items()) + "}"
     source = nickel.entry(
         f"let r = devkit.evaluate {{ files = {record}, root = {nickel.literal(root)}, "
-        f"target = {nickel.literal(target)}, kind = {nickel.literal(kind)} }} in "
-        "{ target = r.target, config = r.config, declared = r.declared, crates = r.crates, layers = r.layers }")
+        f"target = {nickel.literal(target)}, kind = {nickel.literal(kind)}, "
+        f"program = {'null' if program is None else nickel.literal(program)} }} in "
+        "{ target = r.target, config = r.config, declared = r.declared, crates = r.crates, layers = r.layers, "
+        "closure = r.closure }")
     with tempfile.TemporaryDirectory() as dir:
         return nickel.export(source, Path(dir) / "test.ncl")
 
@@ -136,6 +141,102 @@ class Evaluate(unittest.TestCase):
         self.assertIn({"crate": "arch_a2", "name": "arch"}, deps)
         self.assertIn({"crate": "board_b", "name": "board"}, r["crates"]["app"]["dependencies"])
         self.assertIn({"crate": "board_base", "name": "board_base"}, r["crates"]["board_b"]["dependencies"])
+
+    def test_programs_can_have_an_arch_and_settings_of_their_own(self):
+        programs = """programs = {
+          boot = { crate = "boot" },
+          radio = { crate = "radio", arch = "a2", config = { driver_d.generation = "v2", soc.cores = 1 } },
+        },"""
+        files = {**FILES, "arch_a2": ARCH2, "soc_s": SOC.replace("has =", programs + " has ="),
+                 "app": app('t = { board = "b" }')}
+        r = evaluate({n: f for n, f in files.items() if n != "arch_a2"})
+        self.assertEqual((r["target"]["arch"], r["target"]["triple"]), ("a1", "t1"))
+        self.assertEqual(r["closure"]["programs"], ["boot"])
+
+        del files["arch_a1"]
+        r = evaluate(files, program="radio")
+        self.assertEqual((r["target"]["arch"], r["target"]["triple"]), ("a2", "t2"))
+        self.assertEqual(r["closure"]["programs"], ["radio"])
+        self.assertEqual(r["config"], {"driver_d": {"generation": "v2"}, "soc": {"cores": 1, "clock": 20}})
+        self.assertEqual(r["crates"]["soc_s"]["rustc"]["cfg"]["s_multicore"], {"value": False})
+        self.assertIn({"crate": "arch_a2", "name": "arch"}, r["crates"]["soc_s"]["dependencies"])
+
+    def from_files(self, files, root="app", program=None):
+        """As the CLI does it, with each file in a directory of its name."""
+        files = {**files, "devkit": 'fun devkit => devkit.crate { name = "devkit" }'}
+        with tempfile.TemporaryDirectory() as dir:
+            crates = {}
+            for name, text in files.items():
+                path = Path(dir) / name / "devkit.ncl"
+                path.parent.mkdir()
+                path.write_text(text)
+                crates[name] = Crate(name, Path("/") / name, None, [], None, [])
+            # The paths of what it finds do not depend on the directory.
+            with mock.patch.object(Crate, "file", property(lambda c: Path(dir) / c.name / "devkit.ncl")):
+                return devkit_cli.evaluate.evaluate(Index(crates), Path(dir), root, "t", program=program)
+
+    def images(self, main, project="", target=""):
+        files = {**FILES, "main": f'fun devkit => devkit.app {{ name = "main", {main} }}',
+                 "devkit.project": f'fun devkit => devkit.project {{ programs.app.crate = "main", {project} '
+                                   f'targets.t = {{ board = "b", {target} }} }}'}
+        found = self.from_files(files, "devkit.project")
+        return [str(p["image"]) for p in found.target["partitions"] if "image" in p]
+
+    def test_images_are_found_from_the_file_that_sets_them(self):
+        def partitions(*images):
+            return "[" + ", ".join(f'{{ name = "p", image = "{i}" }}' for i in images) + "]"
+
+        main = "partitions = " + partitions("a.bin", "$project/b.bin", "/c.bin")
+        found = self.images(main, f"partitions = {partitions('d.bin')},", f"partitions = {partitions('e.bin')}")
+        self.assertEqual(found, ["/devkit.project/d.bin", "/main/a.bin", "/devkit.project/b.bin", "/c.bin",
+                                 "/devkit.project/e.bin"])
+        self.assertEqual(self.images(main, target=f"partitions = devkit.replace {partitions('e.bin')}"),
+                         ["/devkit.project/e.bin"])
+        self.assertEqual(self.images('partitions = [{ name = "p" }]'), [])
+        for image in ("$main/a.bin", "$project"):
+            with self.subTest(image), self.assertRaisesRegex(Error, "partition `p`: image .*: only `.project/` can be"):
+                self.images("partitions = " + partitions(image))
+        with self.assertRaisesRegex(Error, "partition `p`: image is `1`; expected a path"):
+            self.images('partitions = [{ name = "p", image = 1 }]')
+
+    def test_the_crates_of_a_program_are_found_from_the_root(self):
+        soc = SOC.replace("has =", 'programs.radio = { crate = "radio", arch = "a2" }, has =')
+        radio = 'fun devkit => devkit.crate { name = "radio", kind = "bin", dependencies = ["soc"] }'
+        files = {**FILES, "arch_a2": ARCH2, "soc_s": soc, "radio": radio, "app": app('t = { board = "b" }'),
+                 "devkit": 'fun devkit => devkit.crate { name = "devkit" }'}
+        found = {program: self.from_files(files, program=program) for program in (None, "radio")}
+        self.assertEqual(set(files) - set(found[None].crates), {"arch_a2", "radio"})
+        self.assertEqual(set(files) - set(found["radio"].crates), {"arch_a1"})
+
+    def project(self, targets, extra=""):
+        main = 'fun devkit => devkit.app { name = "main", config.soc.clock = 40, stack = 40, has = ["main"] }'
+        project = f"fun devkit => devkit.project {{ {extra} targets = {{ {targets} }} }}"
+        return evaluate({**FILES, "main": main, "devkit.project": project}, root="devkit.project")
+
+    def test_an_app_comes_between_the_project_and_the_target(self):
+        r = self.project('t = { board = "b", stack = 50 }', "config.soc.clock = 30, stack = 30, has = [\"project\"],")
+        self.assertEqual((r["config"]["soc"]["clock"], r["target"]["stack"]), (40, 50))
+        self.assertEqual(r["target"]["has"], ["soc", "base", "b", "project", "main"])
+        r = self.project('t = { board = "b" }', "length = 30,")
+        self.assertEqual((r["target"]["stack"], r["target"]["length"]), (40, 30))
+
+    def test_an_app_overrides_the_one_that_has_the_targets(self):
+        main = 'fun devkit => devkit.app { name = "main", stack = 40 }'
+        r = evaluate({**FILES, "main": main, "app": app('t = { board = "b" }', "stack = 30,")})
+        self.assertEqual(r["target"]["stack"], 40)
+
+    def test_a_project_has_nothing_of_a_crate(self):
+        for field in ('name = "x"', "dependencies = []", "options = {}", "rustc = {}", 'kind = "bin"'):
+            with self.subTest(field), self.assertRaisesRegex(Error, "is for a crate, which a devkit.project is not"):
+                self.project('t = { board = "b" }', field + ",")
+        with self.assertRaisesRegex(Error, "`rustc` is for a crate"):
+            self.project('t = { board = "b", rustc.cfg.x = true }')
+
+    def test_what_only_an_app_has_is_no_field_of_the_target(self):
+        names = 'external_crates = ["../shared"]'
+        self.assertNotIn("external_crates", self.build(extra=names + ",")["target"])
+        # The CLI does not know it there.
+        self.assertIn("external_crates", self.build(f't = {{ board = "b", {names} }}')["target"])
 
     def test_target_parts_belong_to_the_root(self):
         r = self.build('t = { board = "b", rustc.cfg.t_only = true, dependencies = ["driver_d"] }')

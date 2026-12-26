@@ -16,8 +16,7 @@ def run(index, work, names, only_target, args, lint=False):
     """`args` go to the test programs, or to clippy if `lint`."""
     if not names:
         names = sorted(n for n, c in index.crates.items() if c.test_targets)
-    rustc = toolchain(HOST_TOOLCHAIN)["rustc"]
-    clippy = toolchain(HOST_TOOLCHAIN)["clippy-driver"] if lint else None
+    tools = toolchain(HOST_TOOLCHAIN)
     failed, ran = [], 0
     for name in names:
         crate = index.get(name)
@@ -35,17 +34,19 @@ def run(index, work, names, only_target, args, lint=False):
             source = dir / "devkit_config.rs"
             with lock.held(dir / "build.lock", f"another build of {label}"):
                 generate.write_if_changed(source, generate.devkit_config(evaluation, evaluation.closure(name), None))
-                plan = Plan(evaluation, index, "debug", dir, source, checks=target_checks(index, None), work=work)
+                plan = Plan(evaluation, index, tools, "debug", dir, source, checks=target_checks(index, None),
+                            work=work)
                 ran += 1
                 if lint:
                     try:
-                        build.build(rustc, plan.lint_unit(name, args, host=True, test=True), clippy=clippy)
+                        build.build([plan.lint_unit(name, args, host=True, test=True)], dir)
                     except Error:
                         failed.append(label)
                     continue
-                program = build.build(rustc, plan.unit(name, host=True, test=True))
+                program = plan.unit(name, host=True, test=True)
+                build.build([program], dir)
             print(f"     running {label}", flush=True)
-            if subprocess.run([str(program), *args]).returncode != 0:
+            if subprocess.run([str(program.output), *args]).returncode != 0:
                 failed.append(label)
     if only_target is not None and ran == 0:
         raise Error(f"no crate has a test target `{only_target}`")

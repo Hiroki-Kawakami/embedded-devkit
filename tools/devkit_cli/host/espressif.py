@@ -91,7 +91,7 @@ def run(build, chip, port):
         return
     app = Elf(build.elf)
     write_flash(build, chip, port, build.data, "--after", "no-reset")
-    bootloader = Elf(build.bootloader)
+    bootloader = Elf(build.programs["bootloader"])
     segments = bootloader.with_word("PRELOADED_ENTRY", app.entry) + app.segments
     path = build.dir / "ram.bin"
     path.write_bytes(image(chip, build.resolved, segments, bootloader.entry))

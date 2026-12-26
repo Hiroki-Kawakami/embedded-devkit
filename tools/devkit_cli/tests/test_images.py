@@ -10,6 +10,7 @@ from unittest import mock
 from devkit_cli import host
 from devkit_cli.error import Error
 from devkit_cli.host import Content, Host, espressif, rp2
+from devkit_cli.target import Layout, Memory, Program
 
 
 def write_release(build):
@@ -31,14 +32,13 @@ class Build(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def build(self, profile="release", room=0x3000):
-        def memory(origin):
-            return SimpleNamespace(origin=0x1000 + origin)
-
-        resolved = SimpleNamespace(partition_table=memory(room), bootloader_flash=memory(0), app_flash=memory(0x4000),
-                                   memory={"flash": memory(0)})
+    def build(self, profile="release", room=0x3000, name="bootloader"):
+        programs = {n: Program(n, n) for n in (name, "app")}
+        layout = Layout({name: Memory("flash", 0x1000, room), "app": Memory("flash", 0x5000, 0x1000)}, {})
+        resolved = SimpleNamespace(programs=programs, layout=layout,
+                                   memory={"flash": Memory("flash", 0x1000, 0x10000)})
         with mock.patch("builtins.print"):
-            return EXAMPLE.make_images(resolved, "app.elf", lambda: "boot.elf", self.dir / profile, self.dir)
+            return EXAMPLE.make_images(resolved, {n: f"{n}.elf" for n in programs}, self.dir / profile, self.dir)
 
     def files(self, profile="release"):
         dir = self.dir / profile
@@ -66,6 +66,10 @@ class Build(unittest.TestCase):
     def test_the_bootloader_has_to_fit(self):
         with self.assertRaisesRegex(Error, "the bootloader image is 0x4 bytes; it has 0x3"):
             self.build(room=3)
+
+    def test_each_program_needs_a_function_for_its_image(self):
+        with self.assertRaisesRegex(Error, "program `radio`: no host.py of the target has `radio_image`"):
+            self.build(name="radio")
 
 
 class Release(unittest.TestCase):
