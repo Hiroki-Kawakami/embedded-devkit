@@ -61,7 +61,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { priority: 6, stack_size: 4096, core: None }
+        Self { priority: 6, stack_size: devkit_config::usb_device::STACK_SIZE as usize, core: None }
     }
 }
 

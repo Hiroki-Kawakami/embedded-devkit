@@ -7,7 +7,7 @@ import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .. import monitor, partitions
+from .. import monitor, openocd, partitions, usb
 from ..error import Error
 from ..image import Elf, app_image
 
@@ -48,26 +48,28 @@ class Build:
         return self.dir / f"{content.name}.bin"
 
 
-def runner(name, default=False, takes_args=False, uses_port=True):
+def runner(name, default=False, takes_args=False, selects_by=None):
     """Marks a function that starts a `Build` as `devkit run --runner <name>`.
     With `takes_args`, it gets what followed `--` as `args`, and in `scripted`
-    whether a script follows. With `uses_port`, it gets the path of the serial
-    port of the board as `port`, which nobody else has open meanwhile."""
+    whether a script follows. `selects_by` is what it needs to reach the board:
+    "path", that of its serial port, as `port`, which nobody else has open
+    meanwhile; "serial", its serial number, as `serial`, or None if it has none;
+    or "debugger", the `Debugger` it is connected to, as `debugger`."""
     def mark(function):
         function.runner = name
         function.default = default
         function.takes_args = takes_args
-        function.uses_port = uses_port
+        function.selects_by = selects_by
         return function
     return mark
 
 
-def flasher(name, uses_port=True):
+def flasher(name, selects_by=None):
     """Marks a function that writes a `Build` to flash, without starting it, as
-    `devkit flash --runner <name>`. For `uses_port`, see `runner`."""
+    `devkit flash --runner <name>`. For `selects_by`, see `runner`."""
     def mark(function):
         function.flasher = name
-        function.uses_port = uses_port
+        function.selects_by = selects_by
         return function
     return mark
 
@@ -80,8 +82,9 @@ def data_contents(resolved):
     )
 
 
-def with_port(function, port):
-    return {"port": port} if function.uses_port else {}
+def check_debugger(name, function, debugger):
+    if debugger and function.selects_by != "debugger":
+        raise Error(f"runner `{name}` uses no debugger")
 
 
 def marked(module, kind):
@@ -120,10 +123,9 @@ class Host:
                 raise Error("the simulator has no serial port")
             return monitor.Socket(monitor.socket_path(target.dir))
         variable = os.environ.get(self.find("PORT_VARIABLE") or "")
-        if kind == "uart":
-            return monitor.Board(monitor.port_options(port), monitor.port_options(variable, usb_ids))
-        usb = monitor.port_options(port or variable, usb_ids)
-        return monitor.Board(usb if kind == "usb" else None, usb)
+        name = variable if kind == "uart" else port or variable
+        usb = monitor.port_options(name, usb_ids)
+        return monitor.Board({"usb": usb, "uart": monitor.port_options(port)}.get(kind), usb, name)
 
     def console(self, target, port):
         """The `connection`, for what needs the console."""
@@ -169,22 +171,43 @@ class Host:
         self.find("write_release")(build)
         return build
 
-    def flash(self, name, build, connection):
+    def selection(self, function, build, connection, port, debugger):
+        """The argument of `function` for the board. `debugger` is the serial
+        number of the one to use, if it was given."""
+        if function.selects_by == "path":
+            return {"port": port}
+        if function.selects_by == "serial":
+            ids = [*build.resolved.usb_ids, *filter(None, [self.find("BOOT_ROM_USB_ID")])]
+            return {"serial": usb.board(connection.name, ids)}
+        if function.selects_by == "debugger":
+            wanted = build.resolved.debugger
+            if wanted is None:
+                raise Error("the target has no `host.debugger`")
+            return {"debugger": replace(wanted, serial=openocd.find_debugger(wanted.interface, debugger))}
+        return {}
+
+    def flash(self, name, build, connection, debugger):
         """Writes `build` to flash with the flasher `name`."""
         if name not in self.flashers:
             raise Error(f"runner `{name}` cannot write to flash")
         function = self.flashers[name]
-        connection.flash(lambda port: function(build, **with_port(function, port)), function.uses_port)
+        check_debugger(name, function, debugger)
+        connection.flash(lambda port: function(build, **self.selection(function, build, connection, port, debugger)),
+                         function.selects_by == "path")
 
-    def run(self, name, build, connection, args, script, plain):
+    def run(self, name, build, connection, debugger, args, script, plain):
         """Starts `build` with the runner `name`, and shows it or carries out
         `script`. Returns the status."""
         function = self.runners[name]
         if args and not function.takes_args:
             raise Error(f"runner `{name}` takes no arguments")
+        check_debugger(name, function, debugger)
         options = {"args": args, "scripted": script is not None} if function.takes_args else {}
-        return connection.run(lambda port: function(build, **with_port(function, port), **options),
-                              function.uses_port, lambda options: monitor.command(options, build.elf, script, plain))
+
+        def launch(port):
+            return function(build, **self.selection(function, build, connection, port, debugger), **options)
+        return connection.run(launch, function.selects_by == "path",
+                              lambda options: monitor.command(options, build.elf, script, plain))
 
 
 def load_file(path, name):

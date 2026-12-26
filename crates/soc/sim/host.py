@@ -41,7 +41,7 @@ def make_images(build):
         new.replace(path)
 
 
-@runner("simulator", default=True, takes_args=True, uses_port=False)
+@runner("simulator", default=True, takes_args=True)
 def run_simulator(build, args, scripted):
     """Returns the simulator, which waits for a client to start the program."""
     options = ["--skip-idle"] if scripted else []

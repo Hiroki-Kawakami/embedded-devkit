@@ -38,6 +38,13 @@ pub use driver_raspberrypi::AliasBits;
 #[cfg(devkit_arch = "armv8m")]
 arch::interrupts!(interrupt::COUNT);
 
+/// The number of this chip, from the OTP memory.
+pub fn chip_id() -> u64 {
+    // Of 16 bits in each row, two of which make a word.
+    let word = |row| u64::from(regs::OTP_DATA.chipid(row).read().0);
+    word(0) | word(2) << 32
+}
+
 /// Called first by the bootloader: the default clocks, and time.
 pub fn init_bootloader() {
     clocks::init_defaults();

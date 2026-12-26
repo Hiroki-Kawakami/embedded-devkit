@@ -27,13 +27,13 @@ def check_loaded(build):
                         "where the boot ROM cannot load it: the L2 cache is there until the bootloader runs")
 
 
-@runner("usb", default=True)
+@runner("usb", default=True, selects_by="path")
 def run_usb(build, port):
     if build.boot_mode == "lrun":
         check_loaded(build)
     espressif.run(build, chip(build.resolved), port)
 
 
-@flasher("usb")
+@flasher("usb", selects_by="path")
 def flash_usb(build, port):
     espressif.flash(build, chip(build.resolved), port)

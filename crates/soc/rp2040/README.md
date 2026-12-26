@@ -259,6 +259,9 @@ the bootloader does with it. Both are in assembly and in RAM, as nothing can
 run from the flash in between, and debug builds would call helpers in flash
 even from Rust in RAM.
 
+`flash::unique_id()` is the number of the flash chip, as the RP2040 has none. It
+is read in the same way.
+
 Meanwhile, the other core waits in RAM, and only interrupts of priority 0 whose
 handlers are in RAM are handled, or none in debug builds. For them, `init()`
 copies the vector table to RAM with `xip`. The others wait for one sector or

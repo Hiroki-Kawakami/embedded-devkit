@@ -28,4 +28,5 @@ UART0 at 115200 baud, 8N1, TX on GP0 and RX on GP1, with a buffer of 1 KB once
 ## USB
 
 As [that of `generic_rp2040`](../generic_rp2040/README.md#usb), with pico-sdk's
-IDs for the RP2350 (`2e8a:0009`) and the product string "RP2350".
+IDs for the RP2350 (`2e8a:0009`), the product string "RP2350" and
+`soc_rp2350::chip_id()` as the serial number.

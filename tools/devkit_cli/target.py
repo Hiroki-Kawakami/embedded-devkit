@@ -37,6 +37,8 @@ class Debugger:
     interface: str
     # In kHz.
     speed: int
+    # Of the one to use, if it is known.
+    serial: str | None = None
 
 
 @dataclass(frozen=True)

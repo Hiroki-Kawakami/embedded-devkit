@@ -3,7 +3,7 @@
 import struct
 from dataclasses import dataclass
 
-from .. import process
+from .. import process, usb
 from ..error import Error
 from ..image import Elf
 from ..openocd import OpenOcd
@@ -26,6 +26,13 @@ WATCHDOG_BOOT_MAGIC = 0xb007c0d3
 WAIT_LOOP = 0x20000000
 # `b .`, in Thumb.
 WAIT_LOOP_CODE = 0xe7fe
+
+RP2040_BOOTSEL_USB_ID = "2e8a:0003"
+RP2350_BOOTSEL_USB_ID = "2e8a:000f"
+BOOTSEL_USB_IDS = RP2040_BOOTSEL_USB_ID, RP2350_BOOTSEL_USB_ID
+# Of every RP2040 in BOOTSEL mode. picotool goes by the number of the flash
+# instead, and does not find them by this one.
+RP2040_BOOTSEL_SERIAL = "E0C9125B0D9B"
 
 
 def uf2(contents, origin, family):
@@ -50,6 +57,7 @@ def uf2(contents, origin, family):
 @dataclass(frozen=True)
 class Chip:
     """The commands are OpenOCD's."""
+    bootsel_usb_id: str
     openocd: OpenOcd
     # OpenOCD's name of core 0.
     core0: str
@@ -87,8 +95,8 @@ def trigger_at_once(watchdog):
     )
 
 
-def openocd(build, chip, *commands):
-    chip.openocd.run(build.resolved.debugger, *chip.select_core0, *commands)
+def openocd(debugger, chip, *commands):
+    chip.openocd.run(debugger, *chip.select_core0, *commands)
 
 
 def watchdog_reset(chip, *scratch):
@@ -124,7 +132,7 @@ def reset_to_wait_loop(chip):
     ]
 
 
-def swd_write(build, chip, contents):
+def swd_write(build, chip, debugger, contents):
     """OpenOCD commands that write `contents`, with the chip halted. OpenOCD
     erases whole blocks, so this first reads back what else is in those that
     `contents` cover only partly."""
@@ -142,8 +150,8 @@ def swd_write(build, chip, contents):
     dir.mkdir(parents=True, exist_ok=True)
     partial = sorted(block for block, (_, covered) in blocks.items() if 0 in covered)
     if partial:
-        openocd(build, chip, "reset halt", *(f"flash read_bank 0 {{{dir / f'read-{b}.bin'}}} "
-                                             f"{b * ERASE_BLOCK:#x} {ERASE_BLOCK:#x}" for b in partial))
+        openocd(debugger, chip, "reset halt", *(f"flash read_bank 0 {{{dir / f'read-{b}.bin'}}} "
+                                                f"{b * ERASE_BLOCK:#x} {ERASE_BLOCK:#x}" for b in partial))
         for block in partial:
             old = (dir / f"read-{block}.bin").read_bytes()
             data, covered = blocks[block]
@@ -163,14 +171,14 @@ def swd_write(build, chip, contents):
     return commands
 
 
-def flash_swd(build, chip):
-    openocd(build, chip, "reset halt", *swd_write(build, chip, build.contents))
+def flash_swd(build, chip, debugger):
+    openocd(debugger, chip, "reset halt", *swd_write(build, chip, debugger, build.contents))
 
 
-def run_swd(build, chip):
+def run_swd(build, chip, debugger):
     if build.boot_mode == "lrun":
         app = Elf(build.elf)
-        write = swd_write(build, chip, build.data)
+        write = swd_write(build, chip, debugger, build.data)
         bootloader = Elf(build.bootloader)
         dir = build.dir / "swd"
         loads = []
@@ -181,27 +189,55 @@ def run_swd(build, chip):
         # Reset needs only the PC. Bit 0 of the entry is the Thumb bit. Not
         # `resume` with the address: it starts all cores of an SMP group there,
         # also core 1, which waits in the boot ROM.
-        openocd(build, chip, "reset halt", *reset_to_wait_loop(chip), *write, *loads,
+        openocd(debugger, chip, "reset halt", *reset_to_wait_loop(chip), *write, *loads,
                 f"load_image {{{build.elf}}}", f"reg pc {bootloader.entry & ~1:#x}", "resume")
     else:
-        openocd(build, chip, "reset halt", *swd_write(build, chip, build.contents), *watchdog_reset(chip, 0))
+        openocd(debugger, chip, "reset halt", *swd_write(build, chip, debugger, build.contents),
+                *watchdog_reset(chip, 0))
 
 
-def flash_usb(build):
+def by_serial(serial):
+    return ["--ser", serial] if serial and serial != RP2040_BOOTSEL_SERIAL else []
+
+
+def in_bootsel_mode(chip, serial):
+    """picotool's options for the board in BOOTSEL mode."""
+    number = by_serial(serial)
+    # Once it goes by the product, picotool asks an RP2040 what that does not
+    # know, and then cannot read the number of its flash.
+    if number and chip.bootsel_usb_id == RP2040_BOOTSEL_USB_ID:
+        return number
+    vid, pid = chip.bootsel_usb_id.split(":")
+    return ["--vid", f"0x{vid}", "--pid", f"0x{pid}", *number]
+
+
+def flash_usb(build, chip, serial):
     origin = build.resolved.memory["flash"].origin
+    connected = usb.devices()
+    in_bootsel = [d for d in connected if d.id in BOOTSEL_USB_IDS]
+    # All have a serial number in BOOTSEL mode.
+    running = serial is None or any(d.serial == serial for d in connected if d not in in_bootsel)
+    selection = in_bootsel_mode(chip, serial)
+    # picotool opens all that its options do not rule out by the product, and
+    # then talks to the board as to the last of them.
+    others = [d for d in in_bootsel if running or "--pid" not in selection and d.id != chip.bootsel_usb_id]
+    if others:
+        raise Error(f"{others[0]} is in BOOTSEL mode too, and picotool would mix it up with the board; "
+                    "start its program or disconnect it")
     for i, content in enumerate(build.contents):
-        address = origin + content.offset
-        # The first load reboots a program with the reset interface into
-        # BOOTSEL mode, where the device then stays.
-        force = ["-F"] if i == 0 else []
+        load = ["load", "-u", "-v", build.file(content), "-t", "bin", "-o", f"{origin + content.offset:#x}"]
         try:
-            process.run([process.tool("picotool"), "load", "-u", "-v", build.file(content), "-t", "bin",
-                         "-o", f"{address:#x}", *force])
+            if running and i == 0:
+                # Reboots a program with the reset interface into BOOTSEL mode,
+                # where the device then stays.
+                process.run([process.tool("picotool"), *load, "-F", *by_serial(serial)])
+            else:
+                process.run([process.tool("picotool"), *load, *selection])
         except Error as e:
             raise Error(f"{e}; the board has to run a program with the reset interface, such as the USB "
                         "console, or be in BOOTSEL mode: hold its BOOTSEL button while connecting it to USB")
 
 
-def run_usb(build):
-    flash_usb(build)
-    process.run([process.tool("picotool"), "reboot"])
+def run_usb(build, chip, serial):
+    flash_usb(build, chip, serial)
+    process.run([process.tool("picotool"), "reboot", *in_bootsel_mode(chip, serial)])

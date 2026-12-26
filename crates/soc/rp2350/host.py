@@ -4,6 +4,8 @@ import struct
 from devkit_cli.host import flasher, rp2, runner
 from devkit_cli.openocd import OpenOcd
 
+BOOT_ROM_USB_ID = rp2.RP2350_BOOTSEL_USB_ID
+
 # The block that makes the boot ROM copy the bootloader to SRAM and start it
 # (RP2350 datasheet, chapter 5).
 BLOCK_START = 0xffffded3
@@ -70,6 +72,7 @@ def chip(build):
         "wait_loop_entry": rp2.WAIT_LOOP,
     }
     return rp2.Chip(
+        bootsel_usb_id=BOOT_ROM_USB_ID,
         openocd=OPENOCD,
         core0=CORE0[arch],
         watchdog=WATCHDOG,
@@ -114,21 +117,21 @@ def write_release(build):
     rp2.write_release(build, UF2_FAMILY[build.resolved.arch_name])
 
 
-@runner("usb", default=True, uses_port=False)
-def run_usb(build):
-    rp2.run_usb(build)
+@runner("usb", default=True, selects_by="serial")
+def run_usb(build, serial):
+    rp2.run_usb(build, chip(build), serial)
 
 
-@flasher("usb", uses_port=False)
-def flash_usb(build):
-    rp2.flash_usb(build)
+@flasher("usb", selects_by="serial")
+def flash_usb(build, serial):
+    rp2.flash_usb(build, chip(build), serial)
 
 
-@runner("swd", uses_port=False)
-def run_swd(build):
-    rp2.run_swd(build, chip(build))
+@runner("swd", selects_by="debugger")
+def run_swd(build, debugger):
+    rp2.run_swd(build, chip(build), debugger)
 
 
-@flasher("swd", uses_port=False)
-def flash_swd(build):
-    rp2.flash_swd(build, chip(build))
+@flasher("swd", selects_by="debugger")
+def flash_swd(build, debugger):
+    rp2.flash_swd(build, chip(build), debugger)

@@ -5,10 +5,12 @@ from devkit_cli.error import Error
 from devkit_cli.host import flasher, rp2, runner
 from devkit_cli.openocd import OpenOcd
 
+BOOT_ROM_USB_ID = rp2.RP2040_BOOTSEL_USB_ID
 UF2_FAMILY = 0xe48bff56
 WATCHDOG = 0x40058000
 
 CHIP = rp2.Chip(
+    bootsel_usb_id=BOOT_ROM_USB_ID,
     openocd=OpenOcd("openocd-raspberrypi", "target/rp2040.cfg"),
     core0="rp2040.core0",
     watchdog=WATCHDOG,
@@ -52,21 +54,21 @@ def write_release(build):
     rp2.write_release(build, UF2_FAMILY)
 
 
-@runner("usb", default=True, uses_port=False)
-def run_usb(build):
-    rp2.run_usb(build)
+@runner("usb", default=True, selects_by="serial")
+def run_usb(build, serial):
+    rp2.run_usb(build, CHIP, serial)
 
 
-@flasher("usb", uses_port=False)
-def flash_usb(build):
-    rp2.flash_usb(build)
+@flasher("usb", selects_by="serial")
+def flash_usb(build, serial):
+    rp2.flash_usb(build, CHIP, serial)
 
 
-@runner("swd", uses_port=False)
-def run_swd(build):
-    rp2.run_swd(build, CHIP)
+@runner("swd", selects_by="debugger")
+def run_swd(build, debugger):
+    rp2.run_swd(build, CHIP, debugger)
 
 
-@flasher("swd", uses_port=False)
-def flash_swd(build):
-    rp2.flash_swd(build, CHIP)
+@flasher("swd", selects_by="debugger")
+def flash_swd(build, debugger):
+    rp2.flash_swd(build, CHIP, debugger)

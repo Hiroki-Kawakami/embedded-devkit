@@ -9,11 +9,11 @@ def bootloader_image(resolved, elf):
     return espressif.bootloader_image(CHIP, resolved, elf)
 
 
-@runner("usb", default=True)
+@runner("usb", default=True, selects_by="path")
 def run_usb(build, port):
     espressif.run(build, CHIP, port)
 
 
-@flasher("usb")
+@flasher("usb", selects_by="path")
 def flash_usb(build, port):
     espressif.flash(build, CHIP, port)

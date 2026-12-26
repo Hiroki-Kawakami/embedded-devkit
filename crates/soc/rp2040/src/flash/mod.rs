@@ -13,6 +13,7 @@ use devkit::hal::{Error, Result};
 use devkit::partition::{Kind, Table};
 use devkit::platform::without_flash;
 use devkit_config::target;
+use driver_synopsys::dw_apb_ssi::Ssi;
 
 use crate::interrupt::runs_from_flash;
 
@@ -31,6 +32,9 @@ const PAGE_SIZE: usize = 0x100;
 /// What `flash_range_erase` may erase at once, with its command.
 const BLOCK_SIZE: u32 = 0x1_0000;
 const BLOCK_ERASE: u32 = 0xd8;
+
+const SSI: driver_synopsys::dw_apb_ssi::regs::Ssi = unsafe { Ssi::new(0x1800_0000) }.regs();
+const SR_RFNE_BIT: u32 = 3;
 
 pub(crate) fn rom_function(code: [u8; 2]) -> u32 {
     unsafe {
@@ -83,17 +87,68 @@ core::arch::global_asm!(
     "pop {{r4, r5, r6, pc}}",
 );
 
+const READ_UNIQUE_ID: u32 = 0x4b;
+/// The command, 4 bytes without a meaning, and the ID. All of it fits into the
+/// FIFOs, so the flash stays selected.
+const UNIQUE_ID_TRANSFER: usize = 1 + 4 + 8;
+
+unsafe extern "C" {
+    fn devkit_rp2040_read_unique_id(received: *mut [u8; UNIQUE_ID_TRANSFER]);
+}
+
+core::arch::global_asm!(
+    ".section .code.ram.devkit_rp2040_read_unique_id, \"ax\"",
+    ".global devkit_rp2040_read_unique_id",
+    ".thumb_func",
+    "devkit_rp2040_read_unique_id:",
+    "ldr r3, ={ssi}",
+    "movs r1, #{command}",
+    "str r1, [r3, #{dr0}]",
+    "movs r1, #0",
+    "movs r2, #{length} - 1",
+    "1:",
+    "str r1, [r3, #{dr0}]",
+    "subs r2, #1",
+    "bne 1b",
+    "2:",
+    "ldr r1, [r3, #{sr}]",
+    "lsrs r1, #{not_empty} + 1",
+    "bcc 2b",
+    "ldr r1, [r3, #{dr0}]",
+    "strb r1, [r0, r2]",
+    "adds r2, #1",
+    "cmp r2, #{length}",
+    "bne 2b",
+    "bx lr",
+    ".ltorg",
+    ssi = const SSI.ctrlr0().address(),
+    command = const READ_UNIQUE_ID,
+    length = const UNIQUE_ID_TRANSFER,
+    dr0 = const SSI.dr0().address() - SSI.ctrlr0().address(),
+    sr = const SSI.sr().address() - SSI.ctrlr0().address(),
+    not_empty = const SR_RFNE_BIT,
+);
+
+/// The number of the flash chip, which stands for that of the RP2040, as that
+/// has none. Reads in place stop meanwhile, as for a write.
+pub fn unique_id() -> u64 {
+    let mut received = [0u8; UNIQUE_ID_TRANSFER];
+    let read = devkit_rp2040_read_unique_id as unsafe extern "C" fn(_) as usize as u32;
+    XipFlash.run(read, [(&raw mut received).expose_provenance() as u32, 0, 0, 0]);
+    received[5..].iter().fold(0, |id, &byte| id << 8 | u64::from(byte))
+}
+
 /// The flash the program boots from, at `target::FLASH`.
 struct XipFlash;
 
 impl XipFlash {
-    /// Runs `function` of the boot ROM with the flash out of XIP, then sets up
-    /// fast reads in place again.
-    fn run(&self, function: [u8; 2], args: [u32; 4]) {
+    /// Runs `function`, of the boot ROM or in RAM, with the flash out of XIP,
+    /// then sets up fast reads in place again.
+    fn run(&self, function: u32, args: [u32; 4]) {
         let operation = Operation {
             connect_internal_flash: rom_function(*b"IF"),
             flash_exit_xip: rom_function(*b"EX"),
-            operation: rom_function(function),
+            operation: function,
             flash_flush_cache: rom_function(*b"FC"),
             flash_enter_cmd_xip: rom_function(*b"CX"),
             args,
@@ -125,12 +180,12 @@ impl Flash for XipFlash {
         if target::XIP.iter().any(|xip| xip.contains(&data.as_ptr().addr())) {
             return Err(Error::InvalidArgument);
         }
-        self.run(*b"RP", [offset as u32, data.as_ptr().addr() as u32, data.len() as u32, 0]);
+        self.run(rom_function(*b"RP"), [offset as u32, data.as_ptr().addr() as u32, data.len() as u32, 0]);
         Ok(())
     }
 
     async fn erase(&self, offset: usize) -> Result<()> {
-        self.run(*b"RE", [offset as u32, SECTOR_SIZE as u32, BLOCK_SIZE, BLOCK_ERASE]);
+        self.run(rom_function(*b"RE"), [offset as u32, SECTOR_SIZE as u32, BLOCK_SIZE, BLOCK_ERASE]);
         Ok(())
     }
 }

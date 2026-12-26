@@ -99,11 +99,12 @@ def port_options(name, usb_ids=()):
 class Board:
     """The connection to a board. `options` are devkit-monitor's for the port of
     its console, and `usb` for that of its USB connector. None if it is not
-    known, or there is none."""
+    known, or there is none. `name` is that of the latter, if it was given."""
 
-    def __init__(self, options, usb):
+    def __init__(self, options, usb, name):
         self.options = options
         self.usb = usb
+        self.name = name
 
     @contextlib.contextmanager
     def lent(self, uses_port):

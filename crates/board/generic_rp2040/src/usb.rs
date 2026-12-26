@@ -7,6 +7,7 @@
  */
 
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 
@@ -15,8 +16,8 @@ use devkit::executor;
 use devkit::hal;
 use devkit::sync::Signal;
 use devkit::time::Duration;
-use soc_rp2040::reboot;
 pub use soc_rp2040::usb::Usb;
+use soc_rp2040::{flash, reboot};
 use usb_device::cdc::{Buffers, Cdc};
 use usb_device::{ConfigBuilder, Device, DeviceInfo, Function, Setup, Task};
 
@@ -34,7 +35,8 @@ const REQ_TYPE_MASK: u8 = 0x60;
 /// Long enough for the status stage of the request to go out first.
 const REBOOT_DELAY: Duration = Duration::from_millis(10);
 
-/// A device on the USB controller, with pico-sdk's vendor and product IDs. The
+/// A device on the USB controller, with pico-sdk's vendor and product IDs, and
+/// the serial number that picotool finds the board by, also in BOOTSEL mode. The
 /// clocks must be set up.
 pub fn device() -> hal::Result<Device<Usb>> {
     let info = DeviceInfo {
@@ -43,6 +45,7 @@ pub fn device() -> hal::Result<Device<Usb>> {
         bcd_device: 0x0100,
         manufacturer: String::from("Raspberry Pi"),
         product: String::from("RP2040"),
+        serial: format!("{:016X}", flash::unique_id()),
         ..DeviceInfo::default()
     };
     Ok(Device::new(Usb::new()?, info))

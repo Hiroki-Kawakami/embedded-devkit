@@ -18,6 +18,7 @@ TARGET = arg("target", nargs="?", help="default: the switched target, or that of
 DEBUG = arg("--debug", action="store_true", help="the debug build")
 RUNNER = arg("--runner", metavar="R", help="default: that of the target, or of its soc")
 PORT = arg("--port", metavar="P", help="the serial port of the board, by its path or serial number")
+DEBUGGER = arg("--debugger", metavar="S", help="the serial number of the debugger, if there are several")
 PLAIN = arg("--plain", action="store_true", help="print lines rather than use the whole screen")
 
 
@@ -72,7 +73,7 @@ def build(args):
     return 0
 
 
-@command(PROJECT, "run", TARGET, RUNNER, PORT,
+@command(PROJECT, "run", TARGET, RUNNER, PORT, DEBUGGER,
          arg("--script", metavar="FILE", help="carry out the commands in the file, and end"), PLAIN, DEBUG,
          rest="args")
 def run(args):
@@ -85,16 +86,16 @@ def run(args):
     connection = (host.console if needs_console else host.connection)(target, args.port)
     made = build_target(args, target, host)
     runner = host.runner_name(args.runner or made.resolved.runner)
-    return host.run(runner, made, connection, args.rest, args.script, args.plain)
+    return host.run(runner, made, connection, args.debugger, args.rest, args.script, args.plain)
 
 
-@command(PROJECT, "flash", TARGET, RUNNER, PORT, DEBUG)
+@command(PROJECT, "flash", TARGET, RUNNER, PORT, DEBUGGER, DEBUG)
 def flash(args):
     """build, then write it to flash without starting it"""
     target, host = named_target(args)
     connection = host.connection(target, args.port)
     made = build_target(args, target, host)
-    host.flash(host.runner_name(args.runner or made.resolved.runner), made, connection)
+    host.flash(host.runner_name(args.runner or made.resolved.runner), made, connection, args.debugger)
     return 0
 
 

@@ -42,9 +42,15 @@ reset starts, and the code of the wait loop.
   interface of pico-sdk, such as the USB console of the generic boards. The
   first write reboots such a program into BOOTSEL mode, where `devkit flash`
   leaves the board. Otherwise, hold its BOOTSEL button while connecting it to
-  USB.
+  USB. [`--port`](../../../docs/cli.md#commands) selects one of several boards.
+  Its serial number is the same in BOOTSEL mode, though an RP2040, which has none
+  of its own, shows one over USB there that all have in common: `--port` takes
+  that of its flash, which `picotool info -a` lists as the flash ID. A board that
+  runs a program cannot be written to while another is in BOOTSEL mode, nor an
+  RP2040 by its number while an RP2350 is, as picotool would mix them up.
 - **`swd`** works with any CMSIS-DAP adapter, such as a Pico with Raspberry Pi's
-  debugprobe firmware, at 5 MHz. A board or a target can set another in
+  debugprobe firmware, at 5 MHz. `--debugger` selects one of several. A board or
+  a target can set another in
   [`host.debugger`](../../../docs/configuration.md#the-host). This is the only
   one that can run `lrun` without writing the application to the flash.
 

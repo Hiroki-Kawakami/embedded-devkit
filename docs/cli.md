@@ -42,8 +42,8 @@ targets for the same board.
 | `targets` | list the targets |
 | `switch [target]` | make the target the one to use, and write `rust-project.json` for rust-analyzer |
 | `build [target] [--debug]` | build the application of the target, its bootloader and the [images](#images) for the flash |
-| `run [target] [--runner R] [--port P] [--script FILE] [--plain] [--debug] [-- args]` | build, then start it with a runner, which may take arguments, and show it as `monitor` does, or carry out a script and end |
-| `flash [target] [--runner R] [--port P] [--debug]` | build, then write it to flash without starting it |
+| `run [target] [--runner R] [--port P] [--debugger S] [--script FILE] [--plain] [--debug] [-- args]` | build, then start it with a runner, which may take arguments, and show it as `monitor` does, or carry out a script and end |
+| `flash [target] [--runner R] [--port P] [--debugger S] [--debug]` | build, then write it to flash without starting it |
 | `monitor [target] [--port P] [--plain] [--debug]` | show the logs and output of the program that runs, and send it [commands and input](console.md) |
 | `script [target] FILE [--port P] [--debug]` | have it carry out the commands in a file |
 | `cmd [target] LINE... [--port P]` | have it carry out commands, each of them quoted |
@@ -72,9 +72,11 @@ where the target has its console, [`host.console`](configuration.md#the-host):
 | `none` | `run` ends once the program is started; `monitor`, `script`, `cmd` and `run --script` are errors | the board to write to |
 | `socket` | the simulator | an error |
 
-Only runners that write through the serial port write to the board that `--port`
-names: `usb` of [Espressif's SoCs](../crates/soc/esp/README.md#runners), but none
-of [Raspberry Pi's](../crates/soc/rp2/README.md#runners).
+The `usb` runners write to the board that `--port` names. A runner that goes
+through a debugger writes to what that is connected to. `--debugger` names it by
+its serial number; without it, there must be only one of the kind that
+[`host.debugger`](configuration.md#the-host) of the target says. An error about
+several boards or debuggers lists their serial numbers.
 
 Builds are for release, unless `--debug`: with debug assertions and overflow
 checks, and without optimization, except in crates that set their own
@@ -151,12 +153,12 @@ def bootloader_image(resolved, elf):
 def write_release(build):
     (build.dir / "flash.bin").write_bytes(...)
 
-@runner("usb", default=True)
+@runner("usb", default=True, selects_by="path")
 def run_usb(build, port):
     flash_usb(build, port)
     ...
 
-@flasher("usb")
+@flasher("usb", selects_by="path")
 def flash_usb(build, port):
     for content in build.contents:
         ...  # build.file(content) to content.offset
@@ -168,6 +170,7 @@ def flash_usb(build, port):
 | `write_release(build)` | writes `build.contents` to `build.dir` as one file |
 | `make_images(build)` | instead of these two, for a SoC without a bootloader: writes all that its runners need |
 | `PORT_VARIABLE` | an environment variable that names the port to write through, if `--port` does not |
+| `BOOT_ROM_USB_ID` | the USB ID of a board whose boot ROM waits for a program, if that is not one of `host.usb_id` |
 
 The images are made before a runner is called. What differs between boot modes is
 part of the function, which has `build.boot_mode`, rather than a runner of its
@@ -175,11 +178,18 @@ own. A runner without a `@flasher` of the same name cannot be used with `flash`.
 One marked with `takes_args=True` gets what followed `--` as `args`, which is an
 error for the others, and `scripted`, whether a script follows.
 
-A runner or flasher gets the path of the board's serial port as `port`, and
-nobody else has it open meanwhile. One that does not open it is marked with
-`uses_port=False` and gets none: the console stays open, also if the USB device
-goes and comes back, but nobody can send anything to it. Where `host.console` is
-`socket`, the runner returns the process of the simulator.
+A runner or flasher is marked with what it selects the board by, and gets that:
+
+| `selects_by` | argument | |
+|---|---|---|
+| `"path"` | `port` | the path of the board's serial port, which nobody else has open meanwhile |
+| `"serial"` | `serial` | the serial number of the board, also if `--port` is a path; `None` if it has none and is the only one |
+| `"debugger"` | `debugger` | `host.debugger` of the target, with the `serial` number of the one to use |
+
+Without the path, the console stays open, also if the USB device goes and comes
+back, but nobody can send anything to it. A serial number that no USB device has
+is passed on, as a tool may know a board by another number. Where `host.console`
+is `socket`, the runner returns the process of the simulator.
 
 A board can have a `host.py` too, for what [`host`](configuration.md#the-host)
 in its `devkit.ncl` cannot express. It comes after that of the SoC, and that of
@@ -206,7 +216,7 @@ these modules. For all of them, there are:
 | | |
 |---|---|
 | `image.Elf` | the entry point and segments of an ELF file |
-| `openocd.OpenOcd` | runs OpenOCD commands, with the OpenOCD of a host tool and `build.resolved.debugger` |
+| `openocd.OpenOcd` | runs OpenOCD commands, with the OpenOCD of a host tool and a `debugger` |
 | `process.run` | runs a command, and turns a failure into an error message |
 | `process.tool(name)` | the path of a host tool |
 

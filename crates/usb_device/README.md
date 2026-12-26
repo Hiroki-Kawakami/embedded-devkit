@@ -20,9 +20,10 @@ Boards make the controller, and some have a device with their console ready, as
 `Device::add` has the function describe itself, and returns it as an `Arc`
 shared with the device. `info_mut` changes the `DeviceInfo` before the first
 function. `start` spawns the thread, by default at priority 6 with a stack of
-4 KB, and connects; `Running` tells whether the host configured or suspended the
-device, and `stop` disconnects, ends the thread and the functions' tasks, and
-returns 100 ms later, so that the host has seen the device gone.
+`config.usb_device.stack_size` bytes, 4096 unless it is set, and connects;
+`Running` tells whether the host configured or suspended the device, and `stop`
+disconnects, ends the thread and the functions' tasks, and returns 100 ms later,
+so that the host has seen the device gone.
 
 The thread answers the standard requests: descriptors, the address, the
 configuration and alternates, and the halt of endpoints. When the host selects

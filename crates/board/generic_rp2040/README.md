@@ -59,7 +59,9 @@ let running = device.start(&usb_device::Config::default())?;
 
 `usb::device()` is a [`usb_device`](../../usb_device/README.md) device on the
 USB controller, with pico-sdk's vendor and product IDs (`2e8a:000a`), which
-picotool looks for, and the strings "Raspberry Pi" and "RP2040".
+picotool looks for, the strings "Raspberry Pi" and "RP2040", and the number of
+the flash as the serial number, by which picotool finds the board in BOOTSEL
+mode too.
 `usb::add_console(&mut device)` adds a CDC ACM function with a buffer of 1 KB
 to the host and one of 256 bytes from it, and `usb::ResetInterface`, and the CDC
 ACM is the console from then on.
