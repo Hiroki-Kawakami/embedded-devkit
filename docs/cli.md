@@ -213,7 +213,8 @@ def write_release(build):
 @runner("usb", default=True, selects_by="path")
 def run_usb(build, port):
     flash_usb(build, port)
-    ...
+    yield
+    ...  # start it
 
 @flasher("usb", selects_by="path")
 def flash_usb(build, port):
@@ -229,6 +230,11 @@ def flash_usb(build, port):
 | `PORT_VARIABLE` | an environment variable that names a [device](#devices) as `--port` does |
 | `BOOT_ROM_USB_ID` | the USB ID of a board whose boot ROM waits for a program, if that is not one of `host.usb_id` |
 
+A runner is a generator. It writes the flash and leaves the chip stopped, then
+yields once, and starts the program after that. The console is connected in
+between, so that nothing of the program is missed. If that fails, the runner is
+closed at its `yield`, and must not start the program.
+
 The images are made before a runner is called. What differs between boot modes is
 part of the function, which has `build.boot_mode`, rather than a runner of its
 own. A runner without a `@flasher` of the same name cannot be used with `flash`.
@@ -243,10 +249,11 @@ A runner or flasher is marked with what it selects the board by, and gets that:
 | `"serial"` | `serial` | the serial number of the board, also if `--port` is a path; `None` if it has none and is the only one |
 | `"debugger"` | `debugger` | `host.debugger` of the target, with the `serial` number of the one to use |
 
-Without the path, the console stays open, also if the USB device goes and comes
-back, but nobody can send anything to it. A serial number that no USB device has
-is passed on, as a tool may know a board by another number. Where `host.console`
-is `socket`, the runner returns the process of the simulator.
+A console on a UART stays open meanwhile if the tool does not use its port, but
+nobody can send anything to it. A serial number that no USB device has is passed
+on, as a tool may know a board by another number. Where `host.console` is
+`socket`, the runner starts the simulator, and waits for its end after the
+`yield`.
 
 A board can have a `host.py` too, for what [`host`](configuration.md#the-host)
 in its `devkit.ncl` cannot express. It comes after that of the SoC, and that of
@@ -273,7 +280,7 @@ these modules. For all of them, there are:
 | | |
 |---|---|
 | `image.Elf` | the entry point and segments of an ELF file |
-| `openocd.OpenOcd` | runs OpenOCD commands, with the OpenOCD of a host tool and a `debugger` |
+| `openocd.OpenOcd` | runs OpenOCD commands, with the OpenOCD of a host tool and a `debugger`; with `paused`, some before and some after a `with` |
 | `process.run` | runs a command, and turns a failure into an error message, after what the command said; one that `shows_progress` has the terminal |
 | `terminal.task` | within `with`, says what is being done, and at the end how long it took |
 | `process.tool(name)` | the path of a host tool |

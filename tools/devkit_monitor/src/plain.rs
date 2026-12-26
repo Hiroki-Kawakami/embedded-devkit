@@ -38,21 +38,22 @@ impl Lines {
 }
 
 /// Has the client get everything from now on, and starts the program if it is
-/// to.
-pub fn subscribe(client: &Client, options: &Options, history: bool) -> Result<(), String> {
-    let error = |e: std::io::Error| e.to_string();
-    client.send(&Request::Subscribe { history }).map_err(error)?;
+/// to, or waits until whoever started this did. False if it did not start.
+pub fn subscribe(client: &mut Client, options: &Options) -> Result<bool, String> {
+    client.subscribe()?;
     if options.start {
-        client.send(&Request::Start).map_err(error)?;
+        client.send(&Request::Start).map_err(|e| e.to_string())?;
     }
     options.tell_ready();
-    Ok(())
+    Ok(options.wait_started())
 }
 
 pub fn run(options: &Options) -> Result<ExitCode, String> {
     let mut client = options.connect()?;
     let mut lines = Lines::new(options);
-    subscribe(&client, options, true)?;
+    if !subscribe(&mut client, options)? {
+        return Ok(ExitCode::FAILURE);
+    }
     loop {
         let event = client.next().map_err(|_| "the connection is closed")?;
         lines.event(&event)?;

@@ -4,6 +4,10 @@ from .error import Error
 # What the names of the USB devices contain that an interface can be.
 USB_NAMES = {"cmsis-dap": "CMSIS-DAP"}
 
+PAUSED = "devkit: paused"
+# Waits for a line, and leaves the target as it is if there is none.
+PAUSE = (f"echo {{{PAUSED}}}", "if {[stdin gets line] < 0} {shutdown error}")
+
 
 def is_debugger(device, interfaces=tuple(USB_NAMES)):
     return any(USB_NAMES[interface] in name for interface in interfaces for name in device.names)
@@ -33,6 +37,14 @@ class OpenOcd:
     def run(self, debugger, *commands):
         """Runs `commands` on the target that `debugger` is connected to, then
         exits."""
+        process.run(self.command(debugger, *commands))
+
+    def paused(self, debugger, first, then):
+        """For `with`: runs the commands `first` before it, and `then` after it,
+        unless there was an error."""
+        return process.paused(self.command(debugger, *first, *PAUSE, *then), PAUSED)
+
+    def command(self, debugger, *commands):
         args = [process.tool(self.tool)]
         for name, value in self.variables.items():
             args += ["-c", f"set {name} {value}"]
@@ -42,4 +54,4 @@ class OpenOcd:
         args += ["-f", self.config, "-c", f"adapter speed {debugger.speed}"]
         for command in ["init", *commands, "shutdown"]:
             args += ["-c", command]
-        process.run(args)
+        return args

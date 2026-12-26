@@ -54,12 +54,14 @@ class Build:
 
 
 def runner(name, default=False, takes_args=False, selects_by=None):
-    """Marks a function that starts a `Build` as `devkit run --runner <name>`.
-    With `takes_args`, it gets what followed `--` as `args`, and in `scripted`
-    whether a script follows. `selects_by` is what it needs to reach the board:
-    "path", that of its serial port, as `port`, which nobody else has open
-    meanwhile; "serial", its serial number, as `serial`, or None if it has none;
-    or "debugger", the `Debugger` it is connected to, as `debugger`."""
+    """Marks a function that starts a `Build` as `devkit run --runner <name>`. It
+    is a generator that writes what has to be written, yields once while the
+    program does not run, so that the console is connected, and starts it. With
+    `takes_args`, it gets what followed `--` as `args`, and in `scripted` whether
+    a script follows. `selects_by` is what it needs to reach the board: "path",
+    that of its serial port, as `port`, which nobody else has open meanwhile;
+    "serial", its serial number, as `serial`, or None if it has none; or
+    "debugger", the `Debugger` it is connected to, as `debugger`."""
     def mark(function):
         function.runner = name
         function.default = default
@@ -162,7 +164,7 @@ class Host:
             "usb": monitor.port_options(console, resolved.usb_ids),
             "uart": monitor.port_options(console),
         }.get(resolved.console)
-        return monitor.Board(options, flash, resolved.usb_ids, option)
+        return monitor.Board(options, flash, resolved.usb_ids, option, resolved.console == "usb")
 
     def console(self, target, selected):
         """The `connection`, for what needs the console."""

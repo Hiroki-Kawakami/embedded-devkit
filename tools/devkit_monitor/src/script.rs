@@ -27,7 +27,9 @@ pub fn run_file(options: &Options, file: &str) -> Result<ExitCode, String> {
         client.lock(Lock::Script, false)?;
         None
     };
-    subscribe(&client, options, false)?;
+    if !subscribe(&mut client, options)? {
+        return Ok(ExitCode::FAILURE);
+    }
     if let Some(id) = lock {
         answer(&mut client, &mut lines, id)?;
     }

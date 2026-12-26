@@ -70,8 +70,9 @@ def write_release(build):
     (build.dir / "flash.bin").write_bytes(flash)
 
 
-def esptool(chip, port, *args, env=None):
-    process.run([process.tool("esptool"), "--chip", chip.name, "--port", port, *args], env=env, shows_progress=True)
+def esptool(chip, port, *args, env=None, shows_progress=True):
+    process.run([process.tool("esptool"), "--chip", chip.name, "--port", port, *args], env=env,
+                shows_progress=shows_progress)
 
 
 def write_flash(build, chip, port, contents, *options):
@@ -89,7 +90,11 @@ def flash(build, chip, port):
 
 def run(build, chip, port):
     if build.boot_mode != "lrun":
-        write_flash(build, chip, port, build.contents)
+        flash(build, chip, port)
+        yield
+        # Resets the chip at its end.
+        with task("Starting", "Started", "the program"):
+            esptool(chip, port, "chip-id", shows_progress=False)
         return
     app = Elf(build.elf)
     write_flash(build, chip, port, build.data, "--after", "no-reset")
@@ -99,5 +104,6 @@ def run(build, chip, port):
     path.write_bytes(image(chip, build.resolved, segments, bootloader.entry))
     config = build.dir / "esptool.cfg"
     config.write_text(KEEP_RUNNING_CONFIG)
+    yield
     with task("Loading", "Loaded", "the program into RAM", shows_progress=True):
         esptool(chip, port, "--no-stub", "load-ram", str(path), env={"ESPTOOL_CFGFILE": str(config)})

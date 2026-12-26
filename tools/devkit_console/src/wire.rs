@@ -22,8 +22,9 @@ pub enum Lock {
 /// From a client. `id`s are those of the answers.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Request {
-    /// Everything from now on, and with `history`, also what came before.
-    Subscribe { history: bool },
+    /// Everything from now on, after what the program and its port are. The
+    /// answer comes once nothing is missed any more.
+    Subscribe { id: u32 },
     Input(Vec<u8>),
     Command { id: u32, line: String },
     /// With `wait`, once nobody else has a lock, instead of an error.
@@ -94,7 +95,7 @@ fn text(content: &[u8]) -> String {
 impl Request {
     pub fn write(&self, out: &mut impl Write) -> io::Result<()> {
         match self {
-            Self::Subscribe { history } => write(out, 0, &[&[u8::from(*history)]]),
+            Self::Subscribe { id } => write(out, 0, &[&id.to_le_bytes()]),
             Self::Input(bytes) => write(out, 1, &[bytes]),
             Self::Command { id, line } => write(out, 2, &[&id.to_le_bytes(), line.as_bytes()]),
             Self::Lock { id, lock, wait } => {
@@ -114,7 +115,7 @@ impl Request {
     pub fn read(from: &mut impl Read) -> io::Result<Self> {
         let (kind, content) = read(from)?;
         Ok(match (kind, &content[..]) {
-            (0, [history]) => Self::Subscribe { history: *history != 0 },
+            (0, content) => Self::Subscribe { id: number(content)?.0 },
             (1, _) => Self::Input(content),
             (2, content) => number(content).map(|(id, line)| Self::Command { id, line: text(line) })?,
             (3, content) => {
@@ -172,7 +173,7 @@ mod tests {
     #[test]
     fn what_is_written_is_read() {
         let requests = [
-            Request::Subscribe { history: true },
+            Request::Subscribe { id: 6 },
             Request::Input(vec![0, 1]),
             Request::Command { id: 7, line: "tap 1 2".into() },
             Request::Lock { id: 8, lock: Lock::Script, wait: true },

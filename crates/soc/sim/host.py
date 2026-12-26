@@ -43,7 +43,7 @@ def make_images(build):
 
 @runner("simulator", default=True, takes_args=True)
 def run_simulator(build, args, scripted):
-    """Returns the simulator, which waits for a client to start the program."""
+    """The simulator waits for a client to start the program."""
     options = ["--skip-idle"] if scripted else []
     child = monitor.popen([process.tool("devkit-simulator"), "--flash", build.work / "flash.bin",
                            "--socket", monitor.socket_path(build.work), "--attached", *options, *args, app(build)],
@@ -51,4 +51,7 @@ def run_simulator(build, args, scripted):
     if not child.stdout.readline():
         child.wait()
         raise Error("the simulator did not start")
-    return child
+    try:
+        yield
+    finally:
+        monitor.wait(child)

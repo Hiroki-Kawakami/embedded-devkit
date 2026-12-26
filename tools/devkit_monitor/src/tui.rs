@@ -99,7 +99,10 @@ pub fn run(options: &Options) -> Result<ExitCode, String> {
         next_id: 1,
         is_quitting: false,
     };
-    subscribe(&client, options, true)?;
+    // Before anything is drawn.
+    if !subscribe(&mut client, options)? {
+        return Ok(ExitCode::FAILURE);
+    }
     let (sender, happened) = channel();
     thread::spawn({
         let sender = sender.clone();
@@ -173,6 +176,8 @@ impl App {
                     match port {
                         Port::Open => {}
                         Port::Gone => self.view.notice("the port is gone; waiting for it"),
+                        // By whoever started this, if it was so from the start.
+                        Port::Flashing if self.port.is_none() => {}
                         Port::Flashing => self.view.notice("the flash is being written"),
                     }
                 }

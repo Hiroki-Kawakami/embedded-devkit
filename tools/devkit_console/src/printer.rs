@@ -29,11 +29,13 @@ pub struct Printer<W> {
     /// Whether the last line has not ended yet.
     is_inside: bool,
     has_started: bool,
+    /// Whether it was told what the port is.
+    has_port: bool,
 }
 
 impl<W: Write> Printer<W> {
     pub fn new(out: W, decoder: Decoder, has_color: bool) -> Self {
-        Self { out, decoder, has_color, is_inside: false, has_started: false }
+        Self { out, decoder, has_color, is_inside: false, has_started: false, has_port: false }
     }
 
     pub fn decoder(&mut self) -> &mut Decoder {
@@ -49,9 +51,16 @@ impl<W: Write> Printer<W> {
             Event::Raw(bytes) => self.bytes(bytes)?,
             Event::Damaged(count) => self.notice(&format!("{count} bytes were damaged"))?,
             Event::Lost(count) => self.notice(&format!("{count} messages were lost, as they came too fast"))?,
-            Event::Port(Port::Open) => {}
-            Event::Port(Port::Gone) => self.notice("the port is gone; waiting for it")?,
-            Event::Port(Port::Flashing) => self.notice("the flash is being written")?,
+            Event::Port(port) => {
+                let is_first = !std::mem::replace(&mut self.has_port, true);
+                match port {
+                    Port::Open => {}
+                    Port::Gone => self.notice("the port is gone; waiting for it")?,
+                    // By whoever started this, if it was so from the start.
+                    Port::Flashing if is_first => {}
+                    Port::Flashing => self.notice("the flash is being written")?,
+                }
+            }
             Event::Ended { text, .. } => self.notice(text)?,
             Event::Hello(_) | Event::Answer { .. } => return Ok(()),
         }
@@ -114,12 +123,14 @@ mod tests {
     fn lines_are_kept_apart() {
         let packet = |kind: u8, content: &[u8]| Event::Packet { kind, content: content.to_vec() };
         let events = [
+            Event::Port(Port::Flashing),
             Event::Raw(b"rom\r\n".to_vec()),
             packet(protocol::STATUS, &[protocol::STARTING, 0]),
             packet(protocol::STDIO, b"name? "),
             packet(protocol::DROPPED, &[2]),
             Event::Raw(b"text\n".to_vec()),
             packet(protocol::STATUS, &[protocol::STARTING, 0]),
+            Event::Port(Port::Flashing),
             Event::Port(Port::Gone),
         ];
         let print = |has_color| {
@@ -130,7 +141,7 @@ mod tests {
         assert_eq!(
             print(false),
             "rom\r\nname? \n--- 2 logs were dropped, as they came too fast\ntext\n\
-             --- the program started again\n--- the port is gone; waiting for it\n"
+             --- the program started again\n--- the flash is being written\n--- the port is gone; waiting for it\n"
         );
         assert!(print(true).ends_with("\x1b[2m--- the port is gone; waiting for it\x1b[0m\n"));
     }

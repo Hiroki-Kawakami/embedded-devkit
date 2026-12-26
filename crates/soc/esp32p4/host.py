@@ -31,7 +31,7 @@ def check_loaded(build):
 def run_usb(build, port):
     if build.boot_mode == "lrun":
         check_loaded(build)
-    espressif.run(build, chip(build.resolved), port)
+    return espressif.run(build, chip(build.resolved), port)
 
 
 @flasher("usb", selects_by="path")

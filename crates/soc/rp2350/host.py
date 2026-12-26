@@ -123,7 +123,7 @@ def write_release(build):
 
 @runner("usb", default=True, selects_by="serial")
 def run_usb(build, serial):
-    rp2.run_usb(build, chip(build), serial)
+    return rp2.run_usb(build, chip(build), serial)
 
 
 @flasher("usb", selects_by="serial")
@@ -133,7 +133,7 @@ def flash_usb(build, serial):
 
 @runner("swd", selects_by="debugger")
 def run_swd(build, debugger):
-    rp2.run_swd(build, chip(build), debugger)
+    return rp2.run_swd(build, chip(build), debugger)
 
 
 @flasher("swd", selects_by="debugger")

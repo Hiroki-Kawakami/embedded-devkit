@@ -1,3 +1,4 @@
+import contextlib
 import os
 import subprocess
 import tomllib
@@ -18,9 +19,53 @@ def run(args, cwd=None, env=None, shows_progress=False):
     except FileNotFoundError:
         raise Error(f"{args[0]} is not in this devShell")
     if done.returncode != 0:
-        if done.stdout:
-            terminal.err.write(done.stdout.decode(errors="replace"))
-        raise Error(f"{Path(args[0]).name} failed ({done.returncode})")
+        fail(args, done.returncode, (done.stdout or b"").decode(errors="replace"))
+
+
+def fail(args, status, said):
+    if said:
+        terminal.err.write(said)
+    raise Error(f"{Path(args[0]).name} failed ({status})")
+
+
+@contextlib.contextmanager
+def paused(args, mark):
+    """Runs a command that has to succeed, and that says `mark` once it waits
+    for a line: that comes at the end of `with`, or the end of its standard
+    input after an error there. What it says is only shown if it fails."""
+    said = []
+
+    def read():
+        """Whether it said `mark` before its end."""
+        for line in child.stdout:
+            if terminal.verbose:
+                terminal.err.write(line)
+            else:
+                said.append(line)
+            if line.strip() == mark:
+                return True
+        return False
+
+    def end():
+        read()
+        if child.wait() != 0:
+            fail(args, child.returncode, "".join(said))
+
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          errors="replace") as child:
+        if not read():
+            end()
+            raise Error(f"{Path(args[0]).name} ended too early")
+        try:
+            yield
+        except BaseException:
+            child.stdin.close()
+            read()
+            raise
+        with contextlib.suppress(BrokenPipeError):
+            child.stdin.write("\n")
+            child.stdin.close()
+        end()
 
 
 def tool(name, how="add a soc that needs it to the socs of mkShell"):

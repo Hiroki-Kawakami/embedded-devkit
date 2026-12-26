@@ -4,7 +4,9 @@ import contextlib
 import io
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from devkit_cli import process, summary, terminal
@@ -93,6 +95,29 @@ class Said(unittest.TestCase):
                 run.return_value.returncode = 0
                 process.run(["tool"], **options)
             self.assertEqual("stdout" not in run.call_args.kwargs, own)
+
+    def pause(self, code, inside=lambda: None):
+        """What a tool did that waits for a line in between, and what was said."""
+        _, err = self.streams(io.StringIO)
+        file = Path(self.enterContext(tempfile.TemporaryDirectory())) / "done"
+        code = f"import sys\ndone = open({str(file)!r}, 'w', buffering=1)\nprint('begin')\n{code}"
+        try:
+            with process.paused([sys.executable, "-u", "-c", code], "MARK"):
+                inside()
+            error = None
+        except Exception as e:
+            error = str(e)
+        return file.read_text(), err.getvalue(), error
+
+    def test_a_tool_that_waits(self):
+        wait = "print('MARK')\ndone.write('went on' if sys.stdin.readline() else 'given up')\n"
+        self.assertEqual(self.pause(wait), ("went on", "", None))
+        self.assertEqual(self.pause(wait, lambda: 1 / 0), ("given up", "", "division by zero"))
+        name = Path(sys.executable).name
+        done, said, error = self.pause(wait + "print('bad')\nsys.exit(2)")
+        self.assertEqual((done, said.split(), error), ("went on", ["begin", "MARK", "bad"], f"{name} failed (2)"))
+        self.assertEqual(self.pause("sys.exit(2)"), ("", "begin\n", f"{name} failed (2)"))
+        self.assertEqual(self.pause(""), ("", "", f"{name} ended too early"))
 
     def test_a_task(self):
         _, err = self.streams(io.StringIO)

@@ -108,11 +108,45 @@ class Connections(unittest.TestCase):
         connection.flash(got.append, uses_port)
         return self.lent, got[0]
 
+    def run_steps(self, connection, monitor_does="", fails=False):
+        """The status of `run`, and what happened in which order, with a monitor
+        that is a shell script."""
+        log = self.dir / "log"
+        log.write_text("")
+
+        def note(what):
+            with open(log, "a") as file:
+                file.write(f"{what}\n")
+
+        def launch(port):
+            note("write")
+            yield
+            if fails:
+                raise Error("it does not start")
+            note("start")
+
+        # The arguments are --wait --ready-fd N --started-fd M.
+        script = f'exec 8>&$3 9<&$5; eval "exec $3>&-"; {monitor_does}\n' \
+                 f'echo connected >> {log}; echo ready >&8; exec 8>&-\n' \
+                 f'read line <&9 || {{ echo over >> {log}; exit 1; }}\necho shown >> {log}; exit 7'
+        try:
+            status = connection.run(launch, False, lambda options: ["bash", "-c", script, "monitor"])
+        except Error as e:
+            status = str(e)
+        return status, log.read_text().split()
+
+    def test_the_monitor_is_there_before_the_program(self):
+        connection = self.connect("uart", "p")
+        self.assertEqual(self.run_steps(connection), (7, ["write", "connected", "start", "shown"]))
+        self.assertEqual(self.run_steps(connection, fails=True), ("it does not start", ["write", "connected", "over"]))
+        # It is not started for nobody.
+        self.assertEqual(self.run_steps(connection, "exit 3"), (3, ["write"]))
+
     def test_usb(self):
         ids = ["--usb", "1:2,3:4"]
         self.assertEqual(self.connect("usb").options, ids)
         self.assertEqual(self.ports(self.connect("usb"), True), ([(ids, "closed")], "/dev/found"))
-        self.assertEqual(self.ports(self.connect("usb"), False), ([(ids, "shared")], None))
+        self.assertEqual(self.ports(self.connect("usb"), False), ([(ids, "closed")], None))
         os.environ["TOOL_PORT"] = "variable"
         self.assertEqual(self.connect("usb").options, ["--port", "variable"])
         self.assertEqual(self.connect("usb", "p").options, ["--port", "p"])
@@ -143,9 +177,9 @@ class Connections(unittest.TestCase):
                 connection = self.connect("usb", **{option: name})
                 self.assertEqual((connection.options, connection.flash_device), (["--port", name], name))
         connection = self.connect("usb", flash_port="U")
-        self.assertEqual(self.ports(connection, True)[0], [(ids, "shared"), (["--port", "U"], "closed")])
+        self.assertEqual(self.ports(connection, True)[0], [(ids, "closed"), (["--port", "U"], "closed")])
         connection = self.connect("usb", console_port="U")
-        self.assertEqual(self.ports(connection, True)[0], [(["--port", "U"], "shared"), (ids, "closed")])
+        self.assertEqual(self.ports(connection, True)[0], [(["--port", "U"], "closed"), (ids, "closed")])
 
     def test_the_same_port_by_other_names(self):
         self.devices = [usb.Device("1:2", "A", (), ("/dev/a",))]
@@ -165,7 +199,7 @@ class Connections(unittest.TestCase):
             self.connect("none", console_port="p")
         self.assertEqual(self.ports(self.connect("none", "p"), True), ([(["--port", "p"], "closed")], "/dev/found"))
         self.assertEqual(self.ports(self.connect("none"), False), ([], None))
-        self.assertEqual(self.connect("none").run(lambda port: None, False, None), 0)
+        self.assertEqual(self.run_steps(self.connect("none")), (0, ["write", "start"]))
         with self.assertRaisesRegex(Error, "has no console"):
             self.connect("none", needed=True)
 

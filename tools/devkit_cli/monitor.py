@@ -72,14 +72,27 @@ def command(connection, elf, script=None, plain=False):
     return [tool(), *what, *connection, "--elf", elf, *(["--plain"] if plain else [])]
 
 
-def start(args):
-    """Starts `args`, and returns once it is connected."""
-    read, write = os.pipe()
-    child = popen([*args, "--ready-fd", write], pass_fds=[write])
-    os.close(write)
-    with os.fdopen(read) as ready:
-        ready.read()
-    return child
+class Pending:
+    """Runs `args`, which shows nothing until `start`. Made once it is connected,
+    or has failed, without `is_ready`."""
+
+    def __init__(self, args):
+        (read, ready), (started, self.started) = os.pipe(), os.pipe()
+        self.child = popen([*args, "--ready-fd", ready, "--started-fd", started], pass_fds=[ready, started])
+        os.close(ready)
+        os.close(started)
+        with os.fdopen(read) as said:
+            self.is_ready = bool(said.read())
+
+    def start(self):
+        with contextlib.suppress(BrokenPipeError):
+            os.write(self.started, b"started\n")
+        os.close(self.started)
+
+    def cancel(self):
+        """Ends it. Returns its status."""
+        os.close(self.started)
+        return wait(self.child)
 
 
 def execute(args):
@@ -100,10 +113,13 @@ class Board:
     """The connection to a board. `options` are devkit-monitor's for the port of
     its console. None if it is not known, or there is none. `flash_device` is
     what to write through, by its path or serial number, or None to find one
-    with one of `usb_ids`, and `flash_option` what the user chooses it with."""
+    with one of `usb_ids`, and `flash_option` what the user chooses it with. With
+    `is_own`, the port of the console is that of the chip itself, which goes while
+    the flash is written."""
 
-    def __init__(self, options, flash_device, usb_ids, flash_option):
+    def __init__(self, options, flash_device, usb_ids, flash_option, is_own):
         self.options = options
+        self.is_own = is_own
         self.flash_device = flash_device
         self.usb_ids = usb_ids
         self.flash_option = flash_option
@@ -126,7 +142,7 @@ class Board:
             usb.check_only_port(self.usb_ids, self.flash_option)
         with contextlib.ExitStack() as stack:
             if self.options and not (uses_port and self.same_port(flash)):
-                stack.enter_context(Lent(self.options, shared=True))
+                stack.enter_context(Lent(self.options, shared=not self.is_own))
             port = None
             if uses_port:
                 port = stack.enter_context(Lent(flash, shared=False)).port
@@ -140,15 +156,24 @@ class Board:
             write(port)
 
     def run(self, launch, uses_port, show):
-        """Calls `launch` with the port, and starts `show`, a command of
-        devkit-monitor, in time for all that the application sends. Returns the
-        status. Without a console, only calls `launch`."""
-        with self.lent(uses_port) as port:
-            launch(port)
+        """Takes the two steps of `launch` with the port, and between them has
+        `show`, a command of devkit-monitor, connect, so that it gets all that
+        the application sends. Returns the status."""
+        with self.lent(uses_port) as port, contextlib.closing(launch(port)) as steps:
+            next(steps)
             if not self.options:
+                next(steps, None)
                 return 0
-            shown = start([*show(self.options), "--wait"])
-        return wait(shown)
+            shown = Pending([*show(self.options), "--wait"])
+            if not shown.is_ready:
+                return shown.cancel()
+            try:
+                next(steps, None)
+            except BaseException:
+                shown.cancel()
+                raise
+            shown.start()
+        return wait(shown.child)
 
 
 class Socket:
@@ -158,10 +183,8 @@ class Socket:
         self.options = ["--socket", path]
 
     def run(self, launch, uses_port, show):
-        """Calls `launch`, which returns the process of the simulator, and runs
-        `show`, which starts the program once it is connected."""
-        simulator = launch(None)
-        try:
+        """Between the two steps of `launch`, runs `show`, which starts the
+        program once it is connected."""
+        with contextlib.closing(launch(None)) as steps:
+            next(steps)
             return execute([*show(self.options), "--start"])
-        finally:
-            wait(simulator)

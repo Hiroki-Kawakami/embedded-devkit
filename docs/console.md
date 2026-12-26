@@ -91,8 +91,9 @@ named.
 Several of these can run at once. The first starts a process in the background
 that has the port, and shares it over a Unix socket in `$XDG_RUNTIME_DIR/devkit`
 or `/tmp/devkit-<uid>`, which only the user can open. The process ends once
-nobody uses it any more. It passes on packets as they are; each of its clients
-reads the ELF file for itself.
+nobody uses it any more. It passes on packets as they are, and keeps none: each
+of its clients reads the ELF file for itself, and shows what comes after it was
+opened.
 
 | | others meanwhile |
 |---|---|
@@ -100,10 +101,15 @@ reads the ELF file for itself.
 | a script, or several commands with one `devkit cmd` | see everything, but get an error if they send something |
 | `devkit flash`, and the writing of `devkit run` | wait for the program, and get an error if they send something |
 
-While a tool writes to the flash through the port, the process closes it. It
-opens it again after that, or if the tool is killed, and an open monitor goes on
-with the new program and its ELF file. A port that is gone, as USB is during a
-reset, is waited for.
+While a tool writes to the flash, the process closes the port if the tool uses it
+or if it is the USB of the chip itself, and otherwise leaves it open. It opens it
+again after that, or if the tool is killed, but only if somebody shows the program
+or sends it something, and an open monitor goes on with the new program and its
+ELF file. A port that is gone, as USB is during a reset, is waited for.
+
+`devkit run` writes the flash with the chip stopped, connects the monitor, and
+starts the program after that. It ends without starting it if the port of the
+monitor does not open.
 
 `devkit run sim` shares the simulator in the same way.
 

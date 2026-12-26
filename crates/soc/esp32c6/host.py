@@ -11,7 +11,7 @@ def bootloader_image(resolved, elf):
 
 @runner("usb", default=True, selects_by="path")
 def run_usb(build, port):
-    espressif.run(build, CHIP, port)
+    return espressif.run(build, CHIP, port)
 
 
 @flasher("usb", selects_by="path")

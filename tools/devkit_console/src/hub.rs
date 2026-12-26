@@ -19,13 +19,18 @@ use std::time::Duration;
 use crate::protocol;
 use crate::wire::{Event, Lock, Port, Request};
 
-/// Of events that are kept for clients to come, and for one that is slow.
-const HISTORY_BYTES: usize = 8 << 20;
+/// Of events that are kept for a client that is slow.
 const QUEUE_BYTES: usize = 16 << 20;
 const END_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// What the hub shares. Its events go to `Hub::publish`.
 pub trait Machine: Send + Sync {
+    /// Somebody wants to see what the program sends. Returns once that comes,
+    /// or if it has to be waited for.
+    fn open(&self) -> Result<(), String> {
+        Ok(())
+    }
+
     fn input(&self, bytes: &[u8]) -> Result<(), String>;
 
     /// Carries out a command, and returns its answer. Called on one thread.
@@ -127,10 +132,8 @@ struct Waiting {
 struct State {
     clients: HashMap<u64, Client>,
     next_client: u64,
-    history: VecDeque<Encoded>,
-    history_bytes: usize,
     port: Option<Port>,
-    /// The last one, which tells what the program is.
+    /// The last one, which tells what the program is that runs.
     status: Option<Encoded>,
     owner: Option<(u64, Lock)>,
     waiting: VecDeque<Waiting>,
@@ -154,8 +157,6 @@ impl Hub {
             state: Mutex::new(State {
                 clients: HashMap::new(),
                 next_client: 0,
-                history: VecDeque::new(),
-                history_bytes: 0,
                 port: None,
                 status: None,
                 owner: None,
@@ -189,17 +190,18 @@ impl Hub {
         let encoded = encode(event);
         let state = &mut *self.state.lock().unwrap();
         match event {
-            Event::Port(port) => state.port = Some(*port),
+            Event::Port(port) => {
+                state.port = Some(*port);
+                if *port != Port::Open {
+                    // Another program may run after that.
+                    state.status = None;
+                }
+            }
             Event::Packet { kind: protocol::STATUS, .. } => state.status = Some(encoded.clone()),
             _ => {}
         }
         for client in state.clients.values().filter(|client| client.is_subscribed) {
             client.outbox.push(encoded.clone(), true);
-        }
-        state.history_bytes += encoded.len();
-        state.history.push_back(encoded);
-        while state.history_bytes > HISTORY_BYTES {
-            state.history_bytes -= state.history.pop_front().map_or(0, |event| event.len());
         }
     }
 
@@ -296,15 +298,17 @@ impl Hub {
     fn request(&self, client: u64, outbox: &Outbox, request: Request, machine: &dyn Machine) {
         let mut state = self.state.lock().unwrap();
         match request {
-            Request::Subscribe { history } => {
-                if history {
-                    state.history.iter().for_each(|event| outbox.push(event.clone(), false));
-                } else if let Some(status) = &state.status {
+            Request::Subscribe { id } => {
+                drop(state);
+                let result = machine.open();
+                state = self.state.lock().unwrap();
+                if let Some(status) = &state.status {
                     outbox.push(status.clone(), false);
                 }
                 if let Some(port) = state.port {
                     outbox.push(encode(&Event::Port(port)), false);
                 }
+                outbox.push(encode(&Event::Answer { id, result: result.map(|()| String::new()) }), false);
                 if let Some(client) = state.clients.get_mut(&client) {
                     client.is_subscribed = true;
                 }
@@ -468,6 +472,11 @@ mod tests {
     }
 
     impl Machine for Notes {
+        fn open(&self) -> Result<(), String> {
+            self.add("open");
+            Ok(())
+        }
+
         fn input(&self, bytes: &[u8]) -> Result<(), String> {
             self.add(format!("input {}", bytes.len()));
             Ok(())
@@ -516,15 +525,19 @@ mod tests {
     fn everybody_sees_the_same_and_commands_are_answered() {
         let (hub, notes, path, _socket) = start(false);
         let raw = |text: &str| Event::Raw(text.as_bytes().to_vec());
+        let status = Event::Packet { kind: protocol::STATUS, content: vec![1] };
+        hub.publish(&status);
         hub.publish(&raw("before"));
         hub.publish(&Event::Port(Port::Open));
         let (mut a, mut b) = (Remote::connect(&path).unwrap(), Remote::connect(&path).unwrap());
         assert_eq!(a.description(), "a test");
-        a.send(&Request::Subscribe { history: true }).unwrap();
-        b.send(&Request::Subscribe { history: false }).unwrap();
-        assert_eq!(a.next().unwrap(), raw("before"));
-        assert_eq!([a.next().unwrap(), a.next().unwrap()], [const { Event::Port(Port::Open) }; 2]);
-        assert_eq!(b.next().unwrap(), Event::Port(Port::Open));
+        a.subscribe().unwrap();
+        notes.wait_for("open");
+        assert_eq!([a.next().unwrap(), a.next().unwrap()], [status, Event::Port(Port::Open)]);
+        // What was there before is not that program any more.
+        hub.publish(&Event::Port(Port::Flashing));
+        b.subscribe().unwrap();
+        assert_eq!([a.next().unwrap(), b.next().unwrap()], [const { Event::Port(Port::Flashing) }; 2]);
         hub.publish(&raw("after"));
         assert_eq!([a.next().unwrap(), b.next().unwrap()], [raw("after"), raw("after")]);
         assert_eq!(a.command("tap 1"), Ok("TAP 1".into()));
@@ -578,9 +591,7 @@ mod tests {
     fn one_that_does_not_read_only_loses_its_own() {
         let (hub, _, path, _socket) = start(false);
         let mut slow = Remote::connect(&path).unwrap();
-        slow.send(&Request::Subscribe { history: false }).unwrap();
-        // Until it is subscribed.
-        assert_eq!(slow.command("x"), Ok("X".into()));
+        slow.subscribe().unwrap();
         let big = Event::Raw(vec![b'x'; 1 << 19]);
         for _ in 0..100 {
             hub.publish(&big);

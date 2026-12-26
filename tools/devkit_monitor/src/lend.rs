@@ -19,7 +19,7 @@ pub fn run(options: &Options) -> Result<ExitCode, String> {
         say("none")?;
         return Ok(ExitCode::SUCCESS);
     };
-    let mut client = port.connect()?;
+    let mut client = port.connect(true)?;
     client.lock(Lock::Flash { close: !options.shared }, false)?;
     say(&format!("ready {}", port.path))?;
     // To a line or the end, which also comes if the other tool is killed.

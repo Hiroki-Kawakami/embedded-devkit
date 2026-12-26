@@ -172,8 +172,8 @@ impl Port {
     }
 
     /// Connects to the process that shares it, which this starts if there is
-    /// none.
-    pub fn connect(&self) -> Result<Client, String> {
+    /// none; with `is_idle`, as one that does not open the port yet.
+    pub fn connect(&self, is_idle: bool) -> Result<Client, String> {
         let socket = self.socket()?;
         let start = Instant::now();
         loop {
@@ -183,17 +183,18 @@ impl Port {
             if start.elapsed() > CONNECT_TIMEOUT {
                 return Err(format!("{}: the process that shares it does not answer", self.path));
             }
-            if !self.start_sharing()? {
+            if !self.start_sharing(is_idle)? {
                 thread::sleep(CONNECT_INTERVAL);
             }
         }
     }
 
     /// False if another process does it, or just ends.
-    fn start_sharing(&self) -> Result<bool, String> {
+    fn start_sharing(&self, is_idle: bool) -> Result<bool, String> {
         let error = |e: std::io::Error| format!("cannot share {}: {e}", self.path);
         let mut child = Command::new(std::env::current_exe().map_err(error)?)
             .args(["serve", "--port", &self.path])
+            .args(is_idle.then_some("--idle"))
             .current_dir("/")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

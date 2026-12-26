@@ -6,8 +6,9 @@
  * docs/console.md.
  */
 
+use std::cell::Cell;
 use std::fs::File;
-use std::io::{IsTerminal, Write};
+use std::io::{BufRead, BufReader, IsTerminal, Write};
 use std::os::fd::{FromRawFd, RawFd};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -44,8 +45,12 @@ usage: devkit-monitor <command> [options]
   --plain            print lines, also in a terminal
   --wait             wait for the port, and for others who use it
   --start            start the program of the simulator
-  --ready-fd N       write a line there once connected
-  --shared           with `lend`, the port is not needed itself";
+  --ready-fd N       write a line there once connected, or if the port is not
+                     there yet
+  --started-fd N     show nothing until a line comes from there, and end if it
+                     is closed without one
+  --shared           with `lend`, the port is not needed itself
+  --idle             with `serve`, open the port once somebody wants it";
 
 /// How long `--wait` waits for the port.
 const PORT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -58,8 +63,11 @@ pub struct Options {
     plain: bool,
     wait: bool,
     start: bool,
-    ready_fd: Option<RawFd>,
+    /// Until it is told.
+    ready: Cell<Option<RawFd>>,
+    started: Option<RawFd>,
     shared: bool,
+    idle: bool,
     args: Vec<String>,
 }
 
@@ -76,6 +84,7 @@ impl Options {
                 "--wait" => &mut options.wait,
                 "--start" => &mut options.start,
                 "--shared" => &mut options.shared,
+                "--idle" => &mut options.idle,
                 _ if !arg.starts_with("--") => {
                     options.args.push(arg);
                     continue;
@@ -87,9 +96,13 @@ impl Options {
                         "--usb" => options.wanted.usb = value.split(',').map(str::parse).collect::<Result<_, _>>()?,
                         "--socket" => options.socket = Some(value.into()),
                         "--elf" => options.elf = Some(value.into()),
-                        "--ready-fd" => {
-                            let fd = value.parse().map_err(|_| format!("--ready-fd: `{value}` is not a number"))?;
-                            options.ready_fd = Some(fd);
+                        "--ready-fd" | "--started-fd" => {
+                            let fd = value.parse().map_err(|_| format!("{arg}: `{value}` is not a number"))?;
+                            if arg == "--ready-fd" {
+                                options.ready.set(Some(fd));
+                            } else {
+                                options.started = Some(fd);
+                            }
                         }
                         _ => return Err(format!("there is no option {arg}")),
                     }
@@ -106,7 +119,11 @@ impl Options {
             return Client::connect(socket).map_err(|_| "the simulator does not run".into());
         }
         let timeout = if self.wait { PORT_TIMEOUT } else { Duration::ZERO };
-        Port::wait_for(&self.wanted, Some(timeout))?.connect()
+        if self.wait && Port::choose(&self.wanted)?.is_none() {
+            // It may only come with the program that waits for this.
+            self.tell_ready();
+        }
+        Port::wait_for(&self.wanted, Some(timeout))?.connect(false)
     }
 
     fn elf(&self) -> ElfFile {
@@ -114,10 +131,18 @@ impl Options {
     }
 
     fn tell_ready(&self) {
-        if let Some(fd) = self.ready_fd {
+        if let Some(fd) = self.ready.take() {
             // Whoever started this opened it for this.
             let _ = unsafe { File::from_raw_fd(fd) }.write_all(b"ready\n");
         }
+    }
+
+    /// Called once.
+    fn wait_started(&self) -> bool {
+        let Some(fd) = self.started else { return true };
+        // As above.
+        let file = unsafe { File::from_raw_fd(fd) };
+        BufReader::new(file).read_line(&mut String::new()).is_ok_and(|len| len != 0)
     }
 }
 
@@ -138,7 +163,7 @@ fn run() -> Result<ExitCode, String> {
         ("cmd", lines @ [_, ..]) => script::run_lines(&options, lines),
         ("lend", []) => lend::run(&options),
         ("serve", []) => {
-            serve::serve(options.wanted.name.as_deref().ok_or("serve needs --port")?);
+            serve::serve(options.wanted.name.as_deref().ok_or("serve needs --port")?, options.idle);
             Ok(ExitCode::SUCCESS)
         }
         _ => Err(USAGE.into()),

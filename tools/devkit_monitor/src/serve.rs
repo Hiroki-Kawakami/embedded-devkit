@@ -32,6 +32,10 @@ const RESET_DELAY: Duration = Duration::from_millis(300);
 struct State {
     link: Link,
     is_open: bool,
+    /// Somebody wants to see the program, or sent it something.
+    is_wanted: bool,
+    /// Why it does not open, although it is there.
+    failure: Option<String>,
     /// Another process uses the port.
     is_lent: bool,
     is_quitting: bool,
@@ -92,15 +96,20 @@ impl Serial {
     fn run(&self, mut first: Option<Box<dyn SerialPort>>) {
         loop {
             {
-                let state = self.changed.wait_while(self.lock(), |s| s.is_lent && !s.is_quitting).unwrap();
+                let is_idle = |s: &mut State| (s.is_lent || !s.is_wanted) && !s.is_quitting;
+                let state = self.changed.wait_while(self.lock(), is_idle).unwrap();
                 if state.is_quitting {
                     return;
                 }
             }
-            let port = first.take().or_else(|| self.port.find().and_then(|path| open(&path).ok()));
-            let Some(mut port) = port else {
-                thread::sleep(OPEN_INTERVAL);
-                continue;
+            let port = first.take().map(Ok).or_else(|| self.port.find().map(|path| open(&path)));
+            let mut port = match port {
+                Some(Ok(port)) => port,
+                failed => {
+                    self.lock().failure = failed.and_then(Result::err);
+                    thread::sleep(OPEN_INTERVAL);
+                    continue;
+                }
             };
             let Ok(writer) = port.try_clone() else { continue };
             *self.writer.lock().unwrap() = Some(writer);
@@ -157,7 +166,13 @@ impl Serial {
         Ok(())
     }
 
+    fn want(&self) {
+        self.lock().is_wanted = true;
+        self.changed.notify_all();
+    }
+
     fn ask(&self, line: &str) -> Result<String, String> {
+        self.want();
         self.wait_ready()?;
         let bytes = self.lock().link.request(line);
         self.write(&bytes)?;
@@ -167,6 +182,14 @@ impl Serial {
 }
 
 impl Machine for Serial {
+    fn open(&self) -> Result<(), String> {
+        self.want();
+        match self.wait(OPEN_TIMEOUT, |state| (state.is_open || state.is_lent).then_some(())) {
+            Some(()) => Ok(()),
+            None => self.lock().failure.clone().map_or(Ok(()), Err),
+        }
+    }
+
     fn input(&self, bytes: &[u8]) -> Result<(), String> {
         if !self.lock().link.is_ready() {
             return Err("the program does not read the console".into());
@@ -196,11 +219,12 @@ impl Machine for Serial {
     }
 
     fn begin_flash(&self, close: bool) -> Result<(), String> {
-        let mut state = self.lock();
-        state.is_lent = close;
+        self.lock().is_lent = close;
+        let is_used = |state: &mut State| close && state.is_open && !state.is_quitting;
+        let mut state = self.changed.wait_while(self.lock(), is_used).unwrap();
         state.link.lost();
+        // After all that came through the port until it was closed.
         self.hub.publish(&Event::Port(PortState::Flashing));
-        drop(self.changed.wait_while(state, |state| close && state.is_open && !state.is_quitting).unwrap());
         Ok(())
     }
 
@@ -226,9 +250,10 @@ impl Machine for Serial {
     }
 }
 
-/// Says `READY`, `BUSY` or an error on stdout first.
-pub fn serve(path: &str) {
-    match start(path) {
+/// Says `READY`, `BUSY` or an error on stdout first. With `is_idle`, the port is
+/// only opened once somebody wants it.
+pub fn serve(path: &str, is_idle: bool) {
+    match start(path, is_idle) {
         Ok(Some((serial, port, socket))) => {
             println!("{READY}");
             serial.run(port);
@@ -243,13 +268,13 @@ pub fn serve(path: &str) {
 
 type Started = (Arc<Serial>, Option<Box<dyn SerialPort>>, (Socket, std::fs::File));
 
-fn start(path: &str) -> Result<Option<Started>, String> {
+fn start(path: &str, is_idle: bool) -> Result<Option<Started>, String> {
     let port = Port::at(path);
     let Some(lock) = port.lock()? else { return Ok(None) };
     // It may just come or go.
     let begin = Instant::now();
     let opened = loop {
-        match port.find().map(|path| open(&path)) {
+        match port.find().filter(|_| !is_idle).map(|path| open(&path)) {
             None => break None,
             Some(Ok(opened)) => break Some(opened),
             Some(Err(error)) if begin.elapsed() > OPEN_TIMEOUT => return Err(error),
@@ -261,7 +286,14 @@ fn start(path: &str) -> Result<Option<Started>, String> {
         let _ = opened.clear(ClearBuffer::Output);
     }
     let hub = Hub::new(path, true);
-    let state = State { link: Link::default(), is_open: false, is_lent: false, is_quitting: false };
+    let state = State {
+        link: Link::default(),
+        is_open: false,
+        is_wanted: !is_idle,
+        failure: None,
+        is_lent: false,
+        is_quitting: false,
+    };
     let serial = Arc::new(Serial {
         port,
         hub: hub.clone(),

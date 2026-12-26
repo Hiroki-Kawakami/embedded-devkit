@@ -1,5 +1,6 @@
 # Flashing and running on Raspberry Pi's SoCs, over SWD (OpenOCD) or USB
 # (picotool).
+import contextlib
 import struct
 from dataclasses import dataclass
 
@@ -180,12 +181,17 @@ def run_swd(build, chip, debugger):
         # Reset needs only the PC. Bit 0 of the entry is the Thumb bit. Not
         # `resume` with the address: it starts all cores of an SMP group there,
         # also core 1, which waits in the boot ROM.
-        with task("Loading", "Loaded", "the program into RAM over SWD"):
-            openocd(debugger, chip, "reset halt", *reset_to_wait_loop(chip), *write, *loads,
-                    f"load_image {{{build.elf}}}", f"reg pc {bootloader.entry & ~1:#x}", "resume")
+        doing = "Loading", "Loaded", "the program into RAM over SWD"
+        first = [*reset_to_wait_loop(chip), *write, *loads, f"load_image {{{build.elf}}}",
+                 f"reg pc {bootloader.entry & ~1:#x}"]
+        then = ["resume"]
     else:
-        with task("Writing", "Wrote", "the flash over SWD"):
-            openocd(debugger, chip, "reset halt", *swd_write(build, build.contents), *watchdog_reset(chip, 0))
+        doing = "Writing", "Wrote", "the flash over SWD"
+        first, then = swd_write(build, build.contents), watchdog_reset(chip, 0)
+    with contextlib.ExitStack() as stack:
+        with task(*doing):
+            stack.enter_context(chip.openocd.paused(debugger, [*chip.select_core0, "reset halt", *first], then))
+        yield
 
 
 def by_serial(serial):
@@ -231,4 +237,6 @@ def flash_usb(build, chip, serial):
 
 def run_usb(build, chip, serial):
     flash_usb(build, chip, serial)
-    process.run([process.tool("picotool"), "reboot", *in_bootsel_mode(chip, serial)])
+    yield
+    with task("Starting", "Started", "the program"):
+        process.run([process.tool("picotool"), "reboot", *in_bootsel_mode(chip, serial)])

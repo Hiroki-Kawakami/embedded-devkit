@@ -71,6 +71,13 @@ impl Client {
         self.next_id - 1
     }
 
+    /// Gets everything from now on, for `next`.
+    pub fn subscribe(&mut self) -> Result<(), String> {
+        let id = self.id();
+        self.send(&Request::Subscribe { id }).map_err(|e| e.to_string())?;
+        self.answer(id).map(|_| ())
+    }
+
     /// Returns the id of the answer, which comes with the other events.
     pub fn start_command(&mut self, line: &str) -> io::Result<u32> {
         let id = self.id();
