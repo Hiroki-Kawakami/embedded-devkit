@@ -55,6 +55,17 @@ impl<'a> Elf<'a> {
         Ok(segments)
     }
 
+    /// Whether the program has something at this virtual address.
+    pub fn has(&self, address: u32) -> bool {
+        let word = |at| self.word(at).ok();
+        let header = || Some((word(0x1c)? as usize, self.half(0x2a).ok()?, self.half(0x2c).ok()?));
+        let Some((table, size, count)) = header() else { return false };
+        (0..count).map(|i| table + i * size).any(|at| {
+            let offset = word(at + 8).and_then(|start| address.checked_sub(start));
+            word(at) == Some(PT_LOAD) && offset.is_some_and(|offset| word(at + 20).is_some_and(|len| offset < len))
+        })
+    }
+
     /// A word of the header of a section.
     fn section_word(&self, section: usize, index: usize) -> Option<usize> {
         let (table, size) = (self.word(0x20).ok()? as usize, self.half(0x2e).ok()?);
@@ -72,11 +83,22 @@ impl<'a> Elf<'a> {
         found.is_some_and(|found| found[..name.len()] == *name.as_bytes() && found[name.len()] == 0)
     }
 
+    /// What it is for, as `e_machine` tells.
+    pub fn machine(&self) -> usize {
+        self.half(0x12).unwrap_or(0)
+    }
+
     pub fn section(&self, name: &str) -> Option<&'a [u8]> {
+        self.section_at(name).map(|(_, bytes)| bytes)
+    }
+
+    /// With its address.
+    pub fn section_at(&self, name: &str) -> Option<(u32, &'a [u8])> {
         let strings = self.half(0x32).ok()?;
         let named = |&s: &usize| self.section_word(s, 0).is_some_and(|at| self.is_name(strings, at, name));
         let section = self.sections().find(named)?;
-        self.bytes(self.section_word(section, 4)?, self.section_word(section, 5)?).ok()
+        let bytes = self.bytes(self.section_word(section, 4)?, self.section_word(section, 5)?).ok()?;
+        Some((self.section_word(section, 3)? as u32, bytes))
     }
 
     pub fn symbol(&self, name: &str) -> Option<u32> {

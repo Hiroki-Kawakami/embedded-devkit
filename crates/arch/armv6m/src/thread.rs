@@ -7,6 +7,7 @@
  */
 
 use core::arch::{asm, global_asm};
+use core::fmt;
 use core::ptr::with_exposed_provenance_mut;
 
 use devkit::platform::STACK_GUARD;
@@ -195,7 +196,59 @@ global_asm!(
     ".size PendSV, . - PendSV",
 );
 
-// In assembly, to get the stack pointer of what faulted.
+/// R4 to R11, which functions leave as they were for their callers.
+#[repr(C)]
+struct Saved([u32; 8]);
+
+impl fmt::Display for Saved {
+    fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
+        let [r4, r5, r6, r7, r8, r9, r10, r11] = self.0;
+        writeln!(out, "R4 {r4:08x} R5 {r5:08x} R6 {r6:08x} R7 {r7:08x}")?;
+        writeln!(out, "R8 {r8:08x} R9 {r9:08x} R10 {r10:08x} R11 {r11:08x}")
+    }
+}
+
+#[repr(C)]
+struct Registers {
+    saved: Saved,
+    sp: u32,
+    pc: u32,
+}
+
+/// See `Platform::with_registers`.
+#[inline(never)]
+pub fn with_registers(report: &mut dyn FnMut(usize, &dyn fmt::Display)) {
+    let mut registers = Registers { saved: Saved([0; 8]), sp: 0, pc: 0 };
+    unsafe { __devkit_registers(&mut registers) };
+    let Registers { saved, sp, pc } = registers;
+    report(sp as usize, &format_args!("PC {pc:08x} SP {sp:08x}\n{saved}"));
+}
+
+unsafe extern "C" {
+    /// With the return address as the PC.
+    fn __devkit_registers(registers: *mut Registers);
+}
+
+global_asm!(
+    ".section .text.__devkit_registers, \"ax\"",
+    ".global __devkit_registers",
+    ".type __devkit_registers, %function",
+    ".thumb_func",
+    "__devkit_registers:",
+    "stmia r0!, {{r4-r7}}",
+    "mov r1, r8",
+    "mov r2, r9",
+    "mov r3, r10",
+    "stmia r0!, {{r1-r3}}",
+    "mov r1, r11",
+    "mov r2, sp",
+    "mov r3, lr",
+    "stmia r0!, {{r1-r3}}",
+    "bx lr",
+    ".size __devkit_registers, . - __devkit_registers",
+);
+
+// In assembly, to get the registers of what faulted.
 global_asm!(
     ".section .text.HardFault, \"ax\"",
     ".global HardFault",
@@ -214,13 +267,22 @@ global_asm!(
     "beq 2f",
     "mrs r0, PSP",
     "2:",
+    "sub sp, #32",
+    "mov r2, sp",
+    "stmia r2!, {{r4-r7}}",
+    "mov r4, r8",
+    "mov r5, r9",
+    "mov r6, r10",
+    "mov r7, r11",
+    "stmia r2!, {{r4-r7}}",
+    "mov r2, sp",
     "bx r3",
     ".ltorg",
     ".size HardFault, . - HardFault",
 );
 
 /// `frame` is where R0 to R3, R12, LR, PC and xPSR were saved.
-unsafe extern "C" fn hard_fault(frame: *const u32, exc_return: usize) -> ! {
+unsafe extern "C" fn hard_fault(frame: *const u32, exc_return: usize, saved: &Saved) -> ! {
     // Bit 3 is set if what faulted did not handle an interrupt.
     let in_handler = exc_return & 8 == 0;
     // The MPU also applies to saving the frame, which is skipped then.
@@ -230,7 +292,7 @@ unsafe extern "C" fn hard_fault(frame: *const u32, exc_return: usize) -> ! {
         devkit::platform::fault(
             sp,
             in_handler,
-            format_args!("HardFault: SP {sp:08x}, the other registers could not be saved\n"),
+            format_args!("HardFault: SP {sp:08x}, the other registers could not be saved\n{saved}"),
         );
     }
     let [r0, r1, r2, r3, r12, lr, pc, xpsr] = unsafe { frame.cast::<[u32; 8]>().read_volatile() };
@@ -241,7 +303,7 @@ unsafe extern "C" fn hard_fault(frame: *const u32, exc_return: usize) -> ! {
         in_handler,
         format_args!(
             "HardFault: PC {pc:08x} LR {lr:08x} SP {sp:08x} xPSR {xpsr:08x}\n\
-             R0 {r0:08x} R1 {r1:08x} R2 {r2:08x} R3 {r3:08x} R12 {r12:08x}\n"
+             R0 {r0:08x} R1 {r1:08x} R2 {r2:08x} R3 {r3:08x} R12 {r12:08x}\n{saved}"
         ),
     )
 }

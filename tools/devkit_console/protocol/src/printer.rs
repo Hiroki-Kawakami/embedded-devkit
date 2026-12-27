@@ -9,7 +9,8 @@ use std::io::{self, Write};
 
 use crate::decoder::{Decoder, Level, Message};
 use crate::elf_file::ElfFile;
-use crate::symbols::{Register, Symbolizer};
+use crate::report::{Line, Report};
+use crate::symbols::Symbolizer;
 use crate::wire::{Event, Port};
 
 const RESET: &str = "\x1b[0m";
@@ -57,6 +58,9 @@ pub struct Printer<W> {
     filter: Filter,
     /// The start of a line of what is in no packet.
     text: Vec<u8>,
+    /// Of the end of that, what was not printed.
+    held: Vec<u8>,
+    report: Option<Report>,
     has_color: bool,
     /// Whether the last line has not ended yet.
     is_inside: bool,
@@ -73,6 +77,8 @@ impl<W: Write> Printer<W> {
             file: None,
             filter: Filter::default(),
             text: Vec::new(),
+            held: Vec::new(),
+            report: None,
             has_color,
             is_inside: false,
             has_started: false,
@@ -80,7 +86,8 @@ impl<W: Write> Printer<W> {
         }
     }
 
-    /// Decodes with the file from now on, and tells where a fault was.
+    /// Decodes with the file from now on, and shows the calls that led to a panic
+    /// or a fault.
     pub fn with_file(mut self, mut file: ElfFile, symbolizer: Symbolizer) -> Self {
         self.decoder = file.decoder();
         self.file = Some((file, symbolizer));
@@ -99,6 +106,9 @@ impl<W: Write> Printer<W> {
     pub fn event(&mut self, event: &Event) -> io::Result<()> {
         if let Some((file, _)) = &mut self.file {
             file.update(&mut self.decoder, event);
+        }
+        if !matches!(event, Event::Raw(_)) {
+            self.end_report()?;
         }
         match event {
             Event::Packet { kind, content } => match self.decoder.decode(*kind, content) {
@@ -145,43 +155,60 @@ impl<W: Write> Printer<W> {
 
     fn raw(&mut self, bytes: &[u8]) -> io::Result<()> {
         for part in bytes.split_inclusive(|&byte| byte == b'\n') {
-            self.bytes(part)?;
             self.text.extend(part);
+            // The calls are shown instead of the stack.
+            let is_held = self.report.as_ref().is_some_and(|report| report.may_be_stack(&self.text));
+            if !is_held {
+                let unprinted = std::mem::take(&mut self.held);
+                self.bytes(&unprinted)?;
+                self.bytes(part)?;
+            } else {
+                self.held.extend(part);
+            }
             if part.ends_with(b"\n") {
                 let line = std::mem::take(&mut self.text);
-                self.places(&String::from_utf8_lossy(&line))?;
+                self.report_line(&String::from_utf8_lossy(&line))?;
             }
         }
         Ok(())
     }
 
-    /// Where the code is that a line of the report of a fault has addresses of.
-    fn places(&mut self, line: &str) -> io::Result<()> {
-        let registers = Register::find(line);
-        if registers.is_empty() {
-            return Ok(());
+    fn report_line(&mut self, line: &str) -> io::Result<()> {
+        if !self.report.as_ref().is_some_and(Report::has_stack)
+            && let Some(report) = Report::start(line)
+        {
+            self.report = self.has_file_of_running().then_some(report);
         }
-        let Some((file, symbolizer)) = &self.file else { return Ok(()) };
-        let Some(elf) = file.of_running(&self.decoder) else { return Ok(()) };
-        let mut lines = Vec::new();
-        for register in &registers {
-            match symbolizer.frames(elf, register) {
-                Ok(frames) => {
-                    for (i, frame) in frames.iter().enumerate() {
-                        let start = match i {
-                            0 => format!("{} {:08x}", register.name, register.value),
-                            _ => "  inlined in".into(),
-                        };
-                        lines.push(format!("{start} {frame}"));
-                    }
-                }
-                Err(error) => {
-                    lines.push(error);
-                    break;
-                }
+        let Some(report) = &mut self.report else { return Ok(()) };
+        match report.line(line) {
+            Line::Other if self.held.is_empty() => Ok(()),
+            Line::Other => self.end_report(),
+            Line::Stack => {
+                self.held.clear();
+                Ok(())
+            }
+            Line::End => {
+                self.held.clear();
+                self.end_report()
             }
         }
-        lines.iter().try_for_each(|line| self.notice(line))
+    }
+
+    fn has_file_of_running(&self) -> bool {
+        self.file.as_ref().is_some_and(|(file, _)| file.is_of_running(&self.decoder))
+    }
+
+    /// Shows the calls that led to what is reported, if there is a report with
+    /// a stack, and what was held back in vain.
+    fn end_report(&mut self) -> io::Result<()> {
+        if let Some(report) = self.report.take_if(|report| report.has_stack())
+            && let Some((file, symbolizer)) = &self.file
+        {
+            let lines = report.calls(file.path(), symbolizer).unwrap_or_else(|error| vec![error]);
+            lines.iter().try_for_each(|line| self.notice(line))?;
+        }
+        let held = std::mem::take(&mut self.held);
+        self.bytes(&held)
     }
 
     fn bytes(&mut self, bytes: &[u8]) -> io::Result<()> {

@@ -156,6 +156,7 @@ application set them like settings, in the same order.
 | `archs` | of the SoC: the archs it can be built for |
 | `triple`, `custom_target` | of the arch: the Rust target, and whether its definition is in the [toolchain](toolchain.md) rather than upstream |
 | `toolchain` | of the arch: which toolchain builds it |
+| `unwind_tables` | of the arch: whether functions that do not return have to be told to save their return address, for the [calls](console.md#reports) that led to a panic (optional) |
 | `memory` | the memories |
 | `boot_modes`, `boot_mode` | the [boot modes](boot.md#boot-modes), and the one to build for |
 | `programs` | the [programs](#programs) that it consists of, by their names |

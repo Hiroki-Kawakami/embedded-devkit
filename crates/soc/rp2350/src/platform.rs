@@ -4,6 +4,7 @@
  */
 
 use core::cell::UnsafeCell;
+use core::fmt::Display;
 use core::ops::Range;
 use core::ptr;
 
@@ -144,6 +145,10 @@ unsafe impl Platform for Rp2350 {
 
     unsafe fn guard_stack(start: usize) {
         unsafe { thread::guard_stack(start) };
+    }
+
+    fn with_registers(report: &mut dyn FnMut(usize, &dyn Display)) {
+        thread::with_registers(report);
     }
 }
 

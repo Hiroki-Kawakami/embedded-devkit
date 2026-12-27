@@ -238,6 +238,8 @@ as `arch`, which `devkit.soc` adds to its dependencies.
    linker script, which includes `memory.x` and `code.x`, and the startup code,
    which also copies the code for RAM. An arch of an ISA whose family has a
    common crate, as `arch_riscv`, only re-exports that and names the target.
+   The linker script keeps `.debug_frame` or `.eh_frame` out of the memories but
+   in the ELF file, for the [reports](console.md#reports) of panics and faults.
 2. Add it to `nix/platforms.nix`.
 3. If it uses the nightly and an upstream target, update the
    [pinned files](toolchain.md#updating-the-nightly), which are only those of

@@ -14,8 +14,10 @@ mod format;
 pub mod hub;
 pub mod link;
 pub mod printer;
+mod report;
 pub mod splitter;
 pub mod symbols;
+mod unwind;
 pub mod wire;
 
 // Shared with the firmware side, which uses parts that this does not.

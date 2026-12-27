@@ -6,10 +6,13 @@
  * the linker, so it works before anything is initialized.
  */
 
+use core::fmt::Display;
 use core::ops::Range;
 
 #[cfg(target_os = "none")]
-pub use crate::thread::kernel::{alarm, call_on, fault, interrupted, start, switch, without_flash};
+pub use crate::thread::kernel::{
+    alarm, call_on, fault, interrupted, report_calls, start, switch, without_flash,
+};
 
 /// How much of the start of each stack is guarded. Stacks start at multiples of
 /// it.
@@ -127,6 +130,11 @@ pub unsafe trait Platform {
     /// # Safety
     /// Nothing may access them.
     unsafe fn guard_stack(start: usize);
+
+    /// Calls `report` with the stack pointer, and with lines of names and values
+    /// of the registers that the calls so far can be found with: `PC`, `SP` and
+    /// those that functions leave as they were for their callers.
+    fn with_registers(report: &mut dyn FnMut(usize, &dyn Display));
 
     /// Writes the data caches' lines of the range out to memory. Nothing to do
     /// without data caches that hardware bypasses.
@@ -289,6 +297,11 @@ macro_rules! platform {
             }
 
             #[unsafe(no_mangle)]
+            fn __devkit_with_registers(report: &mut dyn FnMut(usize, &dyn ::core::fmt::Display)) {
+                <$platform as Platform>::with_registers(report)
+            }
+
+            #[unsafe(no_mangle)]
             fn __devkit_cache_writeback(start: usize, len: usize) {
                 <$platform as Platform>::cache_writeback(start, len)
             }
@@ -324,7 +337,7 @@ pub(crate) use {
 
 #[cfg(target_os = "none")]
 mod kernel {
-    use super::Range;
+    use super::{Display, Range};
 
     unsafe extern "Rust" {
         pub(crate) safe fn __devkit_turn_off_interrupts();
@@ -348,6 +361,7 @@ mod kernel {
             arg: *mut (),
         ) -> usize;
         pub(crate) fn __devkit_guard_stack(start: usize);
+        pub(crate) safe fn __devkit_with_registers(report: &mut dyn FnMut(usize, &dyn Display));
     }
 }
 
@@ -360,6 +374,7 @@ pub(crate) use kernel::{
     __devkit_request_switch as request_switch, __devkit_set_alarm as set_alarm, __devkit_set_current as set_current,
     __devkit_start_core as start_core, __devkit_start_kernel as start_kernel,
     __devkit_switch_frame as switch_frame, __devkit_turn_off_interrupts as turn_off_interrupts,
+    __devkit_with_registers as with_registers,
 };
 
 /// The platform on an OS, for unit tests: threads for cores, without interrupts.

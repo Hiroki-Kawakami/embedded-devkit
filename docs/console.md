@@ -81,17 +81,21 @@ another terminal.
 Text in no packet, such as the report of a panic or a fault, is always shown, and
 so are the lines of the host, which start with `---`.
 
-After a line with the registers of a fault, the host tells where in the sources
-they point to: the function, after those that are inlined there. For the return
-address, `RA` or `LR`, that is the call. It needs the ELF file of the program that
-runs.
+With the report of a panic or a fault, the host shows the calls that led to it,
+from the innermost on: where the program was, and where each function returns to.
+A function comes after those that are inlined there.
 
 ```
+fault in thread `main`
 exception 4: PC 4000562e RA 4000529a SP 80005b30 MTVAL f0000001
---- PC 4000562e core::ptr::read_volatile::<u32> at core/src/ptr/mod.rs:2168
+--- 4000562e core::ptr::read_volatile::<u32> at core/src/ptr/mod.rs:2168
 ---   inlined in app::read_sensor at src/main.rs:12
---- RA 4000529a app::sample at src/main.rs:22
+--- 4000529a app::sample at src/main.rs:22
+--- 40005310 app::main at src/main.rs:30
 ```
+
+It needs the ELF file of the program that runs, and packets, which tell whether it
+is that. Otherwise the [stack](#reports) is shown as it comes.
 
 The port is that of the [device](cli.md#devices) that is named or kept to, or the
 only one with the USB IDs of the board. A UART behind an adapter always has to be
@@ -158,6 +162,29 @@ A packet goes into the buffer of the console as a whole or not at all. A thread
 waits for room in it. What cannot wait, such as an interrupt handler, drops the
 packet if there is none, and so does everything while the host does not read. The
 next log that has room tells how many were lost.
+
+## Reports
+
+The report of a panic or a fault ends with registers, as names and values, and
+what the stack has from the stack pointer on, up to 4 KB:
+
+```
+PC 4000676e SP 800059d0
+S0 40015bd0 S1 80005abb S2 800059dc S3 00000009 S4 800063fc S5 80004e18
+S6 00000003 S7 800061a8 S8 8000619c S9 000f4240 S10 40015514 S11 00000018
+stack 800059d0 to 80005e00 of 80005e00
+800059d0: 00000000 80005a1c 40006e1a 00000000 80005a20 4000676e 00000000 00000000
+```
+
+The first line of the stack has where it starts, where what is sent ends, and
+where the stack itself ends. At 115200 baud, 4 KB take about a second.
+
+The host finds the calls with the call frame information of DWARF, which is in the
+ELF file but not in the flash. If the PC could not be saved, as after an overflow of
+the stack on Arm, it starts at the frame pointer, and the innermost one or two calls
+are missing. The calls end at an interrupt handler: what it interrupted is not
+shown. Before the application starts, in the bootloader, a panic only has its
+message, and so has one of a program with `raw_entry!`.
 
 ## Tools
 

@@ -8,8 +8,9 @@
 use alloc::sync::Arc;
 use core::alloc::{Allocator, Layout};
 use core::cell::{Cell, UnsafeCell};
-use core::fmt::Arguments;
+use core::fmt::{self, Arguments};
 use core::mem::ManuallyDrop;
+use core::ops::Range;
 use core::ptr::{self, NonNull};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
@@ -32,6 +33,7 @@ static SCHED: Spinlock<Sched> = Spinlock::new(Sched::new());
 static RUNNING: [AtomicU32; CORES] = [const { AtomicU32::new(ThreadId::NONE.bits()) }; CORES];
 static IDLE: [AtomicPtr<Tcb>; CORES] = [const { AtomicPtr::new(ptr::null_mut()) }; CORES];
 static INTERRUPT_STACKS: [AtomicUsize; CORES] = [const { AtomicUsize::new(0) }; CORES];
+static INTERRUPT_STACK_ENDS: [AtomicUsize; CORES] = [const { AtomicUsize::new(0) }; CORES];
 
 /// What stacks are filled with, to tell how much was used. If it is gone right
 /// after the guard, the stack has overflowed.
@@ -409,6 +411,7 @@ pub fn start() {
         stack.fill((here - 1024).max(stack.start()) & !3);
         let interrupt_stack = platform::start_kernel();
         INTERRUPT_STACKS[0].store(interrupt_stack.start, Ordering::Relaxed);
+        INTERRUPT_STACK_ENDS[0].store(interrupt_stack.end, Ordering::Relaxed);
         platform::guard_stack(stack.start());
         with(|sched, here, now| {
             let id = sched.register(main.cast()).unwrap();
@@ -427,6 +430,7 @@ pub fn start() {
         make_idle(core).unwrap();
         let stack = Stack::new(interrupt_stack.len(), Caps::INTERNAL).unwrap();
         start.store(stack.start(), Ordering::Relaxed);
+        INTERRUPT_STACK_ENDS[core].store(stack.end, Ordering::Relaxed);
         unsafe { platform::start_core(core, stack.start()..stack.end, core_main) };
         while STARTED.load(Ordering::Acquire) & 1 << core == 0 {
             core::hint::spin_loop();
@@ -685,20 +689,89 @@ pub fn can_wait() -> bool {
     platform::can_wait()
 }
 
-/// Reports a fault of the code that ran with `sp`, and stops. `what` ends in a
-/// newline.
+fn interrupt_stack(core: usize) -> Range<usize> {
+    INTERRUPT_STACKS[core].load(Ordering::Relaxed)..INTERRUPT_STACK_ENDS[core].load(Ordering::Relaxed)
+}
+
+/// What a stack has from `start` on, for the host to find the calls in. See
+/// docs/console.md.
+struct StackDump {
+    start: usize,
+    end: usize,
+    /// Of the stack.
+    limit: usize,
+}
+
+impl StackDump {
+    /// At 115200 baud, this takes about a second.
+    const MOST: usize = 4096;
+    const LINE: usize = 32;
+
+    fn new(sp: usize, stack: Range<usize>) -> Self {
+        // The guard may not be readable.
+        let start = (sp & !3).max(stack.start + STACK_GUARD).min(stack.end);
+        Self { start, end: stack.end.min(start + Self::MOST), limit: stack.end }
+    }
+}
+
+impl fmt::Display for StackDump {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        writeln!(f, "stack {:08x} to {:08x} of {:08x}", self.start, self.end, self.limit)?;
+        for line in (self.start..self.end).step_by(Self::LINE) {
+            write!(f, "{line:08x}:")?;
+            for address in (line..self.end.min(line + Self::LINE)).step_by(size_of::<u32>()) {
+                write!(f, " {:08x}", unsafe { ptr::with_exposed_provenance::<u32>(address).read_volatile() })?;
+            }
+            writeln!(f)?;
+        }
+        Ok(())
+    }
+}
+
+/// Set by `report_calls`, so that a program that does not call it does not
+/// contain what it takes.
+static REPORT_CALLS: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
+
+/// From now on, the report of a panic has what the host needs to find the calls
+/// that led to it, in the ELF file of the program.
+pub fn report_calls() {
+    REPORT_CALLS.store(write_calls as fn() as *mut (), Ordering::Relaxed);
+}
+
+/// The rest of the report of a panic, for its handler.
+pub(crate) fn end_report() {
+    let report = REPORT_CALLS.load(Ordering::Relaxed);
+    if !report.is_null() {
+        let report: fn() = unsafe { core::mem::transmute(report) };
+        report();
+    }
+}
+
+fn write_calls() {
+    platform::with_registers(&mut |sp, registers| {
+        let of_thread = current().map(|tcb| tcb.stack.start()..tcb.stack.end);
+        let stacks = [of_thread, Some(interrupt_stack(platform::core())), Some(platform::main_stack())];
+        let stack = stacks.into_iter().flatten().find(|stack| stack.contains(&sp)).unwrap_or(sp..sp);
+        crate::console::write_text(format_args!("{registers}{}", StackDump::new(sp, stack)));
+    });
+}
+
+/// Reports a fault of the code that ran with `sp`, and stops. `what` has its
+/// registers, if they are known, and ends in a newline.
 pub fn fault(sp: usize, in_handler: bool, what: Arguments) -> ! {
     stop();
-    let report = |limit: usize, place: Arguments| {
-        let overflow = if sp < limit + STACK_GUARD + NEAR_LIMIT { ", probably a stack overflow" } else { "" };
-        crate::console::write_text(format_args!("fault in {place}{overflow}\n{what}"));
+    let report = |stack: Range<usize>, place: Arguments| {
+        let overflow = if sp < stack.start + STACK_GUARD + NEAR_LIMIT { ", probably a stack overflow" } else { "" };
+        let dump = StackDump::new(sp, stack);
+        crate::console::write_text(format_args!("fault in {place}{overflow}\n{what}{dump}"));
     };
     match current() {
-        Some(tcb) if !in_handler => report(tcb.stack.start(), format_args!("thread `{}`", tcb.name.as_str())),
+        Some(tcb) if !in_handler => {
+            report(tcb.stack.start()..tcb.stack.end, format_args!("thread `{}`", tcb.name.as_str()));
+        }
         _ => {
             let core = platform::core();
-            let limit = INTERRUPT_STACKS[core].load(Ordering::Relaxed);
-            report(limit, format_args!("an interrupt handler on core {core}"));
+            report(interrupt_stack(core), format_args!("an interrupt handler on core {core}"));
         }
     }
     loop {

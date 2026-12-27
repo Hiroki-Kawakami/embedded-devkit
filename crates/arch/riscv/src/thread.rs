@@ -7,6 +7,7 @@
  */
 
 use core::arch::{asm, global_asm};
+use core::fmt;
 use core::ops::Range;
 use core::ptr::{null_mut, with_exposed_provenance, with_exposed_provenance_mut};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
@@ -266,6 +267,8 @@ pub fn idle() {
 
 unsafe extern "C" {
     static __devkit_vectors: u8;
+    /// Stores the return address as the PC, the stack pointer and s0 to s11.
+    fn __devkit_registers(frame: *mut Frame);
     fn __devkit_fp_save(area: *mut u32);
     fn __devkit_fp_restore(area: *const u32);
 }
@@ -427,6 +430,14 @@ global_asm!(
     "csrc mstatus, t0",
     "ret",
     ".endif",
+    ".section .text.__devkit_registers, \"ax\"",
+    ".global __devkit_registers",
+    "__devkit_registers:",
+    "SX ra, 0(a0)",
+    ".irp n, 2,8,9,18,19,20,21,22,23,24,25,26,27",
+    "SX x\\n, (\\n*REGBYTES)(a0)",
+    ".endr",
+    "ret",
     regbytes = const REGBYTES,
     clic = const cfg!(riscv_clic) as usize,
     fpu = const HAS_FPU as usize,
@@ -490,7 +501,8 @@ unsafe fn switch(frame: *mut Frame, hart: usize) {
     unsafe {
         let sp = (*frame)[SP] - FRAME;
         if sp < state().0[THREAD_LIMIT].load(Ordering::Relaxed) {
-            devkit::platform::fault(sp, false, format_args!("no room on the stack to switch threads\n"));
+            let registers = Interrupted(*frame);
+            devkit::platform::fault(sp, false, format_args!("no room on the stack to switch threads\n{registers}"));
         }
         if AREA_SIZE > 0 {
             let area = AREA_OF[hart].load(Ordering::Relaxed);
@@ -498,7 +510,9 @@ unsafe fn switch(frame: *mut Frame, hart: usize) {
             let extra_dirty = HAS_EXTRA && (*frame)[EXTRA] == EXTRA_DIRTY;
             if (fp_dirty || extra_dirty) && area.is_null() {
                 let what = if fp_dirty { "the FPU" } else { "the extra registers" };
-                devkit::platform::fault(sp, false, format_args!("a thread that has no room for them used {what}\n"));
+                let registers = Interrupted(*frame);
+                let what = format_args!("a thread that has no room for them used {what}\n{registers}");
+                devkit::platform::fault(sp, false, what);
             }
             if fp_dirty {
                 __devkit_fp_save(area);
@@ -536,9 +550,48 @@ fn fault(frame: *mut Frame, in_handler: bool, mcause: usize) -> ! {
         in_handler,
         format_args!(
             "exception {}: PC {:08x} RA {:08x} SP {sp:08x} MTVAL {mtval:08x}\n\
-             A0 {:08x} A1 {:08x} A2 {:08x} A3 {:08x} T0 {:08x} T1 {:08x}\n",
+             A0 {:08x} A1 {:08x} A2 {:08x} A3 {:08x} T0 {:08x} T1 {:08x}\n{}",
             mcause & MCAUSE_CODE,
             f[0], f[1], f[10], f[11], f[12], f[13], f[5], f[6],
+            Saved(&f),
         ),
     )
+}
+
+/// What functions leave as it was for their callers, in two lines.
+struct Saved<'a>(&'a Frame);
+
+impl fmt::Display for Saved<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
+        for (number, register) in [8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27].into_iter().enumerate() {
+            let end = if number % 6 == 5 { "\n" } else { " " };
+            write!(out, "S{number} {:08x}{end}", self.0[register])?;
+        }
+        Ok(())
+    }
+}
+
+/// The registers of a thread that was interrupted, for the report of a fault.
+pub struct Interrupted(Frame);
+
+impl fmt::Display for Interrupted {
+    fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
+        let f = &self.0;
+        write!(out, "PC {:08x} RA {:08x} SP {:08x}\n{}", f[0], f[1], f[SP], Saved(f))
+    }
+}
+
+/// Those of the thread that the trap being handled interrupted.
+pub fn interrupted() -> Interrupted {
+    // The first trap is the one that saves at the end of the stack.
+    let frame = state().0[INTERRUPT_END].load(Ordering::Relaxed) - FRAME;
+    Interrupted(unsafe { with_exposed_provenance::<Frame>(frame).read() })
+}
+
+/// See `Platform::with_registers`.
+#[inline(never)]
+pub fn with_registers(report: &mut dyn FnMut(usize, &dyn fmt::Display)) {
+    let mut f: Frame = [0; FRAME_WORDS];
+    unsafe { __devkit_registers(&mut f) };
+    report(f[SP], &format_args!("PC {:08x} SP {:08x}\n{}", f[0], f[SP], Saved(&f)));
 }

@@ -78,7 +78,7 @@ impl Engine {
         let down = steps(height, blit.scale_y)?;
         let (scaled_width, scaled_height) = (across.len(), down.len());
         let turns = blit.turns % 4;
-        let turned = if turns % 2 == 0 { (scaled_width, scaled_height) } else { (scaled_height, scaled_width) };
+        let turned = if turns.is_multiple_of(2) { (scaled_width, scaled_height) } else { (scaled_height, scaled_width) };
         if turned != (blit.target.width as usize, blit.target.height as usize) {
             return None;
         }

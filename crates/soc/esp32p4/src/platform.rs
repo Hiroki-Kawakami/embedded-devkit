@@ -4,6 +4,7 @@
  */
 
 use core::cell::UnsafeCell;
+use core::fmt::Display;
 use core::ops::Range;
 use core::ptr;
 
@@ -162,6 +163,10 @@ unsafe impl Platform for Esp32p4 {
         unsafe { thread::guard_stack(start) };
     }
 
+    fn with_registers(report: &mut dyn FnMut(usize, &dyn Display)) {
+        thread::with_registers(report);
+    }
+
     fn cache_writeback(start: usize, len: usize) {
         cache::writeback(start, len);
     }
@@ -201,7 +206,8 @@ unsafe fn stack_overflow(_: *mut ()) {
     }
     let pc = ASSIST_DEBUG.core_sp_pc(core()).read().core_sp_pc();
     let sp = thread::interrupted_sp();
-    devkit::platform::fault(sp, false, format_args!("stack overflow at PC {pc:08x}, SP {sp:08x}\n"));
+    let registers = thread::interrupted();
+    devkit::platform::fault(sp, false, format_args!("stack overflow at PC {pc:08x}, SP {sp:08x}\n{registers}"));
 }
 
 /// Interrupts when the stack pointer of `core` goes below what

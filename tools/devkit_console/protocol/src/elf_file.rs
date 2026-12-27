@@ -39,9 +39,13 @@ impl ElfFile {
         }
     }
 
-    /// The path, if the file is still that of the program that runs.
-    pub fn of_running(&self, decoder: &Decoder) -> Option<&Path> {
-        decoder.runs(&self.parse()?).then_some(&self.path)
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Whether the file is still that of the program that runs.
+    pub fn is_of_running(&self, decoder: &Decoder) -> bool {
+        self.parse().is_some_and(|program| decoder.runs(&program))
     }
 
     fn parse(&self) -> Option<Program> {

@@ -86,10 +86,11 @@ SECTIONS
 
   /* Only in the ELF file, for the host. */
   .devkit_log 0 (INFO) : { *(.devkit_log); }
+  .eh_frame 0 (INFO) : { *(.eh_frame); }
 
   /DISCARD/ :
   {
-    *(.eh_frame .eh_frame_hdr);
+    *(.eh_frame_hdr);
   }
 }
 

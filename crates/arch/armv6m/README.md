@@ -62,8 +62,8 @@ of the stack for interrupts (region 1). Each is one of the eight subregions of a
 memory is accessible as without the MPU.
 
 HardFault finds out which stack was in use, and reports the registers that the
-hardware saved there. If the guard kept it from saving them, only the stack
-pointer is reported. The MPU does not apply to HardFault and NMI, so the report
+hardware saved there, and R4 to R11. If the guard kept it from saving them, only
+the stack pointer and R4 to R11 are reported. The MPU does not apply to HardFault and NMI, so the report
 itself can use the guarded bytes of the stack for interrupts. If that stack
 overflowed further, nothing may be shown.
 

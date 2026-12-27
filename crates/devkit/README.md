@@ -384,7 +384,8 @@ also calls these:
 | `platform::switch` | chooses the next thread, after the registers were saved |
 | `platform::alarm` | the core's alarm has gone off |
 | `platform::interrupted` | another core has interrupted this one |
-| `platform::fault` | reports a fault, with the thread and whether its stack overflowed |
+| `platform::fault` | reports a fault, with the thread, whether its stack overflowed, and the stack |
+| `platform::report_calls` | adds the registers and the stack to the report of a panic from now on; `entry!` calls it |
 | `platform::call_on` | runs a short function on another core, which then runs no interrupt handler |
 | `platform::without_flash` | runs a function, during which the flash may be unreadable |
 

@@ -75,5 +75,5 @@ needs that room at every switch anyway; the limit only reports the overflow when
 SP gets there, instead of letting PendSV write below the guard.
 
 HardFault finds out which stack was in use, and reports the registers that the
-hardware saved there, with CFSR. If a limit kept it from saving them, it reports
-the overflow and the stack's limit instead.
+hardware saved there, with CFSR and R4 to R11. If a limit kept it from saving them,
+it reports the overflow, the stack's limit and R4 to R11 instead.

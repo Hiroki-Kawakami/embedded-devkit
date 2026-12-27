@@ -131,7 +131,7 @@ class Target:
         generate.write_if_changed(source, generate.devkit_config(group.evaluation, group.crates, group.resolved))
         resolved = group.resolved
         return Plan(group.evaluation, self.project.index, toolchain(resolved.toolchain), profile, out, source,
-                    resolved.triple, resolved.custom_target, target_cfgs(resolved),
+                    resolved.triple, resolved.custom_target, resolved.unwind_tables, target_cfgs(resolved),
                     target_checks(self.project.index, resolved), link_dirs, self.project.work,
                     self.outputs.resources_apart)
 

@@ -34,6 +34,7 @@ class Plan:
     config_source: Path
     triple: str | None = None
     custom_target: bool = False
+    unwind_tables: bool = False
     target_cfgs: list = field(default_factory=list)
     checks: list = field(default_factory=list)
     # Where the linker finds what is only for one crate, by crate.
@@ -60,6 +61,8 @@ class Plan:
             flags += ["--target", self.triple]
             if self.custom_target:
                 flags.append("-Zunstable-options")
+            if self.unwind_tables:
+                flags += ["-C", "force-unwind-tables=yes"]
         return flags
 
     def new_unit(self, name, kind, source, host, flags):

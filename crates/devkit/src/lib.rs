@@ -42,6 +42,7 @@ pub use zeroable::Zeroable;
 macro_rules! entry {
     ($main:path) => {
         fn __devkit_main() -> ! {
+            $crate::platform::report_calls();
             ::soc::init_early();
             ::board::init_early();
             ::soc::init();
@@ -75,6 +76,7 @@ macro_rules! raw_entry {
 fn panic(info: &core::panic::PanicInfo) -> ! {
     thread::kernel::stop();
     console::write_text(format_args!("{info}\n"));
+    thread::kernel::end_report();
     loop {
         core::hint::spin_loop();
     }

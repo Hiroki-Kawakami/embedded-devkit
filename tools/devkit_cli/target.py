@@ -7,11 +7,11 @@ from .error import Error, check_keys
 from .plan import PROFILES
 
 FIELDS = {
-    "board", "soc", "arch", "archs", "triple", "toolchain", "custom_target", "has", "runner",
-    "memory", "boot_modes", "boot_mode", "programs", "layout", "partition_align", "partitions",
+    "board", "soc", "arch", "archs", "triple", "toolchain", "custom_target", "unwind_tables", "has",
+    "runner", "memory", "boot_modes", "boot_mode", "programs", "layout", "partition_align", "partitions",
     "code_memory", "max_cores", "cores", "host",
 }
-REQUIRED = FIELDS - {"custom_target", "has", "runner", "partitions"}
+REQUIRED = FIELDS - {"custom_target", "unwind_tables", "has", "runner", "partitions"}
 
 # The program that every target has, and that starts unless a partition of the
 # same type has another.
@@ -88,6 +88,7 @@ class Resolved:
     triple: str
     toolchain: str
     custom_target: bool
+    unwind_tables: bool
     has: list
     runner: str | None
     memory: dict
@@ -318,6 +319,6 @@ def resolve(evaluation):
         raise Error(f"cores is {cores}; soc `{t['soc']}` has {max_cores}")
     return Resolved(
         t["arch"], t["soc"], t["board"], t["triple"], t["toolchain"], t.get("custom_target", False),
-        list(t.get("has", [])), t.get("runner"), memory, programs, layout, align, t["boot_mode"],
-        sorted(boot_modes), code, data, {k: v for k, v in mode.items() if k not in ("code", "data")}, max_cores,
-        cores, memories["ram"], evaluation.config, *resolve_host(t["host"]))
+        t.get("unwind_tables", False), list(t.get("has", [])), t.get("runner"), memory, programs, layout, align,
+        t["boot_mode"], sorted(boot_modes), code, data, {k: v for k, v in mode.items() if k not in ("code", "data")},
+        max_cores, cores, memories["ram"], evaluation.config, *resolve_host(t["host"]))

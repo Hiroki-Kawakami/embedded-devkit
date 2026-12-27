@@ -162,4 +162,5 @@ the report needs.
 
 Both stop the other cores, and wait up to 1 ms until they have. A core that keeps
 its interrupts off may go on. If several cores panic, only the first one shows its
-message.
+message. The report has the registers and the stack, in which the host finds the
+[calls](../../../docs/console.md#reports) that led there.

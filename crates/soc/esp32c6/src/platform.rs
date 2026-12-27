@@ -4,6 +4,7 @@
  */
 
 use core::cell::UnsafeCell;
+use core::fmt::Display;
 use core::ops::Range;
 use core::ptr;
 
@@ -147,6 +148,10 @@ unsafe impl Platform for Esp32c6 {
     unsafe fn guard_stack(start: usize) {
         unsafe { thread::guard_stack(start) };
     }
+
+    fn with_registers(report: &mut dyn FnMut(usize, &dyn Display)) {
+        thread::with_registers(report);
+    }
 }
 
 /// The arch switches threads as the trap of the request ends.
@@ -164,7 +169,8 @@ unsafe fn alarm(_: *mut ()) {
 unsafe fn stack_overflow(_: *mut ()) {
     let pc = ASSIST_DEBUG.core_0_sp_pc().read().core_0_sp_pc();
     let sp = thread::interrupted_sp();
-    devkit::platform::fault(sp, false, format_args!("stack overflow at PC {pc:08x}, SP {sp:08x}\n"));
+    let registers = thread::interrupted();
+    devkit::platform::fault(sp, false, format_args!("stack overflow at PC {pc:08x}, SP {sp:08x}\n{registers}"));
 }
 
 /// Interrupts when the stack pointer goes below what `__devkit_stack_limit`
