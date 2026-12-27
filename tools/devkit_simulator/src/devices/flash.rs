@@ -2,11 +2,11 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * A NOR flash, which harts read in the address space, kept in a file.
+ * A NOR flash, which harts read in the address space, saved in a file.
  */
 
-use std::fs::File;
-use std::os::unix::fs::FileExt;
+use std::io::ErrorKind;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::bus::Device;
@@ -26,19 +26,19 @@ const ERASED: u8 = 0xff;
 
 #[derive(Default)]
 struct Store {
-    file: Option<File>,
+    file: Option<PathBuf>,
     /// Where the flash is in the address space.
     start: u32,
+    /// Empty before the first load, and without a flash.
     data: Vec<u8>,
+    is_changed: bool,
 }
 
 impl Store {
-    fn write(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
-        self.data[offset..offset + data.len()].copy_from_slice(data);
-        match &self.file {
-            Some(file) => file.write_all_at(data, offset as u64).map_err(|e| format!("cannot write the flash: {e}")),
-            None => Ok(()),
-        }
+    fn write(&mut self, offset: usize, data: &[u8]) {
+        let old = &mut self.data[offset..offset + data.len()];
+        self.is_changed |= old != data;
+        old.copy_from_slice(data);
     }
 }
 
@@ -47,8 +47,8 @@ pub struct Flash {
 }
 
 impl Flash {
-    /// Without a file, it only has what is loaded.
-    pub fn new(file: Option<File>) -> Self {
+    /// `file` is read at the first load, and only written by `save`.
+    pub fn new(file: Option<PathBuf>) -> Self {
         Self { store: Arc::new(Mutex::new(Store { file, ..Default::default() })) }
     }
 
@@ -62,27 +62,38 @@ impl Flash {
             return Ok(());
         };
         store.start = image.start;
-        if let Some(file) = &store.file {
-            let read = |file: &File| {
-                let mut data = vec![0; file.metadata()?.len() as usize];
-                file.read_exact_at(&mut data, 0)?;
-                Ok(data)
+        if let (Some(file), true) = (&store.file, store.data.is_empty()) {
+            store.data = match std::fs::read(file) {
+                Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+                read => read.map_err(|e| format!("cannot read the flash: {}: {e}", file.display()))?,
             };
-            store.data = read(file).map_err(|e: std::io::Error| format!("cannot read the flash: {e}"))?;
         }
         let table = &image.table;
         if store.data.len() != image.len || !store.data[table.offset..].starts_with(&table.data) {
             store.data = vec![ERASED; image.len];
-            if let Some(file) = &store.file {
-                file.set_len(image.len as u64).map_err(|e| format!("cannot write the flash: {e}"))?;
-            }
-            store.write(0, &vec![ERASED; image.len])?;
+            store.is_changed = true;
         }
         for content in [table].into_iter().chain(&image.contents) {
             let mut data = content.data.clone();
             data.resize(content.len, ERASED);
-            store.write(content.offset, &data)?;
+            store.write(content.offset, &data);
         }
+        Ok(())
+    }
+
+    /// Replaces the file as a whole, if the contents are not those that were
+    /// loaded or saved last. Others may have saved theirs meanwhile.
+    pub fn save(&self) -> Result<(), String> {
+        let mut store = self.store.lock().unwrap();
+        let Some(file) = store.file.as_ref().filter(|_| store.is_changed && !store.data.is_empty()) else {
+            return Ok(());
+        };
+        let mut new = file.clone().into_os_string();
+        new.push(format!(".{}", std::process::id()));
+        std::fs::write(&new, &store.data)
+            .and_then(|()| std::fs::rename(&new, file))
+            .map_err(|e| format!("cannot save the flash: {}: {e}", file.display()))?;
+        store.is_changed = false;
         Ok(())
     }
 
@@ -137,7 +148,8 @@ impl Controller {
             data.iter_mut().zip(old).for_each(|(new, old)| *new &= old);
         }
         self.memory.write(at, &data)?;
-        store.write(offset, &data).inspect_err(|e| eprintln!("simulator: {e}")).ok()
+        store.write(offset, &data);
+        Some(())
     }
 }
 
@@ -166,8 +178,6 @@ impl Device for Controller {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::OpenOptions;
-
     use super::*;
     use crate::bus::Line;
     use crate::image::Content;
@@ -187,15 +197,17 @@ mod tests {
     }
 
     #[test]
-    fn programs_and_erases_what_the_file_keeps() {
+    fn programs_and_erases_what_the_file_gets() {
         let path = std::env::temp_dir().join(format!("devkit-simulator-flash-{}", std::process::id()));
-        let open = || OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).unwrap();
+        let saved = || std::fs::read(&path).unwrap();
         let mut memory = Memory::new();
         memory.add(START, 0x3000, false).unwrap();
         memory.add(RAM, 0x1000, true).unwrap();
         let memory = Arc::new(memory);
-        let flash = Flash::new(Some(open()));
+        let flash = Flash::new(Some(path.clone()));
         flash.load(Some(&image(0x3000, b"table", b"data"))).unwrap();
+        let other = Flash::new(Some(path.clone()));
+        other.load(Some(&image(0x3000, b"table", b"data"))).unwrap();
         let board = Board { memory: memory.clone(), clock: Arc::default(), line: Box::new(TestLine) };
         let controller = flash.start(board).unwrap();
         let run = |command, offset| {
@@ -213,18 +225,35 @@ mod tests {
         memory.read(START + 0x20ff, &mut out).unwrap();
         assert_eq!(out, [0xff, 0x0c]);
         assert_eq!([run(FLASH_PROGRAM, 0x2180), run(FLASH_ERASE, 0x3000), run(3, 0)], [0, 0, 0]);
-        assert_eq!(std::fs::read(&path).unwrap(), flash.contents());
+        assert!(!path.exists());
+        flash.save().unwrap();
+        assert_eq!(saved(), flash.contents());
+
+        // The last one wins, but only if it has something to save.
+        other.save().unwrap();
+        assert_eq!(saved()[0x2100], ERASED);
+        flash.save().unwrap();
+        assert_eq!(saved()[0x2100], ERASED);
+        memory.write(RAM, &[0x04; FLASH_PAGE]).unwrap();
+        assert_eq!(run(FLASH_PROGRAM, 0x2200), 1);
+        flash.save().unwrap();
+        assert_eq!(saved(), flash.contents());
 
         // As another run finds it.
-        let flash = Flash::new(Some(open()));
-        flash.load(Some(&image(0x3000, b"table", b"new"))).unwrap();
-        let contents = std::fs::read(&path).unwrap();
+        let next = Flash::new(Some(path.clone()));
+        next.load(Some(&image(0x3000, b"table", b"new"))).unwrap();
+        next.save().unwrap();
+        let contents = saved();
         assert_eq!((&contents[0x1000..0x1004], &contents[0x20ff..0x2101]), (&b"new\xff"[..], &[0xff, 0x0c][..]));
-        flash.load(Some(&image(0x3000, b"other", b""))).unwrap();
-        assert!(std::fs::read(&path).unwrap()[5..].iter().all(|&b| b == ERASED));
-        assert_eq!(run(FLASH_ERASE, 0x1000), 1);
-        flash.load(Some(&image(0x4000, b"other", b""))).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap().len(), 0x4000);
+        // A program that is loaded later gets what this one had, not the file.
+        flash.load(Some(&image(0x3000, b"table", b""))).unwrap();
+        assert_eq!(flash.contents()[0x2200], 0x04);
+        next.load(Some(&image(0x3000, b"other", b""))).unwrap();
+        next.save().unwrap();
+        assert!(saved()[5..].iter().all(|&b| b == ERASED));
+        next.load(Some(&image(0x4000, b"other", b""))).unwrap();
+        next.save().unwrap();
+        assert_eq!(saved().len(), 0x4000);
         std::fs::remove_file(path).unwrap();
     }
 }

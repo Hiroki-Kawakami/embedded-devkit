@@ -13,7 +13,7 @@ devkit::console::register(devkit::console::commands![count]);
 ```
 
 ```sh
-devkit run          # builds, starts and shows the program
+devkit run          # builds, starts and shows the program, in a window if there is one
 devkit monitor      # shows the one that runs
 devkit cmd "count 5"
 devkit script steps.txt
@@ -145,8 +145,9 @@ together have at most 16 MB.
 
 ## Monitor
 
-`devkit monitor` and `devkit run` print logs and output line by line, until
-Ctrl-C or the end of the program. In a terminal, each line that is typed goes to
+`devkit monitor` and `devkit run --headless` print logs and output line by line,
+until Ctrl-C or the end of the program. Without `--headless`, `devkit run` opens the
+[cockpit](cockpit.md), where there is one. In a terminal, each line that is typed goes to
 the standard input of the program. Commands are sent with `devkit cmd`, from
 another terminal.
 
@@ -193,9 +194,9 @@ the port: it ends once those that use it are closed.
 |---|---|
 | showing the program, one command | everything |
 | a script, or several commands with one `devkit cmd` | see everything, but get an error if they send something |
-| `devkit flash`, and the writing of `devkit run` | wait for the program, and get an error if they send something |
+| `devkit flash`, the writing of `devkit run`, and a [reset](cockpit.md#reset) of the board | wait for the program, and get an error if they send something |
 
-While a tool writes to the flash, the process closes the port if the tool uses it
+While a tool writes to the flash or resets the board, the process closes the port if the tool uses it
 or if it is the USB of the chip itself, and otherwise leaves it open. It opens it
 again after that, or if the tool is killed, but only if somebody shows the program
 or sends it something, and an open monitor goes on with the new program and its

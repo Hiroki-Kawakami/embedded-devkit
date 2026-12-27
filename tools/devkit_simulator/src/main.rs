@@ -5,7 +5,6 @@
  * The simulator without a window. See docs/simulator.md.
  */
 
-use std::fs::{File, OpenOptions, TryLockError};
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -30,7 +29,8 @@ use devkit_simulator::session::{Session, State};
 const USAGE: &str = "\
 usage: devkit-simulator [options] <file>
 
-  --flash PATH       keep the contents of the flash in this file
+  --flash PATH       have the contents of the flash from this file, and save
+                     them there at each reset and end of the program
   --socket PATH      a Unix socket to make, for `devkit monitor` and others
   --attached         start the program once a client of the socket asks for it,
                      print nothing, and stop once the last client is gone
@@ -96,17 +96,6 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     Ok(options)
 }
 
-/// Locked until the process ends.
-fn open_flash(path: &PathBuf) -> Result<File, String> {
-    let error = |e: std::io::Error| format!("{}: {e}", path.display());
-    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).map_err(error)?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(format!("{}: another simulator uses it", path.display())),
-        Err(TryLockError::Error(e)) => Err(error(e)),
-    }
-}
-
 /// Prints on stdout, and tells the hub if there is one.
 fn output(elf: &[u8], hub: Option<Arc<Hub>>, prints: bool) -> Result<Output, String> {
     let stdout = std::io::stdout();
@@ -169,12 +158,12 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     let file = std::fs::read(&options.file).map_err(|e| error(e.to_string()))?;
     let read = |path| std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", PathBuf::from(path).display()));
     let script = options.script.as_ref().map(|path| Ok::<_, String>((path, read(path)?))).transpose()?;
-    let flash = options.flash.as_ref().map(open_flash).transpose()?;
     let skip_idle = options.skip_idle || script.is_some();
     let elf = Image::parse(&file).map_err(error)?.elf;
     let socket = options.socket.as_deref().map(Socket::listen).transpose()?;
     let hub = socket.is_some().then(|| Hub::new("the simulator", options.attached));
-    let session = Session::new(output(&elf, hub.clone(), !options.attached).map_err(error)?, flash, skip_idle)?;
+    let output = output(&elf, hub.clone(), !options.attached).map_err(error)?;
+    let session = Session::new(output, options.flash.clone(), skip_idle)?;
     let _gdb = match options.gdb {
         Some(port) => {
             let gdb = Gdb::listen(port, session.clone())?;

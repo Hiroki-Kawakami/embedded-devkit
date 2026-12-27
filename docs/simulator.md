@@ -19,7 +19,7 @@ targets = {
 
 ```sh
 devkit run sim
-devkit run sim -- --timeout 10
+devkit run sim --headless -- --timeout 10
 ```
 
 The kernel, the interrupts and the drivers above the devices run as they do on a
@@ -96,7 +96,12 @@ or the size of the flash changes, which erases all of it. A reset leaves the fla
 as it is.
 
 `devkit run` keeps the contents in `target/devkit/<target>/flash.bin`. Deleting the
-file erases the flash. Only one simulator at a time can use it.
+file erases the flash. A simulator reads the file once, as it starts, and goes on
+with its own contents from then on. It replaces the file as a whole at each reset
+and end of the program, if they have changed. All simulators of a target use the
+same file without knowing of each other, so what the last one saved is what stays.
+`-- --flash other.bin` gives one a file of its own. A simulator that is killed
+saves nothing.
 
 ## Options
 
@@ -105,7 +110,7 @@ The runner passes on what follows `--`, and sets `--flash`, `--socket` and
 
 | option | |
 |---|---|
-| `--flash PATH` | keeps the contents of the flash in this file; without it, the flash is erased at first |
+| `--flash PATH` | has the contents of the flash [from this file](#start), and saves them there; without it, the flash is erased at first |
 | `--script PATH` | carries out the [commands](#commands) in this file, and stops; implies `--skip-idle` |
 | `--socket PATH` | makes a Unix socket there, over which it [shares the program](#sharing-the-program) |
 | `--attached` | starts the program once a client of the socket asks for it, prints nothing, and stops once the last client is gone |
@@ -192,6 +197,13 @@ devkit cmd sim "tap 360 400" "capture > list.jpg"
 devkit script sim list.txt
 devkit monitor sim
 ```
+
+Several simulators of a target can run at once. These commands then need
+`--instance` with the id of one, which its window has in its title, and which an
+error about several of them lists.
+
+A `reset` does not wait for the command of another process, which fails if the
+program has not answered it yet.
 
 Nothing is reset: a script goes on from where the program is, unless its first
 line is `reset`. `devkit-simulator --socket PATH app.sim` prints what the program

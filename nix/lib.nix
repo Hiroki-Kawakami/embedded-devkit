@@ -25,8 +25,8 @@ rec {
 
   # `archs`, if given, limits the toolchains to those of the SoCs' archs that
   # the project builds for. `resources` adds the tool that makes the resources
-  # of crates.
-  mkShell = { system, socs, archs ? null, resources ? false, packages ? [ ], shellHook ? "" }:
+  # of crates. `cockpit` adds the window of a program where there is one, on macOS.
+  mkShell = { system, socs, archs ? null, resources ? false, cockpit ? true, packages ? [ ], shellHook ? "" }:
     let
       pkgs = import nixpkgs { inherit system; };
       lib = pkgs.lib;
@@ -58,6 +58,7 @@ rec {
       console = import ./console.nix { inherit pkgs; };
       # By path rather than on PATH, as some have the same name: several OpenOCDs.
       hostTools = {
+        "devkit-cockpit" = "${import ./cockpit.nix { inherit pkgs; }}/bin/devkit-cockpit";
         "devkit-console-python" = "${console}/lib/libdevkit_console${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
         "devkit-console-serial" = "${console}/bin/devkit-console-serial";
         "devkit-resgen" ="${import ./resgen.nix { inherit pkgs; }}/bin/devkit-resgen";
@@ -68,7 +69,8 @@ rec {
         "picotool" = "${pkgs.picotool}/bin/picotool";
       };
       toolNames = lib.unique ([ "devkit-console-python" "devkit-console-serial" "llvm-symbolizer" ]
-        ++ lib.concatMap (s: (socInfo s).tools) socs ++ lib.optional resources "devkit-resgen");
+        ++ lib.concatMap (s: (socInfo s).tools) socs ++ lib.optional resources "devkit-resgen"
+        ++ lib.optional (cockpit && pkgs.stdenv.hostPlatform.isDarwin) "devkit-cockpit");
       tools = (pkgs.formats.toml { }).generate "devkit-host-tools.toml"
         (lib.genAttrs toolNames (t: hostTools.${t} or (throw "host tool `${t}` is not known")));
     in

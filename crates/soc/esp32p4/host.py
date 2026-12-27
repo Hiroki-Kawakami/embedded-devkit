@@ -1,6 +1,6 @@
 # Flashing and running on the ESP32-P4, over its USB Serial/JTAG (esptool).
 from devkit_cli.error import Error
-from devkit_cli.host import espressif, flasher, runner
+from devkit_cli.host import espressif, flasher, resetter, runner
 from devkit_cli.host.espressif import PORT_VARIABLE, write_release
 from devkit_cli.host.loading import loaded
 from devkit_cli.image import Elf
@@ -37,3 +37,8 @@ def run_usb(build, port):
 @flasher("usb", selects_by="path")
 def flash_usb(build, port):
     espressif.flash(build, chip(build.resolved), port)
+
+
+@resetter("usb", selects_by="path")
+def reset_usb(build, port):
+    espressif.reset(chip(build.resolved), port)

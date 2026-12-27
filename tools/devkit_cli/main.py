@@ -5,11 +5,11 @@ import sys
 import time
 from pathlib import Path
 
-from . import devices, monitor, rustproject, summary, terminal, test
+from . import cockpit, devices, monitor, rustproject, summary, terminal, test
 from .args import arg, command, overview, parse
 from .context import Target
 from .error import Error
-from .host import check_options
+from .host import Build, check_options
 from .index import Index
 from .project import NoProject, Project
 from .terminal import out, say, style
@@ -27,6 +27,7 @@ PORT = arg("--port", metavar="D", help="the device for the console and to write 
 CONSOLE_PORT = arg("--console-port", metavar="D", help="that for the console only")
 FLASH_PORT = arg("--flash-port", metavar="D", help="that to write to flash through only")
 DEBUGGER = arg("--debugger", metavar="D", help="the debugger, for a runner that goes through one")
+INSTANCE = arg("--instance", metavar="ID", type=int, help="the simulator, if several run")
 SHOWN = [arg("--level", metavar="LEVEL", choices=monitor.LEVELS,
              help=f"show only logs that are at least as severe: {', '.join(monitor.LEVELS)}"),
          arg("--module", metavar="TEXT", default="", help="show only logs of modules that have this in their name"),
@@ -83,6 +84,15 @@ def choose_runner(args, target, host, functions):
     return name
 
 
+def choose_viewer(args, target, build, reset):
+    """For `run`: the window where there is one."""
+    if args.script:
+        return monitor.Script(build.elf, args.script, **shown(args))
+    if args.headless or not cockpit.is_there():
+        return monitor.Monitor(build.elf, **shown(args))
+    return cockpit.Cockpit(build.elf, target, profile(args), reset, **shown(args))
+
+
 def build_target(args, target, host):
     with target.lock():
         began, images = time.monotonic(), target.image_dir / profile(args)
@@ -106,11 +116,12 @@ def build(args):
 
 
 @command(PROJECT, "run", TARGET, RUNNER, PORT, CONSOLE_PORT, FLASH_PORT, DEBUGGER,
+         arg("--headless", action="store_true", help="show it in the terminal, as `monitor` does"),
          arg("--script", metavar="FILE", help="carry out the commands in the file, and end"), *SHOWN,
          DEBUG, VERBOSE, rest="args")
 def run(args):
     """build, then start it with a runner of the soc, which may take arguments,
-    and show it as `monitor` does, or carry out a script and end"""
+    and show it in a window, or carry out a script and end"""
     if args.script and not Path(args.script).is_file():
         raise Error(f"there is no script {args.script}")
     target, host = named_target(args)
@@ -119,7 +130,8 @@ def run(args):
     runner = choose_runner(args, target, host, host.runners)
     connection = (host.console if needs_console else host.connection)(target, selected)
     made = build_target(args, target, host)
-    return host.run(runner, made, connection, selected.debugger, args.rest, args.script, shown(args))
+    viewer = choose_viewer(args, target, made, host.reset(runner, made, connection, selected.debugger))
+    return host.run(runner, made, connection, selected.debugger, args.rest, viewer)
 
 
 @command(PROJECT, "flash", TARGET, RUNNER, PORT, FLASH_PORT, DEBUGGER, DEBUG, VERBOSE)
@@ -137,17 +149,41 @@ def running(project, name, profile, args):
     """The connection to the program that runs, and its ELF."""
     target = Target(project, project.target(name))
     host = target.host
-    return host.console(target, host.select(target, args.port, args.console_port)), target.elf(profile)
+    selected = host.select(target, args.port, args.console_port)
+    return host.console(target, selected, args.instance), target.elf(profile)
 
 
-@command(PROGRAM, "monitor", TARGET, PORT, CONSOLE_PORT, *SHOWN, DEBUG)
+@command(PROGRAM, "cockpit", TARGET, RUNNER, PORT, CONSOLE_PORT, FLASH_PORT, DEBUGGER, *SHOWN, DEBUG, rest="args")
+def open_cockpit(args):
+    """show it in a window: the one that runs on the board, or the last build in
+    a simulator that this starts, which gets the args. The runner, the debugger
+    and the port to write through are for resets"""
+    target, host = named_target(args)
+    selected = host.select(target, args.port, args.console_port, args.flash_port, args.debugger)
+    runner = choose_runner(args, target, host, host.resetters)
+    if runner not in host.resetters and (args.flash_port or args.debugger):
+        raise Error(f"runner `{runner}` cannot reset the board")
+    connection = host.console(target, selected)
+    elf = target.elf(profile(args))
+    build = Build(target.resolved, {target.resolved.app: elf}, (), target.image_dir / profile(args), target.dir)
+    reset = host.reset(runner, build, connection, selected.debugger)
+    viewer = cockpit.Cockpit(elf, target, profile(args), reset, **shown(args))
+    if target.resolved.console != "socket":
+        if args.rest:
+            raise Error("only a simulator takes arguments")
+        return monitor.show(connection, viewer)
+    return host.run(runner, build, connection, None, args.rest, viewer)
+
+
+@command(PROGRAM, "monitor", TARGET, PORT, CONSOLE_PORT, INSTANCE, *SHOWN, DEBUG)
 def show(args):
     """show its logs and output, and send it the lines that are typed"""
     connection, elf = running(Project.find(args.dir), args.target, profile(args), args)
     return monitor.show(connection, monitor.Monitor(elf, **shown(args)))
 
 
-@command(PROGRAM, "script", TARGET, arg("file", metavar="FILE"), PORT, CONSOLE_PORT, DEBUG)
+@command(PROGRAM, "script", TARGET, arg("file", metavar="FILE"), PORT, CONSOLE_PORT, INSTANCE,
+         DEBUG)
 def script(args):
     """carry out the commands in a file"""
     connection, elf = running(Project.find(args.dir), args.target, profile(args), args)
@@ -161,7 +197,7 @@ def target_first(project, names):
 
 @command(PROGRAM, "cmd", arg("lines", nargs="+", metavar=("[target] LINE", "LINE"),
                         help="what to carry out, after the target if it is not the default"), PORT, CONSOLE_PORT,
-         DEBUG)
+         INSTANCE, DEBUG)
 def cmd(args):
     """carry out commands, each of them quoted"""
     project = Project.find(args.dir)

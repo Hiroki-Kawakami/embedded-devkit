@@ -116,7 +116,7 @@ mod tests {
         assert_eq!(
             print(false),
             "rom\r\nname? \n--- 2 logs were dropped, as they came too fast\ntext\n\
-             --- the program started again\n--- the flash is being written\n--- the port is gone; waiting for it\n"
+             --- the program started again\n--- another tool writes the flash or resets the board\n--- the port is gone; waiting for it\n"
         );
         assert!(print(true).ends_with("\x1b[2m--- the port is gone; waiting for it\x1b[0m\n"));
     }

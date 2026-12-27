@@ -6,7 +6,7 @@
  * boards, whose registers their drivers have.
  */
 
-use std::fs::File;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::part::{Part, Slot};
@@ -40,7 +40,7 @@ pub struct Devices {
 }
 
 impl Devices {
-    pub fn new(output: Output, flash: Option<File>) -> Result<Self, String> {
+    pub fn new(output: Output, flash: Option<PathBuf>) -> Result<Self, String> {
         let console = Arc::new(Console::new(output));
         let flash = Arc::new(Flash::new(flash));
         let display = Arc::new(Display::default());

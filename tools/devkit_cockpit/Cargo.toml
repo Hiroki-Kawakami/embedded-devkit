@@ -1,0 +1,19 @@
+[package]
+name = "devkit-cockpit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+devkit-console-protocol = { path = "../devkit_console/protocol" }
+lorius = { git = "https://github.com/Hiroki-Kawakami/Lorius", rev = "19e66c08037ff7b3747218fa08e060c19610ea28" }
+
+[dev-dependencies]
+lorius = { git = "https://github.com/Hiroki-Kawakami/Lorius", rev = "19e66c08037ff7b3747218fa08e060c19610ea28", features = ["automation"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+debug = "line-tables-only"
+codegen-units = 1

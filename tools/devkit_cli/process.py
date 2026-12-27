@@ -75,13 +75,17 @@ def paused(args, mark):
         end()
 
 
-def tool(name, how="add a soc that needs it to the socs of mkShell"):
-    """The path of the host tool `name` of the devShell. `how` is what adds it
-    there."""
+def tools():
+    """The path of each host tool of the devShell, by its name."""
     path = os.environ.get("DEVKIT_HOST_TOOLS")
     if not path:
         raise Error("DEVKIT_HOST_TOOLS is not set; run inside the devShell")
-    tools = tomllib.loads(Path(path).read_text())
-    if name not in tools:
+    return tomllib.loads(Path(path).read_text())
+
+
+def tool(name, how="add a soc that needs it to the socs of mkShell"):
+    """The path of the host tool `name`. `how` is what adds it to the devShell."""
+    path = tools().get(name)
+    if path is None:
         raise Error(f"host tool `{name}` is not in this devShell; {how}")
-    return tools[name]
+    return path

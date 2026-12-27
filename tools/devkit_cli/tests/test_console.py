@@ -6,13 +6,16 @@ import io
 import os
 import socket
 import struct
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from devkit_cli import console, monitor, process, usb
+from devkit_cli import cockpit, console, monitor, process, usb
 from devkit_cli.console import Port, Wanted
 from devkit_cli.error import Error
 
@@ -103,9 +106,10 @@ class Hub:
 class Viewers(unittest.TestCase):
     def setUp(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
-        self.hub = Hub(self.dir / "s")
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.dir)}))
+        self.hub = Hub(console.socket_path(self.dir))
         self.addCleanup(self.hub.listener.close)
-        self.connection = console.Socket(self.dir / "s")
+        self.connection = console.Socket(self.dir)
         self.out = io.BytesIO()
         self.enterContext(mock.patch("sys.stdout", io.TextIOWrapper(self.out, write_through=True)))
         self.enterContext(mock.patch("sys.stdin", None))
@@ -211,9 +215,80 @@ class Viewers(unittest.TestCase):
         with self.assertRaisesRegex(Error, "/dev/a: other tools use it, which are of another version"):
             console.connect(port)
 
+    def test_the_window_is_there_before_the_program(self):
+        tool = self.dir / "cockpit"
+        tool.write_text(f'#!/bin/sh\necho "$@" > {self.dir}/args\necho ready\nexit 4\n')
+        tool.chmod(0o700)
+        target = SimpleNamespace(app_crate="app", name="t", resolved=SimpleNamespace(console="socket"))
+
+        def launch(port):
+            yield
+
+        with mock.patch.object(process, "tool", lambda name, how=None: tool):
+            window = cockpit.Cockpit("elf", target, "release", None, level="warn", output=False)
+            self.assertEqual(self.connection.run(launch, False, window), 4)
+            tool.write_text("#!/bin/sh\n")
+            with self.assertRaisesRegex(Error, "the cockpit did not start"):
+                self.connection.run(launch, False, window)
+        self.assertEqual((self.dir / "args").read_text(),
+                         f"--socket {console.socket_path(self.dir)} --elf elf --symbolizer {tool} "
+                         f"--title app (t, release) {os.getpid()} --level warn --no-output\n")
+        self.assertEqual([kind for kind, _ in self.hub.requests], [START])
+
+    def test_the_window_asks_for_resets(self):
+        tool = self.dir / "cockpit"
+        tool.write_text(f"#!/bin/sh\necho ready\nfor i in 1 2; do echo reset; read a; echo \"<$a>\" >> {self.dir}/said; done\n")
+        tool.chmod(0o700)
+        target = SimpleNamespace(app_crate="app", name="t", resolved=SimpleNamespace(console="usb"))
+        with mock.patch.object(process, "tool", lambda name, how=None: tool):
+            reset = mock.Mock(side_effect=[None, Error("it is\nbusy")])
+            self.assertEqual(monitor.show(self.connection, cockpit.Cockpit("elf", target, "release", reset)), 0)
+        self.assertEqual((self.dir / "said").read_text(), "<>\n<it is busy>\n")
+
     def test_no_simulator(self):
         with self.assertRaisesRegex(Error, "the simulator does not run"):
             monitor.command(console.Socket(self.dir / "none"), ["one"], self.dir / "elf")
+
+
+class Instances(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.dir)}))
+        self.own = console.socket_path("a")
+
+    def listen(self, path):
+        listener = self.enterContext(socket.socket(socket.AF_UNIX))
+        listener.bind(str(path))
+        listener.listen()
+
+    def other(self, id):
+        return self.own.with_name(self.own.name.replace(f"-{os.getpid()}.", f"-{id}."))
+
+    def test_one_is_chosen(self):
+        with self.assertRaisesRegex(Error, "the simulator does not run"):
+            console.Socket("a").path()
+        self.listen(self.own)
+        self.assertEqual(console.Socket("a").path(), self.own)
+        self.assertEqual(console.instances("b"), {})
+        parent = self.other(os.getppid())
+        self.listen(parent)
+        with self.assertRaisesRegex(Error, rf"(?s)with --instance:.*\n  {os.getppid()}\b"):
+            console.Socket("a").path()
+        self.assertEqual(console.Socket("a", os.getppid()).path(), parent)
+        with self.assertRaisesRegex(Error, "no instance 1 "):
+            console.Socket("a", 1).path()
+
+    def test_what_killed_ones_left_is_removed(self):
+        ended = subprocess.Popen([sys.executable, "-c", ""])
+        ended.wait()
+        left = self.other(ended.pid)
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(left))
+            listener.listen()
+            # The simulator goes on for other clients.
+            self.assertEqual(console.instances("a"), {ended.pid: left})
+        self.assertEqual(console.instances("a"), {})
+        self.assertFalse(left.exists())
 
 
 class Ports(unittest.TestCase):

@@ -71,6 +71,14 @@ impl Machine for Remote {
         }
     }
 
+    /// A program that hangs would not end the command before it.
+    fn execute_meanwhile(&self, call: &Call) -> Option<Result<Answer, String>> {
+        (call.name == "reset").then(|| {
+            self.session.reset();
+            Ok(Answer::default())
+        })
+    }
+
     fn begin_script(&self) {
         *self.script.lock().unwrap() = Some(Operator::new(&self.session));
     }

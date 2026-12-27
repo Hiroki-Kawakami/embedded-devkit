@@ -178,6 +178,8 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
   `#[code]`.
 - [Console](docs/console.md) — logs, input and commands over the serial port, and
   the monitor.
+- [Cockpit](docs/cockpit.md) — the window of a program on a board or in the
+  simulator.
 - [Simulator](docs/simulator.md) — running applications on the host, on a virtual
   SoC.
 - [Toolchain](docs/toolchain.md) — the pinned Rust nightly, custom targets and

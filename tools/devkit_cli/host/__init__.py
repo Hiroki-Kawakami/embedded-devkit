@@ -114,6 +114,17 @@ def flasher(name, selects_by=None):
     return mark
 
 
+def resetter(name, selects_by=None):
+    """Marks a function that resets the board of a `Build` that the runner `name`
+    started, whatever its program does. Without one, only the program can do it.
+    For `selects_by`, see `runner`."""
+    def mark(function):
+        function.resetter = name
+        function.selects_by = selects_by
+        return function
+    return mark
+
+
 def check_options(name, function, flash_port, debugger):
     """That the runner `name` uses what the options name. What the target keeps
     to may be for its other runners."""
@@ -126,7 +137,7 @@ def check_options(name, function, flash_port, debugger):
 
 
 def marked(module, kind):
-    """The functions marked with `kind`, "runner" or "flasher"."""
+    """The functions marked with `kind`, "runner", "flasher" or "resetter"."""
     return [f for f in vars(module).values() if callable(f) and hasattr(f, kind)]
 
 
@@ -138,6 +149,7 @@ class Host:
         self.modules = [images, *modules]
         self.runners = {f.runner: f for m in modules for f in marked(m, "runner")}
         self.flashers = {f.flasher: f for m in modules for f in marked(m, "flasher")}
+        self.resetters = {f.resetter: f for m in modules for f in marked(m, "resetter")}
 
     def find(self, name):
         return next((getattr(m, name) for m in reversed(self.modules) if hasattr(m, name)), None)
@@ -167,13 +179,15 @@ class Host:
         variable = os.environ.get(self.find("PORT_VARIABLE") or "")
         return devices.select(named, variable, devices.used(target.project, target.name))
 
-    def connection(self, target, selected):
+    def connection(self, target, selected, instance=None):
         """To the program of `target`, on the `selected` devices, or the only
-        board there is. A `Board` has None as `wanted` if that does not tell
+        board there is, or in the `instance` of the simulator. A `Board` has None as `wanted` if that does not tell
         where the console is."""
         resolved = target.resolved
         if resolved.console == "socket":
-            return consoles.Socket(consoles.socket_path(target.dir))
+            return consoles.Socket(target.dir, instance)
+        if instance is not None:
+            raise Error("only a simulator has instances")
         console, flash = selected.console, selected.flash
         option = "--flash-port" if console or resolved.console == "uart" else "--port"
         if resolved.console == "usb":
@@ -190,9 +204,9 @@ class Host:
         }.get(resolved.console)
         return consoles.Board(wanted, flash, resolved.usb_ids, option, resolved.console == "usb")
 
-    def console(self, target, selected):
+    def console(self, target, selected, instance=None):
         """The `connection`, for what needs the console."""
-        connection = self.connection(target, selected)
+        connection = self.connection(target, selected, instance)
         if isinstance(connection, consoles.Board) and connection.wanted is None:
             raise Error({
                 "none": "the target has no console",
@@ -295,20 +309,28 @@ class Host:
         if name not in self.flashers:
             raise Error(f"runner `{name}` cannot write to flash")
         function = self.flashers[name]
-        connection.flash(lambda port: function(build, **self.selection(function, build, connection, port, debugger)),
-                         function.selects_by == "path")
+        self.lend(function, build, connection, debugger)
 
-    def run(self, name, build, connection, debugger, args, script, shown):
-        """Starts `build` with the runner `name`, and shows what is `shown` of
-        it, or carries out `script` meanwhile. Returns the status."""
+    def lend(self, function, build, connection, debugger):
+        connection.lend(lambda port: function(build, **self.selection(function, build, connection, port, debugger)),
+                        function.selects_by == "path")
+
+    def reset(self, name, build, connection, debugger):
+        """What resets the board that the runner `name` started `build` on, or
+        None."""
+        function = self.resetters.get(name)
+        return function and (lambda: self.lend(function, build, connection, debugger))
+
+    def run(self, name, build, connection, debugger, args, viewer):
+        """Starts `build` with the runner `name`, and has the `viewer` show it.
+        Returns the status."""
         function = self.runners[name]
         if args and not function.takes_args:
             raise Error(f"runner `{name}` takes no arguments")
-        options = {"args": args, "scripted": script is not None} if function.takes_args else {}
+        options = {"args": args, "scripted": isinstance(viewer, monitor.Script)} if function.takes_args else {}
 
         def launch(port):
             return function(build, **self.selection(function, build, connection, port, debugger), **options)
-        viewer = monitor.Script(build.elf, script, **shown) if script else monitor.Monitor(build.elf, **shown)
         return connection.run(launch, function.selects_by == "path", viewer)
 
 

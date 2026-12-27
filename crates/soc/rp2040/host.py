@@ -2,7 +2,7 @@
 import struct
 
 from devkit_cli.error import Error
-from devkit_cli.host import Image, flasher, rp2, runner
+from devkit_cli.host import Image, flasher, resetter, rp2, runner
 from devkit_cli.openocd import OpenOcd
 
 BOOT_ROM_USB_ID = rp2.RP2040_BOOTSEL_USB_ID
@@ -77,3 +77,8 @@ def run_swd(build, debugger):
 @flasher("swd", selects_by="debugger")
 def flash_swd(build, debugger):
     rp2.flash_swd(build, CHIP, debugger)
+
+
+@resetter("swd", selects_by="debugger")
+def reset_swd(build, debugger):
+    rp2.reset_swd(CHIP, debugger)

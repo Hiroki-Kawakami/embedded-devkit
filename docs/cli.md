@@ -48,11 +48,12 @@ others](configuration.md#the-crates-of-a-project).
 | `targets` | list the targets |
 | `switch [target]` | make the target the one to use, and write `rust-project.json` for rust-analyzer |
 | `build [target] [--debug]` | build the application of the target, its other [programs](configuration.md#programs) and the [images](#images) for the flash |
-| `run [target] [--runner R] [devices] [--script FILE] [shown] [--debug] [-- args]` | build, then start it with a runner, which may take arguments, and show it as `monitor` does, or carry out a script and end |
+| `run [target] [--runner R] [devices] [--headless] [--script FILE] [shown] [--debug] [-- args]` | build, then start it with a runner, which may take arguments, and show it in a [window](cockpit.md), or carry out a script and end |
 | `flash [target] [--runner R] [devices] [--debug]` | build, then write it to flash without starting it |
-| `monitor [target] [devices] [shown] [--debug]` | show the logs and output of the program that runs, and send it the lines that are typed |
-| `script [target] FILE [devices] [--debug]` | have it carry out the commands in a file |
-| `cmd [target] LINE... [devices] [--debug]` | have it carry out commands, each of them quoted |
+| `cockpit [target] [--runner R] [devices] [shown] [--debug] [-- args]` | show it in a window: the one that runs on the board, or the last build in a simulator that this starts, which gets the args |
+| `monitor [target] [devices] [--instance ID] [shown] [--debug]` | show the logs and output of the program that runs, and send it the lines that are typed |
+| `script [target] FILE [devices] [--instance ID] [--debug]` | have it carry out the commands in a file |
+| `cmd [target] LINE... [devices] [--instance ID] [--debug]` | have it carry out commands, each of them quoted |
 | `devices` | list the [devices](#devices) that are connected |
 | `devices name NAME DEVICE`, `devices unname NAME` | give a device a name, for all projects, or remove it |
 | `use [target] [device] [devices]` | make the target keep to devices, or show those that it keeps to |
@@ -62,16 +63,19 @@ others](configuration.md#the-crates-of-a-project).
 | `clippy --tests [crate...] [-- args]` | check crates with their tests, for the host |
 
 `[devices]` are the options that name [devices](#devices), and `[shown]` those that
-choose [what is shown](console.md#monitor).
+choose [what is shown](console.md#monitor). `--instance` is for the simulator, if
+[several](simulator.md#sharing-the-program) run.
 `devkit <command> --help` describes the arguments, which can come in any order.
 
 Without a target, they use the switched target, else `default_target`, else the
 only one. `switch` without one takes `default_target`. If nothing is switched to,
 the first build writes `rust-project.json` for its target.
 
-`run` ends with the exit status of the program in the simulator, or of the script.
-On a board, the program goes on after either. `monitor`, `script` and `cmd` need
-the ELF file of the last build, and build nothing.
+`run` shows the program in the terminal, as `monitor` does, with `--headless` or if
+the devShell has no window. It then ends with the exit status of the program in
+the simulator, and with `--script` with that of the script. On a board, the program
+goes on after either. `cockpit`, `monitor`, `script` and `cmd` need the ELF file of
+the last build, and build nothing.
 
 Builds are for release, unless `--debug`: with debug assertions and overflow
 checks, and without optimization, except in crates that set their own
@@ -103,8 +107,8 @@ gave it:
 |---|---|
 | `--port` | what has the console, and what to write to the flash through |
 | `--console-port` | only the former; not for `flash` |
-| `--flash-port` | only the latter; for `run`, `flash` and `use` |
-| `--debugger` | the debugger, for a runner that goes through one, such as `swd`; for `run`, `flash` and `use` |
+| `--flash-port` | only the latter; for `run`, `flash`, `cockpit` and `use` |
+| `--debugger` | the debugger, for a runner that goes through one, such as `swd`; for `run`, `flash`, `cockpit` and `use` |
 
 For each of the three uses, it is the device of the option, `--port` after the
 others, else that of the environment variable of the SoC's tools, if they have
@@ -203,7 +207,7 @@ able to.
 by their names and marks:
 
 ```python
-from devkit_cli.host import Image, flasher, runner
+from devkit_cli.host import Image, flasher, resetter, runner
 
 def bootloader_image(scope, builder, partition):
     elf = builder.program(partition["program"])
@@ -222,6 +226,10 @@ def run_usb(build, port):
 def flash_usb(build, port):
     for content in build.contents:
         ...  # build.file(content) to content.offset
+
+@resetter("usb", selects_by="path")
+def reset_usb(build, port):
+    ...  # start what the flash has, whatever the program does
 ```
 
 | | |
@@ -244,7 +252,10 @@ used with `flash`. One marked with `takes_args=True` gets what followed `--` as
 `args`, which is an error for the others, and `scripted`, whether a script
 follows.
 
-A runner or flasher is marked with what it selects the board by, and gets that:
+The [cockpit](cockpit.md#reset) resets the board with the `@resetter` of the name of
+the runner. Without one, it gives the program the `reset` command.
+
+A runner, flasher or resetter is marked with what it selects the board by, and gets that:
 
 | `selects_by` | argument | |
 |---|---|---|
@@ -262,8 +273,8 @@ A board can have a `host.py` too, for what [`host`](configuration.md#the-host)
 in its `devkit.ncl` cannot express, and so can a project, next to its
 `devkit.ncl`. They come in this order: the types of partitions that every target
 has, in `devkit_cli/host/images.py`, the SoC, the boards, each after the one it
-`extends`, and the project. A function of the same name, or a runner or flasher
-with the same mark, takes the place of the earlier one. The last runner that is
+`extends`, and the project. A function of the same name, or a runner, flasher
+or resetter with the same mark, takes the place of the earlier one. The last runner that is
 marked as the default is it.
 
 What is built does not change any more. `build` has:

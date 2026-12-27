@@ -94,14 +94,18 @@ def flash(build, chip, port):
     write_flash(build, chip, port, build.contents, "--after", "no-reset")
 
 
+def reset(chip, port):
+    # Any command of esptool resets the chip at its end.
+    esptool(chip, port, "chip-id", shows_progress=False)
+
+
 def run(build, chip, port):
     programs = loaded(build)
     if not programs:
         flash(build, chip, port)
         yield
-        # Resets the chip at its end.
         with task("Starting", "Started", "the program"):
-            esptool(chip, port, "chip-id", shows_progress=False)
+            reset(chip, port)
         return
     write_flash(build, chip, port, not_loaded(build, programs), "--after", "no-reset")
     bootloader = Elf(build.programs[BOOTLOADER])

@@ -7,7 +7,7 @@
  */
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use devkit_console_protocol::decoder::Level;
@@ -90,17 +90,24 @@ impl Line {
 }
 
 #[pyclass]
-struct Client(client::Client);
+struct Client(client::Client, PathBuf);
 
 #[pymethods]
 impl Client {
     /// Raises an OSError if nobody listens at `path`.
     #[new]
     fn new(py: Python, path: PathBuf) -> PyResult<Self> {
-        py.detach(|| client::Client::connect(&path)).map(Self).map_err(|e| match e.kind() {
+        let client = py.detach(|| client::Client::connect(&path)).map_err(|e| match e.kind() {
             io::ErrorKind::InvalidData => error(e),
             _ => e.into(),
-        })
+        })?;
+        Ok(Self(client, path))
+    }
+
+    /// Where it is connected to, for another client.
+    #[getter]
+    fn path(&self) -> &Path {
+        &self.1
     }
 
     /// The next event, or None if there is none within `timeout` seconds. Waits

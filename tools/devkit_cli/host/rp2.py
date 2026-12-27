@@ -168,6 +168,10 @@ def flash_swd(build, chip, debugger):
         openocd(debugger, chip, "reset halt", *swd_write(build, build.contents))
 
 
+def reset_swd(chip, debugger):
+    openocd(debugger, chip, "reset halt", *watchdog_reset(chip, 0))
+
+
 def run_swd(build, chip, debugger):
     if programs := loaded(build):
         write = swd_write(build, not_loaded(build, programs))

@@ -38,13 +38,19 @@ pub trait Machine: Send + Sync {
     /// Without a name, there is nothing to do.
     fn execute(&self, call: &Call) -> Result<Answer, String>;
 
+    /// Carries out a command while `execute` runs that of another client, on the
+    /// thread of its own client. `None` if it has to wait for that.
+    fn execute_meanwhile(&self, _call: &Call) -> Option<Result<Answer, String>> {
+        None
+    }
+
     /// Several commands follow, up to `end_script`, which comes on the thread
     /// of `execute`.
     fn begin_script(&self) {}
 
     fn end_script(&self) {}
 
-    /// Somebody else writes to the flash until `end_flash`, and with `close`
+    /// Somebody else writes to the flash or resets the board until `end_flash`, and with `close`
     /// uses the port for it.
     fn begin_flash(&self, close: bool) -> Result<(), String>;
 
@@ -140,6 +146,8 @@ struct State {
     owner: Option<(u64, Lock)>,
     waiting: VecDeque<Waiting>,
     jobs: VecDeque<Job>,
+    /// The client whose command runs.
+    running: Option<u64>,
     is_closing: bool,
 }
 
@@ -164,6 +172,7 @@ impl Hub {
                 owner: None,
                 waiting: VecDeque::new(),
                 jobs: VecDeque::new(),
+                running: None,
                 is_closing: false,
             }),
             changed: Condvar::new(),
@@ -234,10 +243,16 @@ impl Hub {
     fn work(&self, machine: &dyn Machine) {
         loop {
             let state = self.state.lock().unwrap();
-            let job = self.changed.wait_while(state, |s| s.jobs.is_empty()).unwrap().jobs.pop_front();
+            let mut state = self.changed.wait_while(state, |s| s.jobs.is_empty()).unwrap();
+            let job = state.jobs.pop_front();
+            if let Some(Job::Command { client, .. }) = &job {
+                state.running = Some(*client);
+            }
+            drop(state);
             match job {
                 Some(Job::Command { client, id, call }) => {
                     let result = machine.execute(&call);
+                    self.state.lock().unwrap().running = None;
                     self.answer(client, id, result);
                 }
                 Some(Job::EndScript) => machine.end_script(),
@@ -329,6 +344,15 @@ impl Hub {
             }
             Request::Command { id, call } => match busy(&state, client) {
                 Ok(()) => {
+                    // After those that the client gave before.
+                    let is_own = |job: &Job| matches!(job, Job::Command { client: c, .. } if *c == client);
+                    if !state.jobs.iter().any(is_own) && state.running.is_some_and(|running| running != client) {
+                        drop(state);
+                        if let Some(result) = machine.execute_meanwhile(&call) {
+                            return self.answer(client, id, result);
+                        }
+                        state = self.state.lock().unwrap();
+                    }
                     state.jobs.push_back(Job::Command { client, id, call });
                     self.changed.notify_all();
                 }
@@ -418,7 +442,7 @@ fn busy(state: &State, client: u64) -> Result<(), String> {
     match state.owner {
         Some((owner, lock)) if owner != client => Err(match lock {
             Lock::Script => "another process runs a script",
-            Lock::Flash { .. } => "another process writes to the flash",
+            Lock::Flash { .. } => "another process writes to the flash or resets the board",
         }
         .into()),
         _ => Ok(()),
@@ -493,10 +517,21 @@ mod tests {
             self.add(call.to_string());
             match &call.name[..] {
                 "bad" => Err("it is bad".into()),
+                "hang" => {
+                    self.wait_for("reset at once");
+                    Err("it was reset".into())
+                }
                 "long" => Ok(Answer { text: String::new(), data: vec![1; MAX_ANSWER] }),
                 "longer" => Ok(Answer { text: "x".into(), data: vec![1; MAX_ANSWER] }),
                 _ => Ok(call.to_string().to_uppercase().into()),
             }
+        }
+
+        fn execute_meanwhile(&self, call: &Call) -> Option<Result<Answer, String>> {
+            (call.name == "reset").then(|| {
+                self.add("reset at once");
+                Ok("AT ONCE".to_string().into())
+            })
         }
 
         fn begin_script(&self) {
@@ -535,7 +570,7 @@ mod tests {
     }
 
     const LOCKED: &str = "another process runs a script";
-    const FLASHING: &str = "another process writes to the flash";
+    const FLASHING: &str = "another process writes to the flash or resets the board";
 
     #[test]
     fn everybody_sees_the_same_and_commands_are_answered() {
@@ -569,6 +604,25 @@ mod tests {
         notes.wait_for("input 2");
         drop((a, b));
         assert!(!hub.is_closing());
+    }
+
+    #[test]
+    fn some_commands_do_not_wait_for_those_of_others() {
+        let (_hub, notes, path, _socket) = start(false);
+        let [mut a, mut b] = [(); 2].map(|()| Remote::connect(&path).unwrap());
+        assert_eq!(b.command(call("reset")), Ok("RESET".to_string().into()));
+        let hang = a.start_command(call("hang")).unwrap();
+        notes.wait_for("hang");
+        // That of the same client waits for its turn, and so does what is no reset.
+        let own = a.start_command(call("reset")).unwrap();
+        let other = b.start_command(call("x")).unwrap();
+        assert_eq!(b.answer_timeout(other, Duration::from_millis(20)).unwrap(), None);
+        let mut c = Remote::connect(&path).unwrap();
+        assert_eq!(c.command(call("reset")), Ok("AT ONCE".to_string().into()));
+        let long = Duration::from_secs(5);
+        assert_eq!(a.answer_timeout(hang, long).unwrap(), Some(Err("it was reset".into())));
+        assert_eq!(a.answer_timeout(own, long).unwrap(), Some(Ok("RESET".to_string().into())));
+        assert_eq!(b.answer_timeout(other, long).unwrap(), Some(Ok("X".to_string().into())));
     }
 
     #[test]

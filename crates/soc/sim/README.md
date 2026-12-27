@@ -59,5 +59,5 @@ memory fails as `Error::Bus`.
 ## Runner
 
 `simulator`, the only one, starts the simulator and passes on its
-[options](../../../docs/simulator.md#options). `devkit run` ends with the exit status
-of the program.
+[options](../../../docs/simulator.md#options). `devkit run --headless` ends with the
+exit status of the program.

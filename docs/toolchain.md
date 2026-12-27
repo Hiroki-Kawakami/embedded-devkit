@@ -10,8 +10,9 @@ socs -> nix/platforms.nix: the archs and host tools of each SoC -> the triple, t
 It only has the toolchains and host tools that these need: a project that only
 builds the RP2350 for its Cortex-M33 can leave out the RISC-V target with
 `archs = [ "armv8m" ]`. `resources = true` adds the tool that makes
-[resources](resources.md). `nix/platforms.nix` is for the devShell and the pinning
-of the nightly; the
+[resources](resources.md). On macOS, the devShell has the [window of a
+program](cockpit.md), unless it has `cockpit = false`, such as for CI.
+`nix/platforms.nix` is for the devShell and the pinning of the nightly; the
 [`devkit.ncl` files](configuration.md) say the same for builds. The devShell of
 embedded-devkit itself is that of all SoCs. It has Nickel, and sets:
 

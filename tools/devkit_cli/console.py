@@ -6,6 +6,7 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import os
+import socket
 import subprocess
 import time
 from dataclasses import dataclass
@@ -130,10 +131,10 @@ def connect(port, idle=False):
     """A client of the process that shares the port. With `idle`, one that has to
     be started does not open it yet."""
     end = time.monotonic() + CONNECT_SECONDS
-    socket = port.socket or share(port, idle)
+    path = port.socket or share(port, idle)
     while True:
         try:
-            return module().Client(socket)
+            return module().Client(path)
         except module().ConsoleError:
             raise Error(f"{port.path}: other tools use it, which are of another version; close them first")
         except OSError:
@@ -141,7 +142,7 @@ def connect(port, idle=False):
             if time.monotonic() >= end:
                 raise Error(f"{port.path}: the process that shares it does not answer")
         time.sleep(CONNECT_INTERVAL)
-        socket = share(port, idle)
+        path = share(port, idle)
 
 
 @contextlib.contextmanager
@@ -158,17 +159,60 @@ def lent(wanted, shared):
         yield port.path
 
 
-def socket_path(target_dir):
-    """Of the simulator of a target. In a directory of the user's own as those of
-    the serial ports, as paths of sockets are limited in length."""
+def socket_dir():
+    """Of the user's own, as those of the serial ports, since paths of sockets are
+    limited in length."""
     base = os.environ.get("XDG_RUNTIME_DIR")
     dir = Path(base) / "devkit" if base else Path(f"/tmp/devkit-{os.getuid()}")
     dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     found = dir.lstat()
     if found.st_uid != os.getuid() or found.st_mode & 0o077:
         raise Error(f"{dir} is not a directory that only the user can use")
-    name = hashlib.sha256(str(Path(target_dir).resolve()).encode()).hexdigest()[:16]
-    return dir / f"sim-{name}.sock"
+    return dir
+
+
+def socket_prefix(target_dir):
+    return f"sim-{hashlib.sha256(str(Path(target_dir).resolve()).encode()).hexdigest()[:16]}-"
+
+
+def socket_path(target_dir):
+    """Of the simulator of a target that this process starts, whose instance is
+    the id of this process."""
+    return socket_dir() / f"{socket_prefix(target_dir)}{os.getpid()}.sock"
+
+
+def is_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def listens(path):
+    with socket.socket(socket.AF_UNIX) as probe:
+        try:
+            probe.connect(str(path))
+        except OSError:
+            return False
+    return True
+
+
+def instances(target_dir):
+    """The sockets of the simulators of a target that run, by their instances.
+    Removes those that killed ones left."""
+    found = {}
+    for path in socket_dir().glob(f"{socket_prefix(target_dir)}*.sock"):
+        id = int(path.stem.rpartition("-")[2])
+        # Only tried without its process, as a simulator that just started ends
+        # after a client that leaves.
+        if is_alive(id) or listens(path):
+            found[id] = path
+        else:
+            path.unlink(missing_ok=True)
+    return dict(sorted(found.items()))
 
 
 class Board:
@@ -215,10 +259,10 @@ class Board:
             yield port
 
     @errors()
-    def flash(self, write, uses_port):
-        """Calls `write` with the port."""
+    def lend(self, tool, uses_port):
+        """Calls `tool` with the port."""
         with self.lent(uses_port) as port:
-            write(port)
+            tool(port)
 
     @errors()
     def run(self, launch, uses_port, viewer):
@@ -246,14 +290,29 @@ class Board:
 
 
 class Socket:
-    """To the program in the simulator, which shares it itself."""
+    """To the program in a simulator of the target in `dir`, which shares it
+    itself: the one that `run` starts, or else `instance`, or the only one."""
 
-    def __init__(self, path):
-        self.path = path
+    def __init__(self, dir, instance=None):
+        self.dir = dir
+        self.instance = instance
 
-    def connect(self):
+    def path(self):
+        found = instances(self.dir)
+        if self.instance is not None:
+            if self.instance not in found:
+                raise Error(f"there is no instance {self.instance} of the simulator")
+            return found[self.instance]
+        if len(found) > 1:
+            names = "".join(f"\n  {id}" for id in found)
+            raise Error(f"several simulators run; choose one with --instance:{names}")
+        if not found:
+            raise Error("the simulator does not run")
+        return next(iter(found.values()))
+
+    def connect(self, path=None):
         try:
-            return module().Client(self.path)
+            return module().Client(path or self.path())
         except OSError:
             raise Error("the simulator does not run")
 
@@ -264,7 +323,7 @@ class Socket:
         with contextlib.closing(launch(None)) as steps:
             next(steps)
             # Closed before the steps, which end after the last client.
-            with contextlib.closing(self.connect()) as client:
+            with contextlib.closing(self.connect(socket_path(self.dir))) as client:
                 viewer.listen(client, waits=True)
                 client.start()
                 return viewer.show(client)

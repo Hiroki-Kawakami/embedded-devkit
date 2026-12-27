@@ -1,7 +1,7 @@
 # Flashing and running on the RP2350, over SWD (OpenOCD) or USB (picotool).
 import struct
 
-from devkit_cli.host import Image, flasher, rp2, runner
+from devkit_cli.host import Image, flasher, resetter, rp2, runner
 from devkit_cli.openocd import OpenOcd
 
 BOOT_ROM_USB_ID = rp2.RP2350_BOOTSEL_USB_ID
@@ -144,3 +144,8 @@ def run_swd(build, debugger):
 @flasher("swd", selects_by="debugger")
 def flash_swd(build, debugger):
     rp2.flash_swd(build, chip(build), debugger)
+
+
+@resetter("swd", selects_by="debugger")
+def reset_swd(build, debugger):
+    rp2.reset_swd(chip(build), debugger)

@@ -12,7 +12,7 @@ from unittest import mock
 from devkit_cli import console, devices, usb
 from devkit_cli.console import Wanted
 from devkit_cli.error import Error
-from devkit_cli.host import Host, check_options, flasher, runner
+from devkit_cli.host import Host, check_options, flasher, resetter, runner
 from devkit_cli.target import Debugger, resolve_host
 
 
@@ -54,6 +54,18 @@ class Layers(unittest.TestCase):
         self.assertEqual(host.runners["usb"]("b", "p"), ["soc", "b", "p"])
         self.assertEqual((host.find("write_release"), host.find("bootloader_image")), ("board", "soc"))
         self.assertIsNone(host.find("make_images"))
+
+    def test_resets_are_those_of_the_runner(self):
+        @resetter("usb", selects_by="path")
+        def reset_usb(build, port):
+            done.append((build, port))
+
+        done = []
+        host = Host([module(reset_usb)])
+        connection = SimpleNamespace(lend=lambda tool, uses_port: tool("p" if uses_port else None))
+        host.reset("usb", "b", connection, None)()
+        self.assertEqual(done, [("b", "p")])
+        self.assertIsNone(host.reset("swd", "b", connection, None))
 
     def test_the_last_default_counts(self):
         @runner("usb")
@@ -100,7 +112,7 @@ class Connections(unittest.TestCase):
         """What is lent, and the port that the tool gets."""
         self.lent.clear()
         got = []
-        connection.flash(got.append, uses_port)
+        connection.lend(got.append, uses_port)
         return self.lent, got[0]
 
     def run_steps(self, connection, ports=("p",), connects=True, fails=False):
@@ -226,6 +238,13 @@ class Connections(unittest.TestCase):
             with self.assertRaisesRegex(Error, "no serial port or debugger"):
                 self.connect("socket", **{option: "p"})
 
+    def test_only_simulators_have_instances(self):
+        target = SimpleNamespace(resolved=SimpleNamespace(console="socket", usb_ids=()), dir=self.dir)
+        self.assertEqual(Host([]).connection(target, devices.Devices(), 5).instance, 5)
+        target.resolved.console = "usb"
+        with self.assertRaisesRegex(Error, "only a simulator has instances"):
+            Host([]).connection(target, devices.Devices(), 5)
+
 
 class Kept(unittest.TestCase):
     """The names of devices, and those that a target keeps to."""
@@ -313,7 +332,7 @@ class Selection(unittest.TestCase):
 
         resolved = SimpleNamespace(usb_ids=("1:2",), debugger=interface and Debugger(interface, 1000))
         connection = SimpleNamespace(flash_device=name, flash_option="--flash-port",
-                                     flash=lambda write, uses_port: write("port" if uses_port else None))
+                                     lend=lambda tool, uses_port: tool("port" if uses_port else None))
         Host([module(flash, BOOT_ROM_USB_ID="1:9")]).flash("f", SimpleNamespace(resolved=resolved), connection, debugger)
         return got
 

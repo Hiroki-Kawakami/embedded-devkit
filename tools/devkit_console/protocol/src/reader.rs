@@ -58,7 +58,7 @@ impl fmt::Display for Notice {
             Self::BytesDamaged(count) => write!(f, "{count} bytes were damaged"),
             Self::EventsLost(count) => write!(f, "{count} messages were lost, as they came too fast"),
             Self::PortGone => write!(f, "the port is gone; waiting for it"),
-            Self::Flashing => write!(f, "the flash is being written"),
+            Self::Flashing => write!(f, "another tool writes the flash or resets the board"),
             Self::Ended { text, .. } => write!(f, "{text}"),
         }
     }

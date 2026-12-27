@@ -6,7 +6,7 @@
  */
 
 use std::collections::HashMap;
-use std::fs::File;
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -60,9 +60,10 @@ pub struct Session {
 }
 
 impl Session {
-    /// Without a program yet. The flash keeps its contents in `flash`, or
-    /// forgets them with the session. `skip_idle` is that of `Clock`.
-    pub fn new(output: Output, flash: Option<File>, skip_idle: bool) -> Result<Arc<Self>, String> {
+    /// Without a program yet. The flash has its contents from the file `flash`,
+    /// and saves them there at each reset and end of a program. `skip_idle` is
+    /// that of `Clock`.
+    pub fn new(output: Output, flash: Option<PathBuf>, skip_idle: bool) -> Result<Arc<Self>, String> {
         let state = State::Ended(Exit::Fault("there is no program".into()));
         let shared = Mutex::new(Shared {
             state,
@@ -241,6 +242,9 @@ impl Session {
             shared.machine = Some((machine.control().clone(), machine.clock().clone()));
             self.set(shared, State::Running);
             let exit = machine.run();
+            if let Err(error) = self.devices.flash.save() {
+                eprintln!("simulator: {error}");
+            }
 
             let mut shared = self.shared.lock().unwrap();
             shared.machine = None;
