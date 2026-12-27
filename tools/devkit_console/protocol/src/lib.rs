@@ -16,6 +16,7 @@ pub mod hub;
 pub mod line;
 pub mod link;
 pub mod printer;
+pub mod reader;
 mod report;
 pub mod schema;
 pub mod splitter;

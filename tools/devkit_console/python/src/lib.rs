@@ -10,12 +10,12 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use devkit_console_protocol::decoder::{Decoder, Level};
+use devkit_console_protocol::decoder::Level;
 use devkit_console_protocol::elf_file::ElfFile;
-use devkit_console_protocol::printer::{self, Filter};
+use devkit_console_protocol::reader::{Filter, Reader};
 use devkit_console_protocol::symbols::Symbolizer;
 use devkit_console_protocol::wire::{Lock, Request};
-use devkit_console_protocol::{client, line, wire};
+use devkit_console_protocol::{client, line, printer, wire};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
@@ -207,8 +207,8 @@ impl Printer {
         let level = level.map(|name| named(name).ok_or_else(|| PyValueError::new_err(format!("no level `{name}`"))));
         let filter =
             Filter { level: level.transpose()?, module: module.into(), hides_logs: !logs, hides_output: !output };
-        let printer = printer::Printer::new(Vec::new(), Decoder::default(), color);
-        Ok(Self(printer.with_file(ElfFile::new(elf), Symbolizer::new(symbolizer)).with_filter(filter)))
+        let reader = Reader::with_file(ElfFile::new(elf), Symbolizer::new(symbolizer));
+        Ok(Self(printer::Printer::new(Vec::new(), reader, color).with_filter(filter)))
     }
 
     /// What to write for the event.

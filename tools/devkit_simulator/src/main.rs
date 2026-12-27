@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use devkit_console_protocol::decoder::{Decoder, Program};
 use devkit_console_protocol::hub::{Hub, Socket};
 use devkit_console_protocol::printer::Printer;
+use devkit_console_protocol::reader::Reader;
 use devkit_console_protocol::wire::Event;
 use devkit_simulator::control::Exit;
 use devkit_simulator::devices::Output;
@@ -110,7 +111,7 @@ fn open_flash(path: &PathBuf) -> Result<File, String> {
 fn output(elf: &[u8], hub: Option<Arc<Hub>>, prints: bool) -> Result<Output, String> {
     let stdout = std::io::stdout();
     let has_color = stdout.is_terminal();
-    let printer = Printer::new(stdout, Decoder::new(Program::parse(elf)?), has_color);
+    let printer = Printer::new(stdout, Reader::new(Decoder::new(Program::parse(elf)?)), has_color);
     let printer = prints.then(|| Mutex::new(printer));
     Ok(Arc::new(move |event: &Event| {
         if let Some(printer) = &printer {
