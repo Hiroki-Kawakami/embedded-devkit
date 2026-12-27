@@ -10,7 +10,8 @@ use std::fmt;
 
 use crate::elf::Elf;
 use crate::format::{Value, format};
-use crate::packet::{self, RECORD_HEADER, RECORDS};
+use crate::packet::{self, RECORD_HEADER, RECORDS, SCHEMAS};
+use crate::schema::Schema;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Level {
@@ -40,13 +41,19 @@ impl Level {
 pub struct Program {
     build_id: Vec<u8>,
     records: Vec<u8>,
+    schemas: Vec<u8>,
 }
 
 impl Program {
     pub fn parse(elf: &[u8]) -> Result<Self, String> {
         let elf = Elf::parse(elf)?;
         let section = |name| elf.section(name).unwrap_or_default().to_vec();
-        Ok(Self { build_id: section(".note.gnu.build-id"), records: section(RECORDS) })
+        Ok(Self { build_id: section(".note.gnu.build-id"), records: section(RECORDS), schemas: section(SCHEMAS) })
+    }
+
+    fn schema(&self, address: u32) -> Option<Schema> {
+        let (len, text) = self.schemas.get(address as usize..)?.split_first_chunk()?;
+        Schema::parse(str::from_utf8(text.get(..usize::from(u16::from_le_bytes(*len)))?).ok()?)
     }
 
     fn record(&self, address: u64) -> Option<Record<'_>> {
@@ -131,6 +138,12 @@ impl Decoder {
     /// Whether `program` is known to be the one that runs.
     pub fn runs(&self, program: &Program) -> bool {
         self.build_id.as_ref() == Some(&program.build_id)
+    }
+
+    /// The schema at this address, if the ELF file is that of the program that
+    /// runs.
+    pub fn schema(&self, address: u32) -> Option<Schema> {
+        self.program.schema(address).filter(|_| self.matches() == Some(true))
     }
 
     /// `None` for what is not a message, or only a part of one.
@@ -236,7 +249,19 @@ mod tests {
 
     fn decoder() -> Decoder {
         let records = [record(3, 7, "app", "a {} {:?}"), record(1, 300, "app::b", "{:.2}")].concat();
-        Decoder::new(Program { build_id: b"id".to_vec(), records })
+        let schemas = b"\0\0\x0b\0a\n\nb text\n\n".to_vec();
+        Decoder::new(Program { build_id: b"id".to_vec(), records, schemas })
+    }
+
+    #[test]
+    fn schemas_are_those_of_the_program_that_runs() {
+        let mut decoder = decoder();
+        assert_eq!(decoder.schema(2), None);
+        decoder.decode(packet::STATUS, b"\0\0id");
+        assert_eq!(decoder.schema(2).unwrap().usage(), "a B");
+        assert_eq!([0, 3, 100].map(|address| decoder.schema(address)), [None, None, None]);
+        decoder.decode(packet::STATUS, b"\0\0other");
+        assert_eq!(decoder.schema(2), None);
     }
 
     fn log(time: u64, level: Level, module: &str, line: u32, text: &str) -> Option<Message> {

@@ -99,7 +99,11 @@ impl Part for Display {
     }
 
     fn commands(&self) -> &'static [Command] {
-        &[Command { name: "capture", usage: "PATH" }]
+        &[Command {
+            name: "capture",
+            arguments: &["path text"],
+            about: "Writes what the display shows to a PNG file, and answers its size and brightness.",
+        }]
     }
 
     fn is_ready(&self) -> bool {

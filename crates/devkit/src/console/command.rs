@@ -5,19 +5,20 @@
  * Commands that the host gives, one after another.
  */
 
-use alloc::boxed::Box;
 use alloc::format;
-use alloc::string::{String, ToString};
-use alloc::sync::Arc;
+use alloc::string::String;
 use alloc::vec::Vec;
-use core::future::{Future, poll_fn};
-use core::pin::{Pin, pin};
+use core::future::poll_fn;
+use core::pin::pin;
+use core::ptr;
 use core::task::Poll;
 
+use super::call::{Line, Running};
 use super::protocol::{self, Frame};
 use super::touch;
 use crate::device::serial::Serial;
 use crate::executor::{sleep, timeout};
+use crate::heap::Caps;
 use crate::platform;
 use crate::sync::{Mutex, Signal};
 use crate::time::{Duration, Instant};
@@ -30,44 +31,92 @@ const RESET_DELAY: Duration = Duration::from_millis(100);
 const SEND_INTERVAL: Duration = Duration::from_millis(1);
 const SEND_TRIES: usize = 1000;
 
-pub(super) type Answer = Result<String, String>;
-type Running = Pin<Box<dyn Future<Output = Answer> + Send>>;
-
-struct Command {
-    name: &'static str,
-    usage: &'static str,
-    run: Arc<dyn Fn(String) -> Running + Send + Sync>,
+/// What a command answers. The text is a whole answer by itself. The data, in
+/// any memory, is more for those that know the command.
+pub struct Answer {
+    pub text: String,
+    pub data: Vec<u8, Caps>,
 }
 
-static COMMANDS: Mutex<Vec<Command>> = Mutex::new(Vec::new());
+impl From<String> for Answer {
+    fn from(text: String) -> Self {
+        Self { text, data: Vec::new_in(Caps::DEFAULT) }
+    }
+}
+
+/// Made by `#[console::command]`, for `console::commands!`.
+pub struct Command {
+    name: &'static str,
+    /// Its address is that in the section of the ELF file, which may be 0.
+    schema: *const (),
+    run: fn(Line) -> Running,
+}
+
+// Nothing is ever read through the pointer.
+unsafe impl Send for Command {}
+unsafe impl Sync for Command {}
+
+impl Command {
+    #[doc(hidden)]
+    pub const fn new(name: &'static str, schema: *const (), run: fn(Line) -> Running) -> Self {
+        Self { name, schema, run }
+    }
+}
+
+static COMMANDS: Mutex<Vec<&'static [Command]>> = Mutex::new(Vec::new());
 static ADDED: Signal<()> = Signal::new();
 static REQUEST: Signal<(u8, String)> = Signal::new();
 
 const RESET: &str = "reset";
-const USAGE: &str = "tap X Y [ID], down X Y [ID], move X Y [ID], up [ID], reset, help";
+const BUILT_IN: &[Command] = super::commands![touch::tap, touch::down, touch::r#move, touch::up, reset, help];
 
-/// Makes `run` the command `name`, instead of one of that name if there is one.
-/// It gets the whole line, with `name`, and returns what to answer. It runs on
-/// the thread of the drivers, so it must not block, and is dropped if the host
-/// gives another command before it returns. `usage` tells its arguments, for a
-/// person to read.
-pub fn command<R: Future<Output = Result<String, String>> + Send + 'static>(
-    name: &'static str,
-    usage: &'static str,
-    run: impl Fn(String) -> R + Send + Sync + 'static,
-) {
-    let command = Command { name, usage, run: Arc::new(move |line| Box::pin(run(line))) };
-    let mut commands = COMMANDS.lock();
-    let old = match commands.iter().position(|c| c.name == name) {
-        Some(at) => Some(core::mem::replace(&mut commands[at], command)),
-        None => {
-            commands.push(command);
-            None
-        }
-    };
-    drop(commands);
-    drop(old);
+/// Adds commands, each of them instead of one of the same name if there is one.
+/// They run on the thread of the drivers, so they must not block, and are
+/// dropped if the host gives another command before they return.
+pub fn register(commands: &'static [Command]) {
+    let mut all = COMMANDS.lock();
+    // The latest ones are those that count.
+    all.retain(|other| !ptr::eq(*other, commands));
+    all.push(commands);
+    drop(all);
     ADDED.signal(());
+}
+
+fn all() -> Vec<&'static Command> {
+    let mut all: Vec<_> = BUILT_IN.iter().collect();
+    for command in COMMANDS.lock().iter().copied().flatten() {
+        match all.iter().position(|c| c.name == command.name) {
+            Some(at) if at >= BUILT_IN.len() => all[at] = command,
+            Some(_) => {}
+            None => all.push(command),
+        }
+    }
+    all
+}
+
+/// Starts the program again.
+#[super::command]
+async fn reset() -> Result<String, String> {
+    // `run` does it, once the answer is sent.
+    Ok(String::new())
+}
+
+/// Lists the commands.
+#[super::command]
+async fn help() -> Result<Answer, String> {
+    let mut answer = Answer::from(names());
+    for command in all() {
+        let data = &mut answer.data;
+        data.push(command.name.len() as u8);
+        data.extend_from_slice(command.name.as_bytes());
+        data.push(protocol::SCHEMA_ADDRESS);
+        data.extend_from_slice(&(command.schema.addr() as u32).to_le_bytes());
+    }
+    Ok(answer)
+}
+
+fn names() -> String {
+    all().iter().map(|command| command.name).collect::<Vec<_>>().join(", ")
 }
 
 pub(super) fn request(number: u8, line: String) {
@@ -86,7 +135,7 @@ pub(super) async fn run(serial: Serial) {
             // The host gives another one once it has the answer, or no longer
             // waits for it.
             let mut answer = pin!(async {
-                let result = if is_reset { Ok(String::new()) } else { execute(line).await };
+                let result = execute(line).await;
                 send(&serial, number, result).await;
             });
             let mut other = pin!(REQUEST.wait_async());
@@ -103,33 +152,13 @@ pub(super) async fn run(serial: Serial) {
     }
 }
 
-async fn execute(line: String) -> Answer {
-    let words: Vec<&str> = line.split_whitespace().collect();
-    let Some((&name, args)) = words.split_first() else { return Ok(String::new()) };
-    if let Some(answer) = touch::execute(name, args).await {
-        return answer;
-    }
-    if name == "help" {
-        return Ok(usage());
-    }
-    let find = || COMMANDS.lock().iter().find(|c| c.name == name).map(|c| c.run.clone());
+async fn execute(line: String) -> Result<Answer, String> {
+    let Some(name) = line.split_whitespace().next() else { return Ok(String::new().into()) };
+    let find = || all().into_iter().find(|c| c.name == name);
     match when_set_up(&ADDED, find).await {
-        Some(run) => run(line).await,
-        None => Err(format!("`{line}` is none of: {}", usage())),
+        Some(command) => (command.run)(line).await,
+        None => Err(format!("`{line}` is none of: {}", names())),
     }
-}
-
-fn usage() -> String {
-    let mut usage = USAGE.to_string();
-    for command in COMMANDS.lock().iter() {
-        usage.push_str(", ");
-        usage.push_str(command.name);
-        if !command.usage.is_empty() {
-            usage.push(' ');
-            usage.push_str(command.usage);
-        }
-    }
-    usage
 }
 
 /// What `find` returns, for which it is called again after `changed` while the
@@ -146,23 +175,27 @@ pub(super) async fn when_set_up<T>(changed: &Signal<()>, find: impl Fn() -> Opti
     }
 }
 
-async fn send(serial: &Serial, number: u8, answer: Answer) {
-    let (kind, text) = match answer {
-        Ok(text) => (protocol::ANSWER_OK, text),
-        Err(text) => (protocol::ANSWER_ERROR, text),
+async fn send(serial: &Serial, number: u8, answer: Result<Answer, String>) {
+    let (kind, Answer { text, data }) = match answer {
+        Ok(answer) => (protocol::ANSWER_OK, answer),
+        Err(text) => (protocol::ANSWER_ERROR, text.into()),
     };
-    let mut left = text.as_bytes();
-    loop {
+    let mut sent = 0;
+    let parts = data.chunks(protocol::MAX_ANSWER_PART).map(|part| (protocol::ANSWER_DATA, part));
+    let (texts, last) = text.as_bytes().split_at(text.len() - text.len().min(protocol::MAX_ANSWER_END));
+    let texts = texts.chunks(protocol::MAX_ANSWER_PART).map(|part| (protocol::ANSWER_PART, part));
+    for (kind, part) in parts.chain(texts) {
         let mut frame = Frame::new(protocol::COMMAND);
-        let is_last = left.len() <= frame.room() - 2;
-        frame.push(&[number, if is_last { kind } else { protocol::ANSWER_PART }]);
-        let taken = frame.push(left);
-        left = &left[taken..];
+        frame.push(&[number, kind]);
+        frame.push(part);
         send_frame(serial, frame.finish()).await;
-        if is_last {
-            return;
-        }
+        sent += part.len() as u32;
     }
+    let mut frame = Frame::new(protocol::COMMAND);
+    frame.push(&[number, kind]);
+    frame.push(&sent.to_le_bytes());
+    frame.push(last);
+    send_frame(serial, frame.finish()).await;
 }
 
 /// Without keeping the drivers' thread while there is no room.

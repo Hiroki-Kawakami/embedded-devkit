@@ -58,9 +58,21 @@ impl Part for Touch {
 
     fn commands(&self) -> &'static [Command] {
         &[
-            Command { name: "down", usage: "X Y [ID]" },
-            Command { name: "move", usage: "X Y [ID]" },
-            Command { name: "up", usage: "[ID]" },
+            Command {
+                name: "down",
+                arguments: &["x integer 0 65535", "y integer 0 65535", "?id integer 0 255"],
+                about: "A finger touches the panel here. ID tells it from others.",
+            },
+            Command {
+                name: "move",
+                arguments: &["x integer 0 65535", "y integer 0 65535", "?id integer 0 255"],
+                about: "The finger is here now.",
+            },
+            Command {
+                name: "up",
+                arguments: &["?id integer 0 255"],
+                about: "The finger does not touch the panel any more.",
+            },
         ]
     }
 

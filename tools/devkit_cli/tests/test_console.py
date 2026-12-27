@@ -16,20 +16,25 @@ from devkit_cli import console, monitor, process, usb
 from devkit_cli.console import Port, Wanted
 from devkit_cli.error import Error
 
-VERSION = b"\x02"
+VERSION = b"\x03"
 # Requests and events of tools/devkit_console/protocol/src/wire.rs.
 SUBSCRIBE, INPUT, COMMAND, LOCK, START = 0, 1, 2, 3, 5
 HELLO, PACKET, RAW, ENDED, ANSWER, FAILURE = 0, 1, 2, 5, 7, 8
 STDIO = 6
+# One with its schema, and one whose schema is in the ELF file.
+HELP = b"\x04wait\x01\x1c\x00wait\n\nms integer 0 9\n\nWaits."
+HELP_OF_PROGRAM = b"\x05count\x00\x00\x00\x00\x00"
 
 
 class Hub:
     """Answers one client after another: commands with themselves in capitals,
-    `bad` with an error. Sends `events` once somebody subscribes."""
+    `bad` with an error, and `help` with `data`, too. Sends `events` once somebody
+    subscribes."""
 
     def __init__(self, path, version=VERSION):
         self.requests = []
         self.events = []
+        self.data = b""
         self.version = version
         self.listener = socket.socket(socket.AF_UNIX)
         self.listener.bind(str(path))
@@ -57,14 +62,18 @@ class Hub:
             content = stream.read(length - 1)
             self.requests.append((kind, content))
             if kind in (SUBSCRIBE, LOCK):
-                send(ANSWER, content[:4])
+                send(ANSWER, content[:4] + bytes(4))
             if kind == SUBSCRIBE:
                 for event in self.events:
                     send(*event)
             if kind == COMMAND:
-                bad = content[4:] == b"bad"
-                send(RAW, b"[" + content[4:] + b"]\n")
-                send(FAILURE if bad else ANSWER, content[:4] + (b"it is bad" if bad else content[4:].upper()))
+                id, line = content[:4], content[4:]
+                send(RAW, b"[" + line + b"]\n")
+                if line == b"bad":
+                    send(FAILURE, id + b"it is bad")
+                else:
+                    data = self.data if line == b"help" else b"unknown"
+                    send(ANSWER, id + struct.pack("<I", len(line)) + line.upper() + data)
 
 
 @unittest.skipUnless(os.environ.get("DEVKIT_HOST_TOOLS"), "needs the module of the devShell")
@@ -111,11 +120,25 @@ class Viewers(unittest.TestCase):
             monitor.Script(self.dir / "elf", self.dir / "none")
 
     def test_commands(self):
-        monitor.command(self.connection, ["one"])
+        monitor.command(self.connection, ["one"], self.dir / "elf")
         self.assertEqual((self.text(), len(self.hub.requests)), ("ONE\n", 1))
         with self.assertRaisesRegex(Error, "it is bad"):
-            monitor.command(self.connection, ["two", "bad", "three"])
+            monitor.command(self.connection, ["two", "bad", "three"], self.dir / "elf")
         self.assertEqual(self.text(), "ONE\nTWO\n")
+
+    def test_help_tells_what_commands_take(self):
+        self.hub.data = HELP
+        self.hub.events = [(RAW, b"rom\n")]
+        monitor.command(self.connection, ["help"], self.dir / "elf")
+        text = "wait MS\n    Waits.\n    MS: an integer from 0 to 9\n"
+        self.assertEqual(self.text(), text)
+        self.script("help")
+        self.assertIn("".join(f"--- {line}\n" for line in text.splitlines()), self.text())
+
+    def test_help_without_the_elf_file_has_the_names(self):
+        self.hub.data = HELP + HELP_OF_PROGRAM
+        monitor.command(self.connection, ["help"], self.dir / "elf")
+        self.assertEqual(self.text(), "HELP\n")
 
     def test_the_program_starts_once_somebody_listens(self):
         self.hub.events = [(ENDED, b"\x03it is over")]
@@ -140,7 +163,7 @@ class Viewers(unittest.TestCase):
 
     def test_no_simulator(self):
         with self.assertRaisesRegex(Error, "the simulator does not run"):
-            monitor.command(console.Socket(self.dir / "none"), ["one"])
+            monitor.command(console.Socket(self.dir / "none"), ["one"], self.dir / "elf")
 
 
 class Ports(unittest.TestCase):

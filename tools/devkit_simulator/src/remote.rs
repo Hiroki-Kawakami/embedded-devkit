@@ -9,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use devkit_console_protocol::hub::Machine;
+use devkit_console_protocol::wire::Answer;
 
 use crate::operator::Operator;
 use crate::session::Session;
@@ -62,7 +63,7 @@ impl Machine for Remote {
         self.session.devices().console.input(bytes)
     }
 
-    fn execute(&self, line: &str) -> Result<String, String> {
+    fn execute(&self, line: &str) -> Result<Answer, String> {
         match &mut *self.script.lock().unwrap() {
             Some(operator) => operator.execute_next(line),
             None => self.session.execute(line),

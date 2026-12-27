@@ -9,7 +9,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::command::{Answer, when_set_up};
+use super::command::when_set_up;
 use crate::device::touch::{Contact, Touch, on_display};
 use crate::executor::sleep;
 use crate::sync::{Mutex, Signal};
@@ -19,53 +19,23 @@ const TAP: Duration = Duration::from_millis(80);
 
 static FINGERS: Mutex<Vec<Contact>> = Mutex::new(Vec::new());
 
-/// `None` if it is another command.
-pub(super) async fn execute(name: &str, args: &[&str]) -> Option<Answer> {
-    if !["tap", "down", "move", "up"].contains(&name) {
-        return None;
-    }
-    let numbers = args.iter().map(|arg| arg.parse::<u16>().map_err(|_| format!("`{arg}` is not a coordinate or an ID")));
-    let numbers = match numbers.collect::<Result<Vec<_>, _>>() {
-        Ok(numbers) => numbers,
-        Err(error) => return Some(Err(error)),
-    };
-    let finger = |id: Option<&u16>| {
-        let id = id.copied().unwrap_or(0);
-        u8::try_from(id).map_err(|_| format!("there is no finger {id}"))
-    };
-    let result = match (name, &numbers[..]) {
-        ("up", [] | [_]) => match finger(numbers.first()) {
-            Ok(id) => up(id).await,
-            Err(error) => Err(error),
-        },
-        ("tap" | "down" | "move", &[x, y] | &[x, y, _]) => match finger(numbers.get(2)) {
-            Ok(id) if name == "tap" => tap(Contact { x, y, id }).await,
-            Ok(id) => down(Contact { x, y, id }).await,
-            Err(error) => Err(error),
-        },
-        _ => Err(format!("{name} does not take {} numbers", numbers.len())),
-    };
-    Some(result.map(|()| String::new()))
-}
-
-async fn tap(finger: Contact) -> Result<(), String> {
-    down(finger).await?;
+/// Touches the panel for a moment.
+#[super::command]
+pub(super) async fn tap(x: u16, y: u16, id: Option<u8>) -> Result<String, String> {
+    down(x, y, id).await?;
     sleep(TAP).await;
-    up(finger.id).await
+    up(id).await
 }
 
-async fn panel() -> Result<Touch, String> {
-    static ADDED: Signal<()> = Signal::new();
-    let _watch = Touch::watch(|_| ADDED.signal(()));
-    when_set_up(&ADDED, || Touch::find(on_display()).next()).await.ok_or_else(|| "there is no touch panel".into())
-}
-
-async fn down(finger: Contact) -> Result<(), String> {
+/// A finger touches the panel here. ID tells it from others.
+#[super::command]
+pub(super) async fn down(x: u16, y: u16, id: Option<u8>) -> Result<String, String> {
+    let finger = Contact { x, y, id: id.unwrap_or(0) };
     let panel = panel().await?;
     let info = panel.info();
-    if finger.x >= info.size.width || finger.y >= info.size.height {
+    if x >= info.size.width || y >= info.size.height {
         let (width, height) = (info.size.width, info.size.height);
-        return Err(format!("{},{} is not on the touch panel of {width}x{height}", finger.x, finger.y));
+        return Err(format!("{x},{y} is not on the touch panel of {width}x{height}"));
     }
     let mut fingers = FINGERS.lock();
     match fingers.iter().position(|f| f.id == finger.id) {
@@ -76,14 +46,29 @@ async fn down(finger: Contact) -> Result<(), String> {
         None => fingers.push(finger),
     }
     panel.pretend(&fingers);
-    Ok(())
+    Ok(String::new())
 }
 
-async fn up(id: u8) -> Result<(), String> {
+/// The finger is here now.
+#[super::command]
+pub(super) async fn r#move(x: u16, y: u16, id: Option<u8>) -> Result<String, String> {
+    down(x, y, id).await
+}
+
+/// The finger does not touch the panel any more.
+#[super::command]
+pub(super) async fn up(id: Option<u8>) -> Result<String, String> {
+    let id = id.unwrap_or(0);
     let panel = panel().await?;
     let mut fingers = FINGERS.lock();
     let at = fingers.iter().position(|f| f.id == id).ok_or_else(|| format!("finger {id} does not touch"))?;
     fingers.remove(at);
     panel.pretend(&fingers);
-    Ok(())
+    Ok(String::new())
+}
+
+async fn panel() -> Result<Touch, String> {
+    static ADDED: Signal<()> = Signal::new();
+    let _watch = Touch::watch(|_| ADDED.signal(()));
+    when_set_up(&ADDED, || Touch::find(on_display()).next()).await.ok_or_else(|| "there is no touch panel".into())
 }

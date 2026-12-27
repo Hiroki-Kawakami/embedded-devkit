@@ -26,29 +26,26 @@ devkit::entry!(main);
 static COUNT: AtomicU32 = AtomicU32::new(0);
 static COUNTED: Signal<()> = Signal::new();
 
-fn number(line: &str) -> Result<Option<u32>, String> {
-    let argument = line.split_whitespace().nth(1);
-    argument.map(|text| text.parse().map_err(|_| format!("`{text}` is not a number"))).transpose()
-}
-
-async fn count(line: String) -> Result<String, String> {
-    if let Some(value) = number(&line)? {
+/// Sets the count, or tells it.
+#[console::command]
+async fn count(#[range(0..=1000000)] n: Option<u32>) -> Result<String, String> {
+    if let Some(value) = n {
         COUNT.store(value, Ordering::Relaxed);
     }
     Ok(format!("{}", COUNT.load(Ordering::Relaxed)))
 }
 
-async fn reach(line: String) -> Result<String, String> {
-    let value = number(&line)?.ok_or("which number?")?;
-    while COUNT.load(Ordering::Relaxed) < value {
+/// Waits until the count is N.
+#[console::command]
+async fn reach(n: u32) -> Result<String, String> {
+    while COUNT.load(Ordering::Relaxed) < n {
         COUNTED.wait_async().await;
     }
     Ok(String::new())
 }
 
 fn main() -> ! {
-    console::command("count", "[N]", count);
-    console::command("reach", "N", reach);
+    console::register(console::commands![count, reach]);
     println!("Type a line:");
     let counting = async {
         loop {

@@ -7,6 +7,8 @@
 
 use std::sync::Arc;
 
+pub use devkit_console_protocol::schema::Command;
+
 use crate::bus::{Device, Line};
 use crate::clock::Clock;
 use crate::memory::Memory;
@@ -16,12 +18,6 @@ pub struct Board {
     pub memory: Arc<Memory>,
     pub clock: Arc<Clock>,
     pub line: Box<dyn Line>,
-}
-
-pub struct Command {
-    pub name: &'static str,
-    /// Its arguments, for a person to read.
-    pub usage: &'static str,
 }
 
 /// The host's side of a device: what it uses of the host, what stays as it is

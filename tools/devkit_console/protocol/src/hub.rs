@@ -17,7 +17,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::packet;
-use crate::wire::{Event, Lock, Port, Request};
+use crate::wire::{Answer, Event, Lock, MAX_ANSWER, Port, Request};
 
 /// Of events that are kept for a client that is slow.
 const QUEUE_BYTES: usize = 16 << 20;
@@ -34,7 +34,7 @@ pub trait Machine: Send + Sync {
     fn input(&self, bytes: &[u8]) -> Result<(), String>;
 
     /// Carries out a command, and returns its answer. Called on one thread.
-    fn execute(&self, line: &str) -> Result<String, String>;
+    fn execute(&self, line: &str) -> Result<Answer, String>;
 
     /// Several commands follow, up to `end_script`, which comes on the thread
     /// of `execute`.
@@ -244,7 +244,11 @@ impl Hub {
         }
     }
 
-    fn answer(&self, client: u64, id: u32, result: Result<String, String>) {
+    fn answer(&self, client: u64, id: u32, result: Result<Answer, String>) {
+        let result = match result {
+            Ok(answer) if answer.text.len() + answer.data.len() > MAX_ANSWER => Err("the answer is too long".into()),
+            result => result,
+        };
         if let Some(client) = self.state.lock().unwrap().clients.get(&client) {
             client.outbox.push(encode(&Event::Answer { id, result }), false);
         }
@@ -308,7 +312,7 @@ impl Hub {
                 if let Some(port) = state.port {
                     outbox.push(encode(&Event::Port(port)), false);
                 }
-                outbox.push(encode(&Event::Answer { id, result: result.map(|()| String::new()) }), false);
+                outbox.push(encode(&Event::Answer { id, result: result.map(|()| Answer::default()) }), false);
                 if let Some(client) = state.clients.get_mut(&client) {
                     client.is_subscribed = true;
                 }
@@ -372,7 +376,7 @@ impl Hub {
                 state.owner = None;
             }
             drop(state);
-            self.answer(client, id, result.map(|()| String::new()));
+            self.answer(client, id, result.map(|()| Answer::default()));
             state = self.state.lock().unwrap();
             // It may have gone in the meantime, and found nothing to unlock.
             if !state.clients.contains_key(&client) && state.owner.is_some_and(|(owner, _)| owner == client) {
@@ -482,9 +486,14 @@ mod tests {
             Ok(())
         }
 
-        fn execute(&self, line: &str) -> Result<String, String> {
+        fn execute(&self, line: &str) -> Result<Answer, String> {
             self.add(line);
-            if line == "bad" { Err("it is bad".into()) } else { Ok(line.to_uppercase()) }
+            match line {
+                "bad" => Err("it is bad".into()),
+                "long" => Ok(Answer { text: String::new(), data: vec![1; MAX_ANSWER] }),
+                "too long" => Ok(Answer { text: "x".into(), data: vec![1; MAX_ANSWER] }),
+                _ => Ok(line.to_uppercase().into()),
+            }
         }
 
         fn begin_script(&self) {
@@ -543,9 +552,11 @@ mod tests {
         assert_eq!(a.next_timeout(Duration::ZERO).unwrap(), None);
         hub.publish(&raw("kept"));
         let id = a.start_command("up").unwrap();
-        assert_eq!(a.answer_timeout(id, Duration::from_secs(5)).unwrap(), Some(Ok("UP".into())));
+        assert_eq!(a.answer_timeout(id, Duration::from_secs(5)).unwrap(), Some(Ok("UP".to_string().into())));
         assert_eq!(a.next_timeout(Duration::ZERO).unwrap(), Some(raw("kept")));
-        assert_eq!(a.command("tap 1"), Ok("TAP 1".into()));
+        assert_eq!(a.command("tap 1"), Ok("TAP 1".to_string().into()));
+        assert_eq!(a.command("long").map(|answer| answer.data.len()), Ok(MAX_ANSWER));
+        assert_eq!(a.command("too long"), Err("the answer is too long".into()));
         assert_eq!(b.command("bad"), Err("it is bad".into()));
         a.send(&Request::Input(vec![1, 2])).unwrap();
         notes.wait_for("input 2");
@@ -560,12 +571,12 @@ mod tests {
         a.lock(Lock::Script, false).unwrap();
         assert_eq!(b.command("x"), Err(LOCKED.into()));
         assert_eq!(b.lock(Lock::Flash { close: true }, false), Err(LOCKED.into()));
-        assert_eq!(a.command("x"), Ok("X".into()));
+        assert_eq!(a.command("x"), Ok("X".to_string().into()));
         // The next one gets it as soon as it is free, also if its owner is gone.
         let id = b.start_lock(Lock::Flash { close: true }, true).unwrap();
         assert_eq!(b.answer_timeout(id, Duration::from_millis(1)).unwrap(), None);
         drop(a);
-        assert_eq!(b.next().unwrap(), Event::Answer { id, result: Ok(String::new()) });
+        assert_eq!(b.next().unwrap(), Event::Answer { id, result: Ok(Answer::default()) });
         notes.wait_for("begin flash true");
         assert_eq!(c.command("x"), Err(FLASHING.into()));
         assert_eq!(c.lock(Lock::Script, false), Err(FLASHING.into()));

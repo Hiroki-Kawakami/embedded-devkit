@@ -94,7 +94,7 @@ fn literal(tokens: TokenStream) -> Option<Literal> {
 }
 
 /// `code` with `parts[n]` for each `__n`.
-fn fill(code: &str, parts: &[TokenStream]) -> TokenStream {
+pub fn fill(code: &str, parts: &[TokenStream]) -> TokenStream {
     fn replace(tokens: TokenStream, parts: &[TokenStream]) -> TokenStream {
         let mut out = TokenStream::new();
         for token in tokens {

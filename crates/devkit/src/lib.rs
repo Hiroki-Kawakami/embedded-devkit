@@ -9,6 +9,8 @@
 #![cfg_attr(target_os = "none", allow(internal_features))]
 
 extern crate alloc;
+// For what the macros make of this crate's own code.
+extern crate self as devkit;
 
 mod bitflags;
 pub mod cache;

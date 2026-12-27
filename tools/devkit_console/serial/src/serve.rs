@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use devkit_console_protocol::hub::{Hub, Machine, Socket};
 use devkit_console_protocol::link::{self, Link};
+use devkit_console_protocol::schema::{self, Command};
 use devkit_console_protocol::splitter::IDLE;
-use devkit_console_protocol::wire::{Event, Port as PortState};
+use devkit_console_protocol::wire::{Answer, Event, Port as PortState};
 use serialport::{ClearBuffer, SerialPort};
 
 use crate::port::Port;
@@ -25,9 +26,20 @@ const OPEN_INTERVAL: Duration = Duration::from_millis(100);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(1);
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
 const STATUS_INTERVAL: Duration = Duration::from_millis(500);
+/// Without any more of the answer.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 /// Until the old program is gone after it answered `reset`.
 const RESET_DELAY: Duration = Duration::from_millis(300);
+
+/// Those that do not go to the program.
+const COMMANDS: [Command; 2] = [
+    Command {
+        name: "wait",
+        arguments: &["ms integer 0 4294967295"],
+        about: "Waits on the host for this many milliseconds.",
+    },
+    Command { name: "quit", arguments: &[], about: "Ends a script." },
+];
 
 struct State {
     link: Link,
@@ -171,13 +183,24 @@ impl Serial {
         self.changed.notify_all();
     }
 
-    fn ask(&self, line: &str) -> Result<String, String> {
+    fn ask(&self, line: &str) -> Result<Answer, String> {
         self.want();
         self.wait_ready()?;
         let bytes = self.lock().link.request(line);
         self.write(&bytes)?;
-        self.wait(ANSWER_TIMEOUT, |state| state.link.answer())
-            .unwrap_or_else(|| Err(format!("the program did not answer `{line}` in time")))
+        let mut len = 0;
+        loop {
+            let more = self.wait(ANSWER_TIMEOUT, |state| {
+                let answer = state.link.answer();
+                let last_len = std::mem::replace(&mut len, state.link.answer_len());
+                (answer.is_some() || len != last_len).then_some(answer)
+            });
+            match more {
+                Some(Some(answer)) => return answer,
+                Some(None) => {}
+                None => return Err(format!("the program did not answer `{line}` in time")),
+            }
+        }
     }
 }
 
@@ -197,22 +220,22 @@ impl Machine for Serial {
         self.write(&link::input(bytes))
     }
 
-    fn execute(&self, line: &str) -> Result<String, String> {
+    fn execute(&self, line: &str) -> Result<Answer, String> {
         let words: Vec<&str> = line.split_whitespace().collect();
         match words[..] {
-            [] | ["quit"] => Ok(String::new()),
-            [first, ..] if first.starts_with('#') => Ok(String::new()),
+            [] | ["quit"] => Ok(Answer::default()),
+            [first, ..] if first.starts_with('#') => Ok(Answer::default()),
             ["wait", time] => {
                 let time = time.parse().map_err(|_| format!("`{line}` has no time in milliseconds"))?;
                 self.wait(Duration::from_millis(time), |_| None::<()>);
-                Ok(String::new())
+                Ok(Answer::default())
             }
-            ["help"] => Ok(self.ask(line)? + ", wait MS, quit"),
+            ["help"] => Ok(schema::help(&COMMANDS, &self.ask(line)?)),
             ["reset"] => {
                 self.ask(line)?;
                 self.wait(RESET_DELAY, |_| None::<()>);
                 self.lock().link.lost();
-                self.wait_ready().map(|()| String::new())
+                self.wait_ready().map(|()| Answer::default())
             }
             _ => self.ask(line),
         }

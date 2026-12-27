@@ -10,8 +10,10 @@ use std::io::{self, Read, Write};
 
 /// Of all that is here. A process that shares a port may be older than its
 /// clients, as it goes on while the tools are updated.
-const VERSION: u8 = 2;
-const MAX: usize = 1 << 20;
+const VERSION: u8 = 3;
+const MAX: usize = 16 << 20;
+/// Of the text and the data together.
+pub(crate) const MAX_ANSWER: usize = MAX - 16;
 
 /// What nobody else may do in the meantime.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,6 +40,20 @@ pub enum Request {
     Quit,
 }
 
+/// The text is a whole answer by itself. The data is more for those that know
+/// the command.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Answer {
+    pub text: String,
+    pub data: Vec<u8>,
+}
+
+impl From<String> for Answer {
+    fn from(text: String) -> Self {
+        Self { text, data: Vec::new() }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Event {
     /// The first one: what the hub is of, for a person to read.
@@ -50,7 +66,7 @@ pub enum Event {
     Ended { status: u8, text: String },
     /// So many events before this were lost, as they were not read in time.
     Lost(u32),
-    Answer { id: u32, result: Result<String, String> },
+    Answer { id: u32, result: Result<Answer, String> },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -145,7 +161,10 @@ impl Event {
             Self::Port(port) => write(out, 4, &[&[*port as u8]]),
             Self::Ended { status, text } => write(out, 5, &[&[*status], text.as_bytes()]),
             Self::Lost(count) => write(out, 6, &[&count.to_le_bytes()]),
-            Self::Answer { id, result: Ok(text) } => write(out, 7, &[&id.to_le_bytes(), text.as_bytes()]),
+            Self::Answer { id, result: Ok(Answer { text, data }) } => {
+                let len = text.len() as u32;
+                write(out, 7, &[&id.to_le_bytes(), &len.to_le_bytes(), text.as_bytes(), data])
+            }
             Self::Answer { id, result: Err(text) } => write(out, 8, &[&id.to_le_bytes(), text.as_bytes()]),
         }
     }
@@ -162,7 +181,12 @@ impl Event {
             (4, [2]) => Self::Port(Port::Flashing),
             (5, [status, content @ ..]) => Self::Ended { status: *status, text: text(content) },
             (6, content) => Self::Lost(number(content)?.0),
-            (7, content) => number(content).map(|(id, answer)| Self::Answer { id, result: Ok(text(answer)) })?,
+            (7, content) => {
+                let (id, rest) = number(content)?;
+                let (len, rest) = number(rest)?;
+                let (start, data) = rest.split_at_checked(len as usize).ok_or_else(damaged)?;
+                Self::Answer { id, result: Ok(Answer { text: text(start), data: data.to_vec() }) }
+            }
             (8, content) => number(content).map(|(id, error)| Self::Answer { id, result: Err(text(error)) })?,
             _ => return Err(damaged()),
         })
@@ -202,7 +226,8 @@ mod tests {
             Event::Port(Port::Flashing),
             Event::Ended { status: 3, text: "over".into() },
             Event::Lost(4),
-            Event::Answer { id: 1, result: Ok(String::new()) },
+            Event::Answer { id: 1, result: Ok(Answer::default()) },
+            Event::Answer { id: 1, result: Ok(Answer { text: "é".into(), data: vec![0, 1, 2] }) },
             Event::Answer { id: 1, result: Err("no".into()) },
         ];
         let mut bytes = Vec::new();
@@ -213,5 +238,6 @@ mod tests {
         assert!(Event::read(&mut &[3, 0, 0, 0, 0, VERSION - 1, b'x'][..]).is_err());
         assert!(Event::read(&mut &[1, 0, 0, 0, 99][..]).is_err());
         assert!(Event::read(&mut &[0xff; 9][..]).is_err());
+        assert!(Event::read(&mut &[10, 0, 0, 0, 7, 1, 0, 0, 0, 2, 0, 0, 0, b'x'][..]).is_err());
     }
 }

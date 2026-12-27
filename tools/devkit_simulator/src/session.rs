@@ -11,6 +11,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
+use devkit_console_protocol::wire::Answer;
+
 use crate::clock::{Clock, Waiter};
 use crate::control::{Control, Exit};
 use crate::debugger::Debugger;
@@ -118,9 +120,8 @@ impl Session {
     }
 
     /// Carries out a line of text: a command with its arguments, or nothing if
-    /// it is empty or a comment. Returns what to answer, in a line. `Operator`
-    /// is for several.
-    pub fn execute(self: &Arc<Self>, line: &str) -> Result<String, String> {
+    /// it is empty or a comment. `Operator` is for several.
+    pub fn execute(self: &Arc<Self>, line: &str) -> Result<Answer, String> {
         Operator::new(self).execute(line)
     }
 

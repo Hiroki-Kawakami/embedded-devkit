@@ -14,6 +14,13 @@ from .error import Error
 
 LEVELS = ("error", "warn", "info", "debug", "trace")
 READ_INTERVAL = 0.5
+# The commands whose data is known here: what to show of an answer rather than its
+# text, or None.
+ANSWERS = {"help": lambda printer, event: printer.help(event)}
+
+
+def answers(line):
+    return ANSWERS.get(line.strip().partition(" ")[0])
 
 
 class Viewer:
@@ -34,6 +41,22 @@ class Viewer:
     def write(self, text):
         sys.stdout.buffer.write(text)
         sys.stdout.buffer.flush()
+
+    def see(self, event):
+        """What comes before an answer."""
+        self.write(self.printer.event(event))
+
+    def answer(self, client, id):
+        while (event := client.next()).answer != id:
+            self.see(event)
+        return event
+
+    def carry_out(self, client, line):
+        """What to show of the answer to a command."""
+        event = self.answer(client, client.command(line))
+        text = event.result()
+        show = answers(line)
+        return show and show(self.printer, event) or text
 
 
 class Monitor(Viewer):
@@ -95,19 +118,13 @@ class Script(Viewer):
         self.lock = client.lock_script(wait=waits)
         super().listen(client, waits)
 
-    def answer(self, client, id):
-        """The answer to the request, after printing what comes before it."""
-        while (event := client.next()).answer != id:
-            self.write(self.printer.event(event))
-        return event.result()
-
     def show(self, client):
         """Ends at an error, or at `quit`. Returns the status."""
-        self.answer(client, self.lock)
+        self.answer(client, self.lock).result()
         # The program may be over at the end, which is an error.
         for number, line in enumerate([*self.lines, ""], 1):
             try:
-                text = self.answer(client, client.command(line))
+                text = self.carry_out(client, line)
             except module().ConsoleError as e:
                 if line.strip() == "quit":
                     return 0
@@ -115,9 +132,20 @@ class Script(Viewer):
                 raise Error(f"{self.file}: {where}: {e}")
             if line.strip() == "quit":
                 return 0
-            if text:
-                self.write(self.printer.notice(text))
+            for part in text.splitlines():
+                self.write(self.printer.notice(part))
         return 0
+
+
+class Answers(Viewer):
+    """Only what commands answer. Listens only if that needs the ELF file."""
+
+    printer = None
+
+    def see(self, event):
+        if self.printer:
+            # Some tell which program it is.
+            self.printer.event(event)
 
 
 @errors()
@@ -129,14 +157,18 @@ def show(connection, viewer):
 
 
 @errors()
-def command(connection, lines):
-    """Carries out the commands `lines`, and prints only their answers."""
+def command(connection, lines, elf):
+    """Carries out the commands `lines`, and prints only their answers. `elf` is
+    the ELF file of the program."""
+    viewer = Answers(elf)
     with contextlib.closing(connection.connect()) as client:
         if len(lines) > 1:
             client.answer(client.lock_script())
+        if any(map(answers, lines)):
+            viewer.listen(client)
         for line in lines:
             try:
-                text = client.answer(client.command(line))
+                text = viewer.carry_out(client, line)
             except module().ConsoleError:
                 if line.strip() != "quit":
                     raise

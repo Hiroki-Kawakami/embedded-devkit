@@ -80,6 +80,7 @@ SECTIONS
 
   /* Only in the ELF file, for the host. */
   .devkit_log 0 (INFO) : { *(.devkit_log); }
+  .devkit_command 0 (INFO) : { *(.devkit_command); }
 
   /DISCARD/ :
   {

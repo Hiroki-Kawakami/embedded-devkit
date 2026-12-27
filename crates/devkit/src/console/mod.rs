@@ -7,6 +7,9 @@
  */
 
 #[cfg(devkit_console_format = "packet")]
+#[doc(hidden)]
+pub mod call;
+#[cfg(devkit_console_format = "packet")]
 mod command;
 #[cfg(devkit_console_format = "packet")]
 mod input;
@@ -24,7 +27,11 @@ use crate::device::serial::Serial;
 use crate::sync::OnceLock;
 
 #[cfg(devkit_console_format = "packet")]
-pub use command::command;
+pub use crate::__commands as commands;
+#[cfg(devkit_console_format = "packet")]
+pub use command::{Answer, Command, register};
+#[cfg(devkit_console_format = "packet")]
+pub use devkit_macros::command;
 #[cfg(devkit_console_format = "packet")]
 pub use input::{read, read_line};
 #[doc(hidden)]
@@ -82,6 +89,14 @@ macro_rules! print {
 macro_rules! println {
     () => { $crate::print!("\n") };
     ($($arg:tt)+) => { $crate::console::print(format_args!("{}\n", format_args!($($arg)+))) };
+}
+
+/// The functions with `#[console::command]` that are named, for `register`.
+#[cfg(devkit_console_format = "packet")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __commands {
+    ($($command:ty),* $(,)?) => { const { &[$(<$command>::COMMAND),*] } };
 }
 
 #[cfg(all(test, devkit_console_format = "packet"))]

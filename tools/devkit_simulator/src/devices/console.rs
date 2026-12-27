@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use devkit_console_protocol::link::{self, Link};
-use devkit_console_protocol::wire::Event;
+use devkit_console_protocol::wire::{Answer, Event};
 
 use crate::bus::{Device, Line};
 use crate::memory::Memory;
@@ -63,8 +63,13 @@ impl Console {
         self.send(&bytes)
     }
 
-    pub fn answer(&self) -> Option<Result<String, String>> {
+    pub fn answer(&self) -> Option<Result<Answer, String>> {
         self.sent.link.lock().unwrap().answer()
+    }
+
+    /// How much of the answer has come.
+    pub fn answer_len(&self) -> usize {
+        self.sent.link.lock().unwrap().answer_len()
     }
 
     fn send(&self, bytes: &[u8]) -> Result<(), String> {

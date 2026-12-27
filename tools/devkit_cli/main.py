@@ -167,8 +167,8 @@ def cmd(args):
     name, lines = target_first(project, args.lines)
     if not lines:
         raise Error("there is no command")
-    connection, _ = running(project, name, "release", args)
-    monitor.command(connection, lines)
+    connection, elf = running(project, name, "release", args)
+    monitor.command(connection, lines, elf)
     return 0
 
 

@@ -145,7 +145,7 @@ goes to the program, which may have [commands of its own](console.md#commands).
 | `capture PATH` | writes what the display shows as a PNG file, and answers its size and brightness, which the picture leaves out |
 | `reset` | starts the program again, and answers once it has started |
 | `quit` | ends the simulator, with exit status 0 |
-| `help` | lists the commands, with those of the program |
+| `help` | lists the commands, with those of the program that are none of these |
 
 Times are those of the program, which go on faster while it is
 [idle](#skipping-idle-time) and stay the same for it. A command for a device that

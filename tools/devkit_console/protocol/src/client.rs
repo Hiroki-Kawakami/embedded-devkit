@@ -12,7 +12,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::wire::{Event, Lock, Request};
+use crate::wire::{Answer, Event, Lock, Request};
 
 /// A hub that ends does not answer any more.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -132,7 +132,7 @@ impl Client {
     }
 
     /// Waits for the answer, and keeps the events before it for `next`.
-    pub fn command(&mut self, line: &str) -> Result<String, String> {
+    pub fn command(&mut self, line: &str) -> Result<Answer, String> {
         let id = self.start_command(line).map_err(|e| e.to_string())?;
         self.answer(id)
     }
@@ -143,7 +143,7 @@ impl Client {
         self.answer(id).map(|_| ())
     }
 
-    fn answer(&mut self, wanted: u32) -> Result<String, String> {
+    fn answer(&mut self, wanted: u32) -> Result<Answer, String> {
         loop {
             match Event::read(&mut self.reader).map_err(|_| "the connection is closed")? {
                 Event::Answer { id, result } if id == wanted => return result,
@@ -154,7 +154,7 @@ impl Client {
 
     /// The answer `wanted`, or `None` if it does not come in this time. Keeps
     /// the events before it for `next`.
-    pub fn answer_timeout(&mut self, wanted: u32, timeout: Duration) -> io::Result<Option<Result<String, String>>> {
+    pub fn answer_timeout(&mut self, wanted: u32, timeout: Duration) -> io::Result<Option<Result<Answer, String>>> {
         let end = Instant::now() + timeout;
         loop {
             match self.read_timeout(end.saturating_duration_since(Instant::now()))? {

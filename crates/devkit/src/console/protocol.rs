@@ -25,7 +25,8 @@ pub const LOG_END: u8 = 4;
 pub const DROPPED: u8 = 5;
 /// Bytes of the program's standard input or output.
 pub const STDIO: u8 = 6;
-/// The number of a request, one of `REQUEST_PART` to `ANSWER_ERROR`, and text.
+/// The number of a request, one of `REQUEST_PART` to `ANSWER_DATA`, and what
+/// that has.
 pub const COMMAND: u8 = 7;
 /// From the program: a state, the time in microseconds, and the build ID of
 /// its ELF file. From the host, with nothing: asks for one.
@@ -34,8 +35,14 @@ pub const STATUS: u8 = 8;
 pub const REQUEST_PART: u8 = 0;
 pub const REQUEST: u8 = 1;
 pub const ANSWER_PART: u8 = 2;
+/// The end: how many bytes of text and data came before, in 4 bytes, and the
+/// rest of the text.
 pub const ANSWER_OK: u8 = 3;
 pub const ANSWER_ERROR: u8 = 4;
+/// More of the data.
+pub const ANSWER_DATA: u8 = 5;
+pub const MAX_ANSWER_PART: usize = MAX_CONTENT - 2;
+pub const MAX_ANSWER_END: usize = MAX_ANSWER_PART - 4;
 
 /// The program has just started, and takes no packets yet.
 pub const STARTING: u8 = 0;
@@ -67,6 +74,13 @@ pub const ARG_END: u8 = 0xff;
 /// the lengths of its module and format, and these two.
 pub const RECORDS: &str = ".devkit_log";
 pub const RECORD_HEADER: usize = 9;
+
+/// The section with the schema of each command: a length of 2 bytes, and text.
+pub const SCHEMAS: &str = ".devkit_command";
+/// In the data of `help`, after the length of a command's name in a byte, and
+/// the name: the address in `SCHEMAS` in 4 bytes, or a schema as it is there.
+pub const SCHEMA_ADDRESS: u8 = 0;
+pub const SCHEMA_TEXT: u8 = 1;
 
 pub const MAX_VARINT: usize = 10;
 

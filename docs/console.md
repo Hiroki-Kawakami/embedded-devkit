@@ -9,7 +9,7 @@ output, and commands. All of it goes over one serial port, that of the
 devkit::info!("count {count}");
 devkit::println!("Type a line:");
 let line = devkit::console::read_line().await;
-devkit::console::command("count", "[N]", count);
+devkit::console::register(devkit::console::commands![count]);
 ```
 
 ```sh
@@ -26,7 +26,7 @@ devkit script steps.txt
 | `console.format` | |
 |---|---|
 | `packet` | the default: [packets](#packets), which `devkit monitor` reads |
-| `text` | logs and the standard output as text, for any terminal; `console::command`, `read` and `read_line` are not there |
+| `text` | logs and the standard output as text, for any terminal; commands, `console::read` and `read_line` are not there |
 
 With packets, a log is sent as a number and its arguments. The format, the
 module, the level and the line are only in the ELF file, so the host needs that
@@ -43,7 +43,7 @@ also the output of a boot ROM.
 
 ## Commands
 
-A program has these, and those that it adds with `console::command`:
+A program has these, and [those that it adds](#adding-commands):
 
 | command | |
 |---|---|
@@ -54,16 +54,61 @@ A program has these, and those that it adds with `console::command`:
 
 `wait MS` waits on the host, and `quit` ends a script.
 
-A command gets its whole line and answers a text or an error. It runs as a
-future on the thread of the [drivers](../crates/devkit/docs/device.md), so it
-may wait, but must not block. The host sends one command at a time and waits for
-the answer, for up to 30 seconds. In the simulator, the
+The host sends one command at a time and waits for the answer, until nothing of it
+has come for 30 seconds. In the simulator, the
 [simulator's own](simulator.md#commands) come first, and those that it does not
 know go to the program.
+
+`devkit cmd help` also shows what each command takes, for which it needs the ELF
+file of the program that runs. Without it, there are only the names.
 
 A script is a file with a command in each line. Empty lines and those that start
 with `#` do nothing. It waits until the program takes commands, and ends at the
 first error.
+
+### Adding commands
+
+```rust
+/// Sets the count, or tells it.
+#[console::command]
+async fn count(#[range(0..=1000)] n: Option<u32>) -> Result<String, String> {
+    ...
+}
+
+console::register(console::commands![count, sensor::calibrate]);
+```
+
+The name of the function is that of the command. `register` keeps the slice, and
+can be called again for others. A command takes the place of one that was
+registered before with the same name, but not of those that every program has.
+
+| argument | |
+|---|---|
+| `u8` to `u64`, `i8` to `i64`, `usize`, `isize`, `f32`, `f64` | `#[range(0..=9)]` limits it |
+| `bool` | `true` or `false` |
+| `String` | a word, or as the last argument, all that is left |
+| `String`, `&'static str` with `#[choices("a", "b")]` | one of these words |
+| `Option` of one of these | may be left out, if all after it may, too |
+
+Arguments are separated by spaces. If one is wrong or missing, or there are too
+many, the function is not called, and the answer is an error.
+
+A command runs as a future on the thread of the
+[drivers](../crates/devkit/docs/device.md), so it may wait, but must not block. It
+is dropped if the host gives another one before it returns. It returns a text, or
+an `Answer`, which also has data:
+
+```rust
+pub struct Answer {
+    pub text: String,
+    pub data: Vec<u8, Caps>,
+}
+```
+
+The text is a whole answer by itself. The data is more for those that know the
+command, and others only show the text. `devkit cmd` and `devkit script` know that
+of `help`. The data can be in any memory, and is sent once all of it is there. Text
+and data together have at most 16 MB.
 
 ## Monitor
 
@@ -148,7 +193,7 @@ byte, from the lowest on, with the top bit set if more follow.
 | 2, 3, 4 | a log that is longer: its first, middle and last packets | 2 ends with the number of the line; 3 and 4 start with it and that of the part |
 | 5 | dropped | how many logs were lost before this |
 | 6 | standard input or output | bytes |
-| 7 | command | the number of the request; request, answer or error, and whether more follows; text |
+| 7 | command | the number of the request, what the packet is, and [the rest](#requests-and-answers) |
 | 8 | status | from the program: whether it starts, is ready or was asked, the time and its build ID; from the host: asks for it |
 
 [`protocol.rs`](../crates/devkit/src/console/protocol.rs) defines all of it. The
@@ -162,6 +207,42 @@ A packet goes into the buffer of the console as a whole or not at all. A thread
 waits for room in it. What cannot wait, such as an interrupt handler, drops the
 packet if there is none, and so does everything while the host does not read. The
 next log that has room tells how many were lost.
+
+### Requests and answers
+
+| | | the rest |
+|---|---|---|
+| 0, 1 | a request: a part, and the last one | text |
+| 2 | a part of the text of an answer | text |
+| 5 | a part of its data | bytes |
+| 3, 4 | the end of an answer, or of an error | how many bytes of text and data came before, in 4 bytes, and the last part of the text |
+
+If the number of bytes is not that of what came, a part was lost, and the host
+makes the answer an error.
+
+### Schemas
+
+What a command takes is in the ELF's `.devkit_command`, and not in the program: a
+length of 2 bytes, and text.
+
+```
+count
+src/main.rs:29
+?n integer 0 1000
+
+Sets the count, or tells it.
+```
+
+After the name and the place of the function, there is a line for each argument,
+and after an empty line, the documentation. A `?` is for one that may be left out.
+The types are `integer LEAST GREATEST`, `number` and `number LEAST GREATEST`,
+`bool`, `choice WORD..` and `text`.
+
+The text that `help` answers is the names. The data has for each command the length
+of its name in a byte, the name, and a 0 with the address of the schema in 4 bytes,
+or a 1 with a schema as it is in the ELF file. The latter is for the commands of the
+host and the simulator, which they add to those of the program. The place in such a
+schema is empty.
 
 ## Reports
 

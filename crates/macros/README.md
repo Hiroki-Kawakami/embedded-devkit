@@ -1,9 +1,9 @@
 # devkit_macros
 
 Procedural macros, which need a crate of their own. `devkit` exports them, so
-other crates do not depend on this one. Besides `#[code]`, it has the helpers of
-`devkit::reg_fields!` and of the [log macros](../devkit/README.md#logging), which
-are not used directly.
+other crates do not depend on this one. Besides `#[code]` and `#[command]`, it has
+the helpers of `devkit::reg_fields!` and of the
+[log macros](../devkit/README.md#logging), which are not used directly.
 
 ## `#[code(group)]`
 
@@ -22,3 +22,16 @@ of groups.
 These are compile errors: an invalid group name, anything but a function, an
 `async fn`, and a function that already has `inline`. For a method, the attribute
 goes on the method, not on its `impl`.
+
+## `#[command]`
+
+Makes an `async fn` a [command of the console](../../docs/console.md#adding-commands),
+as `devkit::console::command`. The function stays as it is, without `#[range]` and
+`#[choices]`. Beside it, there is an enum of the same name, by which
+`console::commands!` finds the command: its name, the code that reads the arguments
+and calls the function, and the address of its
+[schema](../../docs/console.md#schemas).
+
+The types of the arguments are read as they are written, so an alias of one is a
+compile error. So are an argument that has to be given after one that may be left
+out, and a function that is not `async`, or returns nothing.

@@ -105,16 +105,70 @@ impl Host {
     }
 
     fn answer(&mut self, number: u8) -> (u8, String) {
-        let mut text = Vec::new();
+        let (kind, text, data) = self.answer_with_data(number);
+        assert_eq!(data, b"");
+        (kind, text)
+    }
+
+    fn answer_with_data(&mut self, number: u8) -> (u8, String, Vec<u8>) {
+        let (mut text, mut data) = (Vec::new(), Vec::new());
         loop {
             let (kind, content) = self.receive();
             assert_eq!((kind, content[0]), (protocol::COMMAND, number));
-            text.extend(&content[2..]);
-            if content[1] != protocol::ANSWER_PART {
-                return (content[1], String::from_utf8(text).unwrap());
+            match content[1] {
+                protocol::ANSWER_PART => text.extend(&content[2..]),
+                protocol::ANSWER_DATA => data.extend(&content[2..]),
+                kind => {
+                    assert_eq!(content[2..6], ((text.len() + data.len()) as u32).to_le_bytes());
+                    text.extend(&content[6..]);
+                    return (kind, String::from_utf8(text).unwrap(), data);
+                }
             }
         }
     }
+}
+
+#[command]
+async fn echo(text: Option<String>) -> Result<String, String> {
+    Ok(text.unwrap_or_default())
+}
+
+#[command]
+async fn fail() -> Result<String, &'static str> {
+    Err("no")
+}
+
+#[command]
+async fn hang() -> Result<String, String> {
+    core::future::pending().await
+}
+
+#[command]
+async fn late() -> Result<String, String> {
+    Ok("here".to_string())
+}
+
+#[command]
+async fn picture() -> Result<Answer, String> {
+    let mut answer = Answer::from("small".to_string());
+    answer.data.extend((0..1000).map(|i| i as u8));
+    Ok(answer)
+}
+
+/// Takes one of each.
+///
+///  With an indent.
+#[command]
+async fn all(
+    first: String,
+    #[range(-5..=5)] level: i8,
+    #[range(0..=1)] part: f32,
+    on: bool,
+    #[choices("up", "down")] way: &'static str,
+    word: String,
+    rest: Option<String>,
+) -> Result<String, String> {
+    Ok(std::format!("{first} {level} {part} {on} {way} {word} {rest:?}"))
 }
 
 // One test, as there is only one console.
@@ -142,31 +196,52 @@ fn the_host_and_the_program_talk() {
     // Other tests count what is left of the heap.
     input::forget();
 
-    command("echo", "TEXT", |line| async move { Ok(line) });
-    command("fail", "", |_| async { Err("no".to_string()) });
-    command("hang", "", |_| core::future::pending());
-    host.request(1, "echo  a b ");
-    assert_eq!(host.answer(1), (protocol::ANSWER_OK, "echo  a b ".into()));
+    register(commands![echo, fail, hang, picture, all]);
+    host.request(1, "echo  a  b ");
+    assert_eq!(host.answer(1), (protocol::ANSWER_OK, "a  b".into()));
     host.request(2, "fail");
     assert_eq!(host.answer(2), (protocol::ANSWER_ERROR, "no".into()));
     host.request(3, "");
     assert_eq!(host.answer(3), (protocol::ANSWER_OK, "".into()));
-    let long = "echo ".to_string() + &"é".repeat(400);
-    host.request(4, &long);
-    assert_eq!(host.answer(4), (protocol::ANSWER_OK, long));
+    // The last parts have as much as there is room for, or less.
+    for len in [0, 1, 122, 123, 247, 400] {
+        let long = "é".repeat(len);
+        host.request(4, &("echo ".to_string() + &long));
+        assert_eq!(host.answer(4), (protocol::ANSWER_OK, long));
+    }
 
     host.request(5, "help");
-    let (_, usage) = host.answer(5);
-    assert!(usage.ends_with("help, echo TEXT, fail, hang"), "{usage}");
+    let (_, names, data) = host.answer_with_data(5);
+    assert_eq!(names, "tap, down, move, up, reset, help, echo, fail, hang, picture, all");
+    assert!(data.starts_with(b"\x03tap\0") && data[9..].starts_with(b"\x04down\0"), "{data:?}");
     host.request(6, "hang");
     host.request(7, "tap 1");
-    assert_eq!(host.answer(7), (protocol::ANSWER_ERROR, "tap does not take 1 numbers".into()));
+    assert_eq!(host.answer(7), (protocol::ANSWER_ERROR, "Y is missing".into()));
+    host.request(8, "picture");
+    let picture: Vec<u8> = (0..1000).map(|i| i as u8).collect();
+    assert_eq!(host.answer_with_data(8), (protocol::ANSWER_OK, "small".into(), picture));
 
     // It is only added while the command waits for it.
-    host.request(8, "late");
+    host.request(9, "late");
     std::thread::sleep(Duration::from_millis(20));
-    command("late", "", |_| async { Ok("here".to_string()) });
-    assert_eq!(host.answer(8), (protocol::ANSWER_OK, "here".into()));
-    host.request(9, "jump 3");
-    assert_eq!(host.answer(9), (protocol::ANSWER_ERROR, std::format!("`jump 3` is none of: {usage}, late")));
+    register(commands![late]);
+    assert_eq!(host.answer(9), (protocol::ANSWER_OK, "here".into()));
+    host.request(10, "jump 3");
+    assert_eq!(host.answer(10), (protocol::ANSWER_ERROR, std::format!("`jump 3` is none of: {names}, late")));
+
+    for (line, answer) in [
+        ("all a -5 0.5 true up b  c  d ", Ok("a -5 0.5 true up b Some(\"c  d\")")),
+        ("all a 5 1 false down b", Ok("a 5 1 false down b None")),
+        ("all a 6 1 false down b", Err("`6` is no value for LEVEL")),
+        ("all a x 1 false down b", Err("`x` is no value for LEVEL")),
+        ("all a 5 1.5 false down b", Err("`1.5` is no value for PART")),
+        ("all a 5 1 yes down b", Err("`yes` is no value for ON")),
+        ("all a 5 1 true left b", Err("WAY is one of up, down, not `left`")),
+        ("all a 5 1 true up", Err("WORD is missing")),
+        ("fail now", Err("`now` is more than the command takes")),
+    ] {
+        host.request(11, line);
+        let kind = if answer.is_ok() { protocol::ANSWER_OK } else { protocol::ANSWER_ERROR };
+        assert_eq!(host.answer(11), (kind, answer.unwrap_or_else(|error| error).into()));
+    }
 }

@@ -55,7 +55,7 @@ impl Event {
     /// The text of an answer. Raises that of an error.
     fn result(&self) -> PyResult<&str> {
         match &self.0 {
-            wire::Event::Answer { result: Ok(text), .. } => Ok(text),
+            wire::Event::Answer { result: Ok(answer), .. } => Ok(&answer.text),
             wire::Event::Answer { result: Err(text), .. } => Err(error(text)),
             _ => Err(PyValueError::new_err("it is no answer")),
         }
@@ -102,11 +102,11 @@ impl Client {
         }
     }
 
-    /// The answer to the request `id`. Keeps the events before it for `next`.
+    /// The text of the answer to the request `id`. Keeps the events before it for `next`.
     fn answer(&mut self, py: Python, id: u32) -> PyResult<String> {
         loop {
             match py.detach(|| self.0.answer_timeout(id, SIGNAL_INTERVAL)).map_err(closed)? {
-                Some(answer) => return answer.map_err(error),
+                Some(answer) => return answer.map(|answer| answer.text).map_err(error),
                 None => py.check_signals()?,
             }
         }
@@ -190,6 +190,15 @@ impl Printer {
     fn event<'py>(&mut self, py: Python<'py>, event: &Event) -> PyResult<Bound<'py, PyBytes>> {
         self.0.event(&event.0)?;
         Ok(PyBytes::new(py, &std::mem::take(self.0.out())))
+    }
+
+    /// The commands in the answer to `help`, with what they take, or None if the
+    /// ELF file is not known to be that of the program, as `event` was told.
+    fn help(&self, answer: &Event) -> Option<String> {
+        match &answer.0 {
+            wire::Event::Answer { result: Ok(answer), .. } => self.0.help(answer),
+            _ => None,
+        }
     }
 
     /// `text` on a line of its own.

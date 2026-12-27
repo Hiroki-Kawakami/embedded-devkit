@@ -7,9 +7,20 @@
 
 #![feature(proc_macro_value)]
 
+mod command;
 mod log;
 
 use proc_macro::{Delimiter, Group, Ident, Span, TokenStream, TokenTree};
+
+/// Makes an `async fn` that returns a `Result<String, String>`, or one of an
+/// `Answer`, a command of the console, for `console::commands!`. Its arguments
+/// are integers, floats, `bool`s and `String`s, those at the end maybe in an
+/// `Option`. `#[range(0..=9)]` is for numbers, and `#[choices("a", "b")]` for a
+/// `String`. The host shows them with the documentation of the function.
+#[proc_macro_attribute]
+pub fn command(_: TokenStream, item: TokenStream) -> TokenStream {
+    command::expand(item).unwrap_or_else(|message| format!("::core::compile_error!({message:?});").parse().unwrap())
+}
 
 /// Puts a function into a group of code, whose memory the target's `code`
 /// settings choose: `#[code(my_isr)]` is for `my-isr` there. `#[code(ram)]` is
