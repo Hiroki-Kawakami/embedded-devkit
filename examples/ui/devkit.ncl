@@ -1,6 +1,6 @@
 fun devkit => devkit.app {
   name = "ui",
-  dependencies = ["devkit_gfx", "devkit_ui", "media_engine"],
+  dependencies = ["devkit_gfx", "devkit_harness", "devkit_ui", "media_engine"],
   resources = "resources/resources.ncl",
   partitions = [
     { name = "nvs", type = "nvs", size = 0x6000 },

@@ -19,7 +19,7 @@ the devices that applications use.
 | `RingBuffer` | a queue of bytes |
 | `claim` | which parts of the hardware are in use |
 | `reg` | access to registers, and `reg_block!` and `reg_fields!` to define them |
-| `platform` | what the arch and SoC crates implement |
+| `platform` | what the arch and SoC crates implement, and `reset`, which starts the program again |
 | `bitflags!`, `Zeroable` | sets of flags, and types that may be all zeros |
 | `log`, `error!`, `warn!`, `info!`, `debug!`, `trace!` | [logging](#logging) |
 | `entry!` | the entry point of a program: initializes the SoC and the board, starts the kernel and the [device](docs/device.md) thread, and awaits `board::init()` before `main` |

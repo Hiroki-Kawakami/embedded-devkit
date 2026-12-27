@@ -9,27 +9,29 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::command::when_set_up;
-use crate::device::touch::{Contact, Touch, on_display};
-use crate::executor::sleep;
-use crate::sync::{Mutex, Signal};
-use crate::time::Duration;
+use devkit::console;
+use devkit::device::touch::{Contact, Touch, on_display};
+use devkit::executor::{sleep, timeout};
+use devkit::sync::{Mutex, Signal};
+use devkit::time::{Duration, Instant};
 
+/// How long after the start the program may still set the panel up.
+const PATIENCE: Duration = Duration::from_secs(5);
 const TAP: Duration = Duration::from_millis(80);
 
 static FINGERS: Mutex<Vec<Contact>> = Mutex::new(Vec::new());
 
 /// Touches the panel for a moment.
-#[super::command]
-pub(super) async fn tap(x: u16, y: u16, id: Option<u8>) -> Result<String, String> {
+#[console::command]
+pub async fn tap(x: u16, y: u16, id: Option<u8>) -> Result<String, String> {
     down(x, y, id).await?;
     sleep(TAP).await;
     up(id).await
 }
 
 /// A finger touches the panel here. ID tells it from others.
-#[super::command]
-pub(super) async fn down(x: u16, y: u16, id: Option<u8>) -> Result<String, String> {
+#[console::command]
+pub async fn down(x: u16, y: u16, id: Option<u8>) -> Result<String, String> {
     let finger = Contact { x, y, id: id.unwrap_or(0) };
     let panel = panel().await?;
     let info = panel.info();
@@ -50,14 +52,14 @@ pub(super) async fn down(x: u16, y: u16, id: Option<u8>) -> Result<String, Strin
 }
 
 /// The finger is here now.
-#[super::command]
-pub(super) async fn r#move(x: u16, y: u16, id: Option<u8>) -> Result<String, String> {
+#[console::command]
+pub async fn r#move(x: u16, y: u16, id: Option<u8>) -> Result<String, String> {
     down(x, y, id).await
 }
 
 /// The finger does not touch the panel any more.
-#[super::command]
-pub(super) async fn up(id: Option<u8>) -> Result<String, String> {
+#[console::command]
+pub async fn up(id: Option<u8>) -> Result<String, String> {
     let id = id.unwrap_or(0);
     let panel = panel().await?;
     let mut fingers = FINGERS.lock();
@@ -70,5 +72,18 @@ pub(super) async fn up(id: Option<u8>) -> Result<String, String> {
 async fn panel() -> Result<Touch, String> {
     static ADDED: Signal<()> = Signal::new();
     let _watch = Touch::watch(|_| ADDED.signal(()));
-    when_set_up(&ADDED, || Touch::find(on_display()).next()).await.ok_or_else(|| "there is no touch panel".into())
+    loop {
+        let left = PATIENCE.saturating_sub(Instant::now().since_boot());
+        if let Some(panel) = Touch::find(on_display()).next() {
+            return Ok(panel);
+        }
+        if left.is_zero() {
+            return Err("there is no touch panel".into());
+        }
+        // Looks once more after the time is up.
+        let _ = timeout(left, ADDED.wait_async()).await;
+    }
 }
+
+#[cfg(test)]
+mod tests;

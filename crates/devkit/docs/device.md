@@ -261,6 +261,7 @@ let subscription = Touch::subscribe(
 `subscribe` takes the devices whose `Info` its first argument is true for, such
 as `on_display()` for those on a display, also those registered later, and calls the callback with each of their samples, as
 `Input::subscribe` does. `contacts(out)` gives the fingers of the latest sample.
+`pretend` reports a sample in place of the driver, for tests.
 
 Points are where the chip saw them, not turned or scaled for a display. `Info`
 has what it takes to place them, for what draws on the display to use:

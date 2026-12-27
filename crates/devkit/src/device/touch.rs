@@ -273,10 +273,9 @@ impl Touch {
         Subscription { subscriber, watch: Some(watch) }
     }
 
-    /// As if the driver had read `contacts`. On the thread of the drivers, where
-    /// callbacks run.
-    #[cfg(devkit_console_format = "packet")]
-    pub(crate) fn pretend(&self, contacts: &[Contact]) {
+    /// As if the driver had read `contacts`, for tests. To be called on the thread
+    /// of the drivers, as it runs the callbacks.
+    pub fn pretend(&self, contacts: &[Contact]) {
         self.driver().samples().emit(contacts, Instant::now());
     }
 

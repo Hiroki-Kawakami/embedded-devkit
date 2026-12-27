@@ -15,19 +15,15 @@ use core::task::Poll;
 
 use super::call::{Line, Running};
 use super::protocol::{self, Frame};
-use super::touch;
 use crate::device::serial::Serial;
 use crate::executor::{sleep, timeout};
 use crate::heap::Caps;
-use crate::platform;
 use crate::sync::{Mutex, Signal};
 use crate::time::{Duration, Instant};
 
-/// How long after the start a command waits for what it needs, which the
-/// program may still set up.
+/// How long after the start the program may still add a command that the host
+/// gives.
 const PATIENCE: Duration = Duration::from_secs(5);
-/// Long enough for what is in the buffers to go out.
-const RESET_DELAY: Duration = Duration::from_millis(100);
 const SEND_INTERVAL: Duration = Duration::from_millis(1);
 const SEND_TRIES: usize = 1000;
 
@@ -67,8 +63,7 @@ static COMMANDS: Mutex<Vec<&'static [Command]>> = Mutex::new(Vec::new());
 static ADDED: Signal<()> = Signal::new();
 static REQUEST: Signal<(u8, String)> = Signal::new();
 
-const RESET: &str = "reset";
-const BUILT_IN: &[Command] = super::commands![touch::tap, touch::down, touch::r#move, touch::up, reset, help];
+const BUILT_IN: &[Command] = super::commands![help];
 
 /// Adds commands, each of them instead of one of the same name if there is one.
 /// They run on the thread of the drivers, so they must not block, and are
@@ -92,13 +87,6 @@ fn all() -> Vec<&'static Command> {
         }
     }
     all
-}
-
-/// Starts the program again.
-#[super::command]
-async fn reset() -> Result<String, String> {
-    // `run` does it, once the answer is sent.
-    Ok(String::new())
 }
 
 /// Lists the commands.
@@ -130,48 +118,33 @@ pub(super) async fn run(serial: Serial) {
             Some(request) => request,
             None => REQUEST.wait_async().await,
         };
-        let is_reset = line.trim() == RESET;
-        {
-            // The host gives another one once it has the answer, or no longer
-            // waits for it.
-            let mut answer = pin!(async {
-                let result = execute(line).await;
-                send(&serial, number, result).await;
-            });
-            let mut other = pin!(REQUEST.wait_async());
-            next = poll_fn(|cx| match answer.as_mut().poll(cx) {
-                Poll::Ready(()) => Poll::Ready(None),
-                Poll::Pending => other.as_mut().poll(cx).map(Some),
-            })
-            .await;
-        }
-        if is_reset && next.is_none() {
-            sleep(RESET_DELAY).await;
-            platform::reset();
-        }
+        // The host gives another one once it has the answer, or no longer waits
+        // for it.
+        let mut answer = pin!(async {
+            let result = execute(line).await;
+            send(&serial, number, result).await;
+        });
+        let mut other = pin!(REQUEST.wait_async());
+        next = poll_fn(|cx| match answer.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(None),
+            Poll::Pending => other.as_mut().poll(cx).map(Some),
+        })
+        .await;
     }
 }
 
 async fn execute(line: String) -> Result<Answer, String> {
     let Some(name) = line.split_whitespace().next() else { return Ok(String::new().into()) };
-    let find = || all().into_iter().find(|c| c.name == name);
-    match when_set_up(&ADDED, find).await {
-        Some(command) => (command.run)(line).await,
-        None => Err(format!("`{line}` is none of: {}", names())),
-    }
-}
-
-/// What `find` returns, for which it is called again after `changed` while the
-/// program may still start.
-pub(super) async fn when_set_up<T>(changed: &Signal<()>, find: impl Fn() -> Option<T>) -> Option<T> {
     loop {
-        let found = find();
         let left = PATIENCE.saturating_sub(Instant::now().since_boot());
-        if found.is_some() || left.is_zero() {
-            return found;
+        if let Some(command) = all().into_iter().find(|c| c.name == name) {
+            return (command.run)(line).await;
+        }
+        if left.is_zero() {
+            return Err(format!("`{line}` is none of: {}", names()));
         }
         // Looks once more after the time is up.
-        let _ = timeout(left, changed.wait_async()).await;
+        let _ = timeout(left, ADDED.wait_async()).await;
     }
 }
 

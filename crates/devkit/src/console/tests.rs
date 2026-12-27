@@ -212,11 +212,11 @@ fn the_host_and_the_program_talk() {
 
     host.request(5, "help");
     let (_, names, data) = host.answer_with_data(5);
-    assert_eq!(names, "tap, down, move, up, reset, help, echo, fail, hang, picture, all");
-    assert!(data.starts_with(b"\x03tap\0") && data[9..].starts_with(b"\x04down\0"), "{data:?}");
+    assert_eq!(names, "help, echo, fail, hang, picture, all");
+    assert!(data.starts_with(b"\x04help\0") && data[10..].starts_with(b"\x04echo\0"), "{data:?}");
     host.request(6, "hang");
-    host.request(7, "tap 1");
-    assert_eq!(host.answer(7), (protocol::ANSWER_ERROR, "Y is missing".into()));
+    host.request(7, "fail 1");
+    assert_eq!(host.answer(7), (protocol::ANSWER_ERROR, "`1` is more than the command takes".into()));
     host.request(8, "picture");
     let picture: Vec<u8> = (0..1000).map(|i| i as u8).collect();
     assert_eq!(host.answer_with_data(8), (protocol::ANSWER_OK, "small".into(), picture));

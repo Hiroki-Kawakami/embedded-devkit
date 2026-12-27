@@ -43,14 +43,14 @@ also the output of a boot ROM.
 
 ## Commands
 
-A program has these, and [those that it adds](#adding-commands):
+Every program has `help`, which lists the commands. Crates have these, and a program
+can [add its own](#adding-commands):
 
 | command | |
 |---|---|
-| `tap X Y [ID]`, `down X Y [ID]`, `move X Y [ID]`, `up [ID]` | a finger on the first touch panel, as [in the simulator](simulator.md#commands) |
+| `tap X Y [ID]`, `down X Y [ID]`, `move X Y [ID]`, `up [ID]` | with [`devkit_harness`](../crates/harness/README.md): a finger on the first touch panel, as [in the simulator](simulator.md#commands) |
+| `reset` | with `devkit_harness`: starts the program again |
 | `settle [MS]` | with [`devkit_ui`](../crates/ui/README.md#testing): waits until nothing moves on the screen, for up to 5 seconds or `MS` |
-| `reset` | starts the program again |
-| `help` | lists the commands |
 
 `wait MS` waits on the host, and `quit` ends a script.
 
@@ -80,7 +80,7 @@ console::register(console::commands![count, sensor::calibrate]);
 
 The name of the function is that of the command. `register` keeps the slice, and
 can be called again for others. A command takes the place of one that was
-registered before with the same name, but not of those that every program has.
+registered before with the same name, but not of `help`.
 
 | argument | |
 |---|---|

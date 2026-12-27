@@ -27,6 +27,7 @@ use screens::{Home, StatusBar, StatusMsg};
 devkit::entry!(main);
 
 fn main() -> ! {
+    devkit_harness::start();
     if !resources::mount() {
         error!("there is no text without the resources");
     }

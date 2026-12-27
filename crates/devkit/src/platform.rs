@@ -320,14 +320,15 @@ unsafe extern "Rust" {
     pub(crate) fn __devkit_critical_exit(restore: bool);
     pub(crate) safe fn __devkit_can_wait() -> bool;
     pub(crate) safe fn __devkit_now() -> u64;
-    #[cfg(devkit_console_format = "packet")]
-    pub(crate) safe fn __devkit_reset() -> !;
+    safe fn __devkit_reset() -> !;
     pub(crate) safe fn __devkit_cache_writeback(start: usize, len: usize);
     pub(crate) fn __devkit_cache_invalidate(start: usize, len: usize);
 }
 
-#[cfg(devkit_console_format = "packet")]
-pub(crate) use __devkit_reset as reset;
+/// Resets the chip, which starts the program in flash.
+pub fn reset() -> ! {
+    __devkit_reset()
+}
 
 pub(crate) use {
     __devkit_cache_invalidate as cache_invalidate, __devkit_cache_writeback as cache_writeback,

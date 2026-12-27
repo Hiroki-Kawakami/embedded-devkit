@@ -48,6 +48,7 @@ enum Draw {
 }
 
 fn main() -> ! {
+    devkit_harness::start();
     let (Some(display), Some(touch)) = (Display::first(), Touch::first()) else {
         error!("no display or no touch panel");
         loop {

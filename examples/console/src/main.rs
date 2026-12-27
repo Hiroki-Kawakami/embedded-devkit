@@ -45,6 +45,7 @@ async fn reach(n: u32) -> Result<String, String> {
 }
 
 fn main() -> ! {
+    devkit_harness::start();
     console::register(console::commands![count, reach]);
     println!("Type a line:");
     let counting = async {

@@ -20,8 +20,6 @@ mod receive;
 #[cfg(devkit_console_format = "packet")]
 #[doc(hidden)]
 pub mod record;
-#[cfg(devkit_console_format = "packet")]
-mod touch;
 
 use crate::device::serial::Serial;
 use crate::sync::OnceLock;

@@ -1,5 +1,6 @@
 fun devkit => devkit.app {
   name = "console",
+  dependencies = ["devkit_harness"],
   default_target = "sim",
   targets = {
     pico = { board = "raspberrypi_pico", config.board.console = "usb" },
