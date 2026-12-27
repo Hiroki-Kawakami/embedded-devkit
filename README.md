@@ -121,6 +121,8 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 | [`devkit_nvs`](crates/nvs/README.md) | keys and values kept in a partition of the flash |
 | [`devkit_net`](crates/net/README.md) | an IPv4 network stack over the network interfaces of the devices, with sockets, DHCP and DNS |
 | [`devkit_gfx`](crates/gfx/README.md) | 2D rendering into memory: shapes, text and images |
+| [`devkit_compression`](crates/compression/README.md) | streaming decompressors: DEFLATE and LZW |
+| [`devkit_image`](crates/image/README.md) | pictures decoded, resized, recolored and encoded a row at a time |
 | [`media_engine`](crates/media_engine/README.md) | hardware that transforms, blends, fills and decodes pictures in memory |
 | [`devkit_ui`](crates/ui/README.md) | user interfaces from components, with layout, touch, themes and transitions |
 | [`devkit_harness`](crates/harness/README.md) | commands of the console that touch the screen and reset the board, for scripts |

@@ -212,15 +212,30 @@ impl Builder {
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
     {
+        let (builder, f) = self.prepare(f);
+        builder.spawn(f).map(JoinHandle).map_err(|_| super::SpawnError::NoMemory)
+    }
+
+    pub fn spawn_scoped<'scope, 'env, F, T>(
+        self,
+        scope: &'scope Scope<'scope, 'env>,
+        f: F,
+    ) -> Result<ScopedJoinHandle<'scope, T>, super::SpawnError>
+    where
+        F: FnOnce() -> T + Send + 'scope,
+        T: Send + 'scope,
+    {
+        let (builder, f) = self.prepare(f);
+        builder.spawn_scoped(&scope.0, f).map(ScopedJoinHandle).map_err(|_| super::SpawnError::NoMemory)
+    }
+
+    fn prepare<T>(self, f: impl FnOnce() -> T) -> (thread::Builder, impl FnOnce() -> T) {
         let priority = self.priority;
-        let inner = thread::Builder::new()
-            .name(self.name)
-            .spawn(move || {
-                set_priority(current_id(), priority);
-                f()
-            })
-            .map_err(|_| super::SpawnError::NoMemory)?;
-        Ok(JoinHandle(inner))
+        let f = move || {
+            set_priority(current_id(), priority);
+            f()
+        };
+        (thread::Builder::new().name(self.name), f)
     }
 }
 
@@ -235,4 +250,42 @@ impl<T> JoinHandle<T> {
     pub fn is_finished(&self) -> bool {
         self.0.is_finished()
     }
+}
+
+#[repr(transparent)]
+pub struct Scope<'scope, 'env: 'scope>(thread::Scope<'scope, 'env>);
+
+pub struct ScopedJoinHandle<'scope, T>(thread::ScopedJoinHandle<'scope, T>);
+
+impl<T> ScopedJoinHandle<'_, T> {
+    /// Panics where the thread panicked.
+    pub fn join(self) -> T {
+        self.0.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.0.is_finished()
+    }
+}
+
+impl<'scope> Scope<'scope, '_> {
+    pub fn spawn<F, T>(&'scope self, f: F) -> ScopedJoinHandle<'scope, T>
+    where
+        F: FnOnce() -> T + Send + 'scope,
+        T: Send + 'scope,
+    {
+        match Builder::new().spawn_scoped(self, f) {
+            Ok(handle) => handle,
+            Err(e) => panic!("failed to spawn thread: {e:?}"),
+        }
+    }
+}
+
+/// Threads spawned on the scope may borrow from the caller; all of them have
+/// finished when this returns.
+pub fn scope<'env, F, T>(f: F) -> T
+where
+    F: for<'scope> FnOnce(&'scope Scope<'scope, 'env>) -> T,
+{
+    thread::scope(|scope| f(unsafe { &*ptr::from_ref(scope).cast() }))
 }
