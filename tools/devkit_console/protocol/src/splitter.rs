@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use crate::protocol::{MAX_SEGMENT, decode};
+use crate::packet::{MAX_SEGMENT, decode};
 
 /// How long nothing has to come before `Splitter::flush` is called.
 pub const IDLE: Duration = Duration::from_millis(200);
@@ -79,7 +79,7 @@ fn is_text(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{Frame, LOG, STDIO};
+    use crate::packet::{Frame, LOG, STDIO};
 
     fn frame(kind: u8, content: &[u8]) -> Vec<u8> {
         let mut frame = Frame::new(kind);

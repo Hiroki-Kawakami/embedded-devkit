@@ -1,4 +1,6 @@
 # embedded-devkit command line. See docs/cli.md.
+import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -25,11 +27,21 @@ PORT = arg("--port", metavar="D", help="the device for the console and to write 
 CONSOLE_PORT = arg("--console-port", metavar="D", help="that for the console only")
 FLASH_PORT = arg("--flash-port", metavar="D", help="that to write to flash through only")
 DEBUGGER = arg("--debugger", metavar="D", help="the debugger, for a runner that goes through one")
-PLAIN = arg("--plain", action="store_true", help="print lines rather than use the whole screen")
+SHOWN = [arg("--level", metavar="LEVEL", choices=monitor.LEVELS,
+             help=f"show only logs that are at least as severe: {', '.join(monitor.LEVELS)}"),
+         arg("--module", metavar="TEXT", default="", help="show only logs of modules that have this in their name"),
+         arg("--logs", action="store_true", help="show the logs, but not the standard output"),
+         arg("--stdout", action="store_true", help="show the standard output, but not the logs")]
 
 
 def profile(args):
     return "debug" if args.debug else "release"
+
+
+def shown(args):
+    """What the options of `SHOWN` say, for a `Viewer`."""
+    both = args.logs == args.stdout
+    return {"level": args.level, "module": args.module, "logs": both or args.logs, "output": both or args.stdout}
 
 
 @command(PROJECT, "targets")
@@ -94,8 +106,8 @@ def build(args):
 
 
 @command(PROJECT, "run", TARGET, RUNNER, PORT, CONSOLE_PORT, FLASH_PORT, DEBUGGER,
-         arg("--script", metavar="FILE", help="carry out the commands in the file, and end"), PLAIN, DEBUG,
-         VERBOSE, rest="args")
+         arg("--script", metavar="FILE", help="carry out the commands in the file, and end"), *SHOWN,
+         DEBUG, VERBOSE, rest="args")
 def run(args):
     """build, then start it with a runner of the soc, which may take arguments,
     and show it as `monitor` does, or carry out a script and end"""
@@ -107,7 +119,7 @@ def run(args):
     runner = choose_runner(args, target, host, host.runners)
     connection = (host.console if needs_console else host.connection)(target, selected)
     made = build_target(args, target, host)
-    return host.run(runner, made, connection, selected.debugger, args.rest, args.script, args.plain)
+    return host.run(runner, made, connection, selected.debugger, args.rest, args.script, shown(args))
 
 
 @command(PROJECT, "flash", TARGET, RUNNER, PORT, FLASH_PORT, DEBUGGER, DEBUG, VERBOSE)
@@ -122,24 +134,24 @@ def flash(args):
 
 
 def running(project, name, profile, args):
-    """The options of devkit-monitor for the program that runs, and its ELF."""
+    """The connection to the program that runs, and its ELF."""
     target = Target(project, project.target(name))
     host = target.host
-    return host.console(target, host.select(target, args.port, args.console_port)).options, target.elf(profile)
+    return host.console(target, host.select(target, args.port, args.console_port)), target.elf(profile)
 
 
-@command(PROGRAM, "monitor", TARGET, PORT, CONSOLE_PORT, PLAIN, DEBUG)
+@command(PROGRAM, "monitor", TARGET, PORT, CONSOLE_PORT, *SHOWN, DEBUG)
 def show(args):
-    """show its logs and output, and send it commands and input"""
-    program = running(Project.find(args.dir), args.target, profile(args), args)
-    return monitor.execute(monitor.command(*program, plain=args.plain))
+    """show its logs and output, and send it the lines that are typed"""
+    connection, elf = running(Project.find(args.dir), args.target, profile(args), args)
+    return monitor.show(connection, monitor.Monitor(elf, **shown(args)))
 
 
 @command(PROGRAM, "script", TARGET, arg("file", metavar="FILE"), PORT, CONSOLE_PORT, DEBUG)
 def script(args):
     """carry out the commands in a file"""
-    program = running(Project.find(args.dir), args.target, profile(args), args)
-    return monitor.execute(monitor.command(*program, script=args.file))
+    connection, elf = running(Project.find(args.dir), args.target, profile(args), args)
+    return monitor.show(connection, monitor.Script(elf, args.file))
 
 
 def target_first(project, names):
@@ -156,7 +168,8 @@ def cmd(args):
     if not lines:
         raise Error("there is no command")
     connection, _ = running(project, name, "release", args)
-    return monitor.execute([monitor.tool(), "cmd", *connection, "--", *lines])
+    monitor.command(connection, lines)
+    return 0
 
 
 @command(DEVICES, "devices",
@@ -259,4 +272,10 @@ def main():
     except Error as e:
         message = str(e).removesuffix(e.failed)
         terminal.err.write(f"{style('error:', 'bold', 'red')} {message}{style(e.failed, 'bold', 'red')}")
+        sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(128 + signal.SIGINT)
+    except BrokenPipeError:
+        # Python writes what is left once more as it exits.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         sys.exit(1)

@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-devkit-console = { path = "../devkit_console" }
+devkit-console-protocol = { path = "../devkit_console/protocol" }
 
 [profile.dev]
 opt-level = 1

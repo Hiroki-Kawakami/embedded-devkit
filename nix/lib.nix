@@ -55,17 +55,20 @@ rec {
         };
       };
 
+      console = import ./console.nix { inherit pkgs; };
       # By path rather than on PATH, as some have the same name: several OpenOCDs.
       hostTools = {
-        "devkit-monitor" = "${import ./monitor.nix { inherit pkgs; }}/bin/devkit-monitor";
+        "devkit-console-python" = "${console}/lib/libdevkit_console${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+        "devkit-console-serial" = "${console}/bin/devkit-console-serial";
         "devkit-resgen" ="${import ./resgen.nix { inherit pkgs; }}/bin/devkit-resgen";
         "devkit-simulator" = "${import ./simulator.nix { inherit pkgs; }}/bin/devkit-simulator";
         "esptool" = "${pkgs.esptool}/bin/esptool";
+        "llvm-symbolizer" = "${pkgs.llvm}/bin/llvm-symbolizer";
         "openocd-raspberrypi" = "${import ./openocd-raspberrypi.nix { inherit pkgs; }}/libexec/openocd/openocd";
         "picotool" = "${pkgs.picotool}/bin/picotool";
       };
-      toolNames = lib.unique ([ "devkit-monitor" ] ++ lib.concatMap (s: (socInfo s).tools) socs
-        ++ lib.optional resources "devkit-resgen");
+      toolNames = lib.unique ([ "devkit-console-python" "devkit-console-serial" "llvm-symbolizer" ]
+        ++ lib.concatMap (s: (socInfo s).tools) socs ++ lib.optional resources "devkit-resgen");
       tools = (pkgs.formats.toml { }).generate "devkit-host-tools.toml"
         (lib.genAttrs toolNames (t: hostTools.${t} or (throw "host tool `${t}` is not known")));
     in

@@ -67,20 +67,31 @@ first error.
 
 ## Monitor
 
-In a terminal, `devkit monitor` and `devkit run` show logs and output on the
-whole screen, with a line for input:
+`devkit monitor` and `devkit run` print logs and output line by line, until
+Ctrl-C or the end of the program. In a terminal, each line that is typed goes to
+the standard input of the program. Commands are sent with `devkit cmd`, from
+another terminal.
 
-| key | |
+| option | |
 |---|---|
-| Tab | the line is a command, or a line of the standard input |
-| Enter, ↑, ↓ | send it; the ones before |
-| Ctrl-T | logs, the standard output, or both |
-| Ctrl-L | the least severe level that is shown |
-| Ctrl-O, Ctrl-F | show only logs of modules, or lines, that have this text |
-| Ctrl-S, Page Up, Page Down | stop and go on; look at what came before |
-| Ctrl-C | quit |
+| `--level LEVEL` | only logs that are at least as severe: `error`, `warn`, `info`, `debug` or `trace` |
+| `--module TEXT` | only logs of modules that have this in their name |
+| `--logs`, `--stdout` | only the logs, or only the standard output |
 
-With `--plain`, or if the output is not a terminal, it prints lines instead.
+Text in no packet, such as the report of a panic or a fault, is always shown, and
+so are the lines of the host, which start with `---`.
+
+After a line with the registers of a fault, the host tells where in the sources
+they point to: the function, after those that are inlined there. For the return
+address, `RA` or `LR`, that is the call. It needs the ELF file of the program that
+runs.
+
+```
+exception 4: PC 4000562e RA 4000529a SP 80005b30 MTVAL f0000001
+--- PC 4000562e core::ptr::read_volatile::<u32> at core/src/ptr/mod.rs:2168
+---   inlined in app::read_sensor at src/main.rs:12
+--- RA 4000529a app::sample at src/main.rs:22
+```
 
 The port is that of the [device](cli.md#devices) that is named or kept to, or the
 only one with the USB IDs of the board. A UART behind an adapter always has to be
@@ -93,7 +104,8 @@ that has the port, and shares it over a Unix socket in `$XDG_RUNTIME_DIR/devkit`
 or `/tmp/devkit-<uid>`, which only the user can open. The process ends once
 nobody uses it any more. It passes on packets as they are, and keeps none: each
 of its clients reads the ELF file for itself, and shows what comes after it was
-opened.
+opened. After an update of the tools, a process of another version may still have
+the port: it ends once those that use it are closed.
 
 | | others meanwhile |
 |---|---|
@@ -107,9 +119,10 @@ again after that, or if the tool is killed, but only if somebody shows the progr
 or sends it something, and an open monitor goes on with the new program and its
 ELF file. A port that is gone, as USB is during a reset, is waited for.
 
-`devkit run` writes the flash with the chip stopped, connects the monitor, and
+`devkit run` writes the flash with the chip stopped, connects to the console, and
 starts the program after that. It ends without starting it if the port of the
-monitor does not open.
+console does not open. One that is not there yet is waited for after the start,
+for up to 10 seconds.
 
 `devkit run sim` shares the simulator in the same way.
 
@@ -148,12 +161,19 @@ next log that has room tells how many were lost.
 
 ## Tools
 
+`tools/devkit_console` is a cargo workspace:
+
 | | |
 |---|---|
-| `tools/devkit_console` | a library: reads ELF files and packets, and shares a program over a socket |
-| `tools/devkit_monitor` | `devkit-monitor`, which the CLI calls with the port and the ELF file |
+| `protocol` | a library: reads ELF files and packets, makes them text, and shares a program over a socket. The [simulator](simulator.md) uses it too |
+| `serial` | `devkit-console-serial`, the process that has a port and shares it |
+| `python` | `devkit_console`, a Python module that has the client and the text of `protocol` |
+
+`console.py` and `monitor.py` of the CLI choose the port, connect and show the
+program. They load the module only when they need the console, from the path in
+`DEVKIT_HOST_TOOLS`; everything else in the CLI needs only Python.
 
 ```sh
-cd tools/devkit_monitor
-cargo test --release
+cd tools/devkit_console
+nix-shell -p cargo rustc python3 --run "cargo test --workspace"
 ```

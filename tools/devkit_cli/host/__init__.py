@@ -8,6 +8,7 @@ import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .. import console as consoles
 from .. import devices, monitor, openocd, partitions, usb
 from ..error import Error
 from ..image import Image
@@ -168,11 +169,11 @@ class Host:
 
     def connection(self, target, selected):
         """To the program of `target`, on the `selected` devices, or the only
-        board there is. Its `options` are None if that does not tell where the
-        console is."""
+        board there is. A `Board` has None as `wanted` if that does not tell
+        where the console is."""
         resolved = target.resolved
         if resolved.console == "socket":
-            return monitor.Socket(monitor.socket_path(target.dir))
+            return consoles.Socket(consoles.socket_path(target.dir))
         console, flash = selected.console, selected.flash
         option = "--flash-port" if console or resolved.console == "uart" else "--port"
         if resolved.console == "usb":
@@ -183,16 +184,16 @@ class Host:
                 flash = console
             elif flash and not console and usb.can_be_board(flash, ids):
                 console = flash
-        options = {
-            "usb": monitor.port_options(console, resolved.usb_ids),
-            "uart": monitor.port_options(console),
+        wanted = {
+            "usb": consoles.wanted(console, resolved.usb_ids),
+            "uart": consoles.wanted(console),
         }.get(resolved.console)
-        return monitor.Board(options, flash, resolved.usb_ids, option, resolved.console == "usb")
+        return consoles.Board(wanted, flash, resolved.usb_ids, option, resolved.console == "usb")
 
     def console(self, target, selected):
         """The `connection`, for what needs the console."""
         connection = self.connection(target, selected)
-        if connection.options is None:
+        if isinstance(connection, consoles.Board) and connection.wanted is None:
             raise Error({
                 "none": "the target has no console",
                 "uart": "the console of the target is a UART; name the serial port that it is connected to with "
@@ -297,9 +298,9 @@ class Host:
         connection.flash(lambda port: function(build, **self.selection(function, build, connection, port, debugger)),
                          function.selects_by == "path")
 
-    def run(self, name, build, connection, debugger, args, script, plain):
-        """Starts `build` with the runner `name`, and shows it or carries out
-        `script`. Returns the status."""
+    def run(self, name, build, connection, debugger, args, script, shown):
+        """Starts `build` with the runner `name`, and shows what is `shown` of
+        it, or carries out `script` meanwhile. Returns the status."""
         function = self.runners[name]
         if args and not function.takes_args:
             raise Error(f"runner `{name}` takes no arguments")
@@ -307,8 +308,8 @@ class Host:
 
         def launch(port):
             return function(build, **self.selection(function, build, connection, port, debugger), **options)
-        return connection.run(launch, function.selects_by == "path",
-                              lambda options: monitor.command(options, build.elf, script, plain))
+        viewer = monitor.Script(build.elf, script, **shown) if script else monitor.Monitor(build.elf, **shown)
+        return connection.run(launch, function.selects_by == "path", viewer)
 
 
 def load_file(path, name):

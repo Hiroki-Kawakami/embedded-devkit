@@ -191,8 +191,8 @@ devkit monitor sim
 ```
 
 Nothing is reset: a script goes on from where the program is, unless its first
-line is `reset`. `devkit-simulator --socket PATH app.sim` shares a program that
-goes on without clients, with `devkit-monitor monitor --socket PATH`.
+line is `reset`. `devkit-simulator --socket PATH app.sim` prints what the program
+sends, shares it at `PATH`, and goes on without clients.
 
 ## GDB
 

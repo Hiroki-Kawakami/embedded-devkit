@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::thread;
 
-use devkit_console::elf::Elf;
+use devkit_console_protocol::elf::Elf;
 
 use crate::bus::{Bus, Line};
 use crate::clock::Clock;

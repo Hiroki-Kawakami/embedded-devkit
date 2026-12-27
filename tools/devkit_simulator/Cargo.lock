@@ -3,12 +3,12 @@
 version = 4
 
 [[package]]
-name = "devkit-console"
+name = "devkit-console-protocol"
 version = "0.1.0"
 
 [[package]]
 name = "devkit-simulator"
 version = "0.1.0"
 dependencies = [
- "devkit-console",
+ "devkit-console-protocol",
 ]

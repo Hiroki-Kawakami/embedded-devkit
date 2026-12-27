@@ -10,13 +10,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use devkit_console::hub::{Hub, Machine, Socket};
-use devkit_console::link::{self, Link};
-use devkit_console::splitter::IDLE;
-use devkit_console::wire::{Event, Port as PortState};
+use devkit_console_protocol::hub::{Hub, Machine, Socket};
+use devkit_console_protocol::link::{self, Link};
+use devkit_console_protocol::splitter::IDLE;
+use devkit_console_protocol::wire::{Event, Port as PortState};
 use serialport::{ClearBuffer, SerialPort};
 
-use crate::port::{BUSY, Port, READY};
+use crate::port::Port;
 
 /// That of the boards' UARTs. USB devices do not care.
 const BAUD_RATE: u32 = 115_200;
@@ -250,26 +250,27 @@ impl Machine for Serial {
     }
 }
 
-/// Says `READY`, `BUSY` or an error on stdout first. With `is_idle`, the port is
-/// only opened once somebody wants it.
+/// Says what became of it on stdout first. With `is_idle`, the port is only
+/// opened once somebody wants it.
 pub fn serve(path: &str, is_idle: bool) {
-    match start(path, is_idle) {
-        Ok(Some((serial, port, socket))) => {
-            println!("{READY}");
+    let port = Port::at(path);
+    let started = port.socket().and_then(|socket| Ok((socket, start(port, is_idle)?)));
+    match started {
+        Ok((path, Some((serial, port, socket)))) => {
+            println!("ready {}", path.display());
             serial.run(port);
             serial.hub.end();
             serial.port.remove_note();
             drop(socket);
         }
-        Ok(None) => println!("{BUSY}"),
+        Ok((path, None)) => println!("busy {}", path.display()),
         Err(error) => println!("{error}"),
     }
 }
 
 type Started = (Arc<Serial>, Option<Box<dyn SerialPort>>, (Socket, std::fs::File));
 
-fn start(path: &str, is_idle: bool) -> Result<Option<Started>, String> {
-    let port = Port::at(path);
+fn start(port: Port, is_idle: bool) -> Result<Option<Started>, String> {
     let Some(lock) = port.lock()? else { return Ok(None) };
     // It may just come or go.
     let begin = Instant::now();
@@ -285,7 +286,7 @@ fn start(path: &str, is_idle: bool) -> Result<Option<Started>, String> {
         // What came while nobody was there may be cut off.
         let _ = opened.clear(ClearBuffer::Output);
     }
-    let hub = Hub::new(path, true);
+    let hub = Hub::new(&port.path, true);
     let state = State {
         link: Link::default(),
         is_open: false,

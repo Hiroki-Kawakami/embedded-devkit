@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use crate::protocol::{self, Frame, MAX_CONTENT};
+use crate::packet::{self, Frame, MAX_CONTENT};
 use crate::splitter::{Piece, Splitter};
 use crate::wire::Event;
 
@@ -61,9 +61,9 @@ impl Link {
         self.request = Some(Request { number, answer: Vec::new(), result: None });
         let mut parts: VecDeque<_> = line.as_bytes().chunks(MAX_CONTENT - 2).collect();
         let last = parts.pop_back().unwrap_or_default();
-        let part = |kind: u8, text: &[u8]| frame(protocol::COMMAND, &[&[number, kind], text].concat());
-        let mut bytes: Vec<u8> = parts.into_iter().flat_map(|text| part(protocol::REQUEST_PART, text)).collect();
-        bytes.extend(part(protocol::REQUEST, last));
+        let part = |kind: u8, text: &[u8]| frame(packet::COMMAND, &[&[number, kind], text].concat());
+        let mut bytes: Vec<u8> = parts.into_iter().flat_map(|text| part(packet::REQUEST_PART, text)).collect();
+        bytes.extend(part(packet::REQUEST, last));
         bytes
     }
 
@@ -89,22 +89,22 @@ impl Link {
             Piece::Packet { kind, content } => (kind, content),
         };
         match (kind, &content[..]) {
-            (protocol::COMMAND, [number, kind, text @ ..]) => {
+            (packet::COMMAND, [number, kind, text @ ..]) => {
                 let request = self.request.as_mut().filter(|r| r.number == *number && r.result.is_none())?;
                 request.answer.extend(text);
                 let text = || String::from_utf8_lossy(&request.answer).into_owned();
                 match *kind {
-                    protocol::ANSWER_OK => request.result = Some(Ok(text())),
-                    protocol::ANSWER_ERROR => request.result = Some(Err(text())),
+                    packet::ANSWER_OK => request.result = Some(Ok(text())),
+                    packet::ANSWER_ERROR => request.result = Some(Err(text())),
                     _ => {}
                 }
                 return None;
             }
-            (protocol::STATUS, [protocol::STARTING, ..]) => {
+            (packet::STATUS, [packet::STARTING, ..]) => {
                 self.is_ready = false;
                 self.fail("the program started again");
             }
-            (protocol::STATUS, _) => self.is_ready = true,
+            (packet::STATUS, _) => self.is_ready = true,
             _ => {}
         }
         Some(Event::Packet { kind, content })
@@ -118,21 +118,21 @@ fn frame(kind: u8, content: &[u8]) -> Vec<u8> {
 }
 
 pub fn input(bytes: &[u8]) -> Vec<u8> {
-    bytes.chunks(MAX_CONTENT).flat_map(|chunk| frame(protocol::STDIO, chunk)).collect()
+    bytes.chunks(MAX_CONTENT).flat_map(|chunk| frame(packet::STDIO, chunk)).collect()
 }
 
 /// What to send to be told whether the program is ready, and which it is.
 pub fn status_request() -> Vec<u8> {
-    frame(protocol::STATUS, &[])
+    frame(packet::STATUS, &[])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::Segment;
+    use crate::packet::Segment;
 
     fn answer(number: u8, kind: u8, text: &str) -> Vec<u8> {
-        frame(protocol::COMMAND, &[&[number, kind], text.as_bytes()].concat())
+        frame(packet::COMMAND, &[&[number, kind], text.as_bytes()].concat())
     }
 
     #[test]
@@ -142,34 +142,34 @@ mod tests {
         let mut segment = Segment::new();
         let mut sent = Vec::new();
         for byte in link.request(&line) {
-            if let Some((protocol::COMMAND, [1, kind, text @ ..])) = segment.push(byte) {
+            if let Some((packet::COMMAND, [1, kind, text @ ..])) = segment.push(byte) {
                 sent.push((*kind, text.len()));
             }
         }
-        let part = protocol::REQUEST_PART;
-        assert_eq!(sent, [(part, 249), (part, 249), (protocol::REQUEST, 102)]);
-        assert_eq!(link.received(&answer(1, protocol::ANSWER_PART, "a ")), []);
+        let part = packet::REQUEST_PART;
+        assert_eq!(sent, [(part, 249), (part, 249), (packet::REQUEST, 102)]);
+        assert_eq!(link.received(&answer(1, packet::ANSWER_PART, "a ")), []);
         // That of an older one.
-        link.received(&answer(9, protocol::ANSWER_ERROR, "no"));
+        link.received(&answer(9, packet::ANSWER_ERROR, "no"));
         assert_eq!(link.answer(), None);
-        link.received(&answer(1, protocol::ANSWER_OK, "b"));
+        link.received(&answer(1, packet::ANSWER_OK, "b"));
         assert_eq!(link.answer(), Some(Ok("a b".into())));
         assert_eq!(link.answer(), None);
         link.request("");
-        link.received(&answer(2, protocol::ANSWER_ERROR, "bad"));
+        link.received(&answer(2, packet::ANSWER_ERROR, "bad"));
         assert_eq!(link.answer(), Some(Err("bad".into())));
     }
 
     #[test]
     fn a_program_that_starts_again_answers_nothing() {
         let mut link = Link::default();
-        let status = |state: u8| frame(protocol::STATUS, &[state, 0]);
-        assert_eq!(link.received(&status(protocol::READY)).len(), 1);
+        let status = |state: u8| frame(packet::STATUS, &[state, 0]);
+        assert_eq!(link.received(&status(packet::READY)).len(), 1);
         assert!(link.is_ready());
         link.request("a");
-        link.received(&status(protocol::STARTING));
+        link.received(&status(packet::STARTING));
         assert!(!link.is_ready() && link.answer().is_some_and(|answer| answer.is_err()));
-        link.received(&status(protocol::RUNNING));
+        link.received(&status(packet::RUNNING));
         link.request("a");
         link.lost();
         assert!(!link.is_ready() && link.answer().is_some_and(|answer| answer.is_err()));

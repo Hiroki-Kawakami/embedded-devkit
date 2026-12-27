@@ -9,14 +9,16 @@
 pub mod client;
 pub mod decoder;
 pub mod elf;
+pub mod elf_file;
 mod format;
 pub mod hub;
 pub mod link;
 pub mod printer;
 pub mod splitter;
+pub mod symbols;
 pub mod wire;
 
 // Shared with the firmware side, which uses parts that this does not.
 #[allow(dead_code)]
-#[path = "../../../crates/devkit/src/console/protocol.rs"]
-pub mod protocol;
+#[path = "../../../../crates/devkit/src/console/protocol.rs"]
+pub mod packet;

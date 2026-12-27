@@ -101,6 +101,7 @@ What the CLI does has tests of its own, such as the rules of the evaluation of
 
 ```sh
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_build.py
+PYTHONPATH=tools python3 tools/devkit_cli/tests/test_console.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_evaluate.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_host.py
 PYTHONPATH=tools python3 tools/devkit_cli/tests/test_images.py

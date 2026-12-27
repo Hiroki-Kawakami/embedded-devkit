@@ -1,6 +1,7 @@
 # How the host.py files of a target take each other's place, and what `host` of
 # its devkit.ncl files does.
 # Run with `PYTHONPATH=tools python3 tools/devkit_cli/tests/test_host.py`.
+import contextlib
 import os
 import tempfile
 import unittest
@@ -8,7 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from devkit_cli import devices, monitor, usb
+from devkit_cli import console, devices, usb
+from devkit_cli.console import Wanted
 from devkit_cli.error import Error
 from devkit_cli.host import Host, check_options, flasher, runner
 from devkit_cli.target import Debugger, resolve_host
@@ -75,28 +77,21 @@ class Connections(unittest.TestCase):
     def setUp(self):
         self.lent = []
         self.found = "/dev/found"
-        test = self
 
-        class Lent:
-            def __init__(self, options, shared):
-                test.lent.append((options, "shared" if shared else "closed"))
-                self.port = test.found
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_):
-                pass
+        @contextlib.contextmanager
+        def lent(wanted, shared):
+            self.lent.append((wanted, "shared" if shared else "closed"))
+            yield self.found
 
         self.devices = []
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(mock.patch.object(monitor, "Lent", Lent))
+        self.enterContext(mock.patch.object(console, "lent", lent))
         self.enterContext(mock.patch.object(usb, "devices", lambda: self.devices))
         self.enterContext(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.dir / "config")}))
         os.environ.pop("TOOL_PORT", None)
 
-    def connect(self, console, port=None, usb_ids=("1:2", "3:4"), needed=False, **options):
-        target = SimpleNamespace(resolved=SimpleNamespace(console=console, usb_ids=usb_ids), dir=self.dir, name="t",
+    def connect(self, kind, port=None, usb_ids=("1:2", "3:4"), needed=False, **options):
+        target = SimpleNamespace(resolved=SimpleNamespace(console=kind, usb_ids=usb_ids), dir=self.dir, name="t",
                                  project=SimpleNamespace(work=self.dir))
         host = Host([module(PORT_VARIABLE="TOOL_PORT")])
         return (host.console if needed else host.connection)(target, host.select(target, port, **options))
@@ -108,96 +103,107 @@ class Connections(unittest.TestCase):
         connection.flash(got.append, uses_port)
         return self.lent, got[0]
 
-    def run_steps(self, connection, monitor_does="", fails=False):
-        """The status of `run`, and what happened in which order, with a monitor
-        that is a shell script."""
-        log = self.dir / "log"
-        log.write_text("")
-
-        def note(what):
-            with open(log, "a") as file:
-                file.write(f"{what}\n")
+    def run_steps(self, connection, ports=("p",), connects=True, fails=False):
+        """The status of `run`, and what happened in which order. `ports` are
+        what is found for the console, one after another."""
+        notes, ports = [], iter(ports)
+        client = SimpleNamespace(close=lambda: notes.append("close"))
 
         def launch(port):
-            note("write")
+            notes.append("write")
             yield
             if fails:
                 raise Error("it does not start")
-            note("start")
+            notes.append("start")
 
-        # The arguments are --wait --ready-fd N --started-fd M.
-        script = f'exec 8>&$3 9<&$5; eval "exec $3>&-"; {monitor_does}\n' \
-                 f'echo connected >> {log}; echo ready >&8; exec 8>&-\n' \
-                 f'read line <&9 || {{ echo over >> {log}; exit 1; }}\necho shown >> {log}; exit 7'
-        try:
-            status = connection.run(launch, False, lambda options: ["bash", "-c", script, "monitor"])
-        except Error as e:
-            status = str(e)
-        return status, log.read_text().split()
+        def connect(port):
+            if not connects:
+                raise Error("it does not open")
+            return client
+
+        class Viewer:
+            def listen(self, client, waits):
+                notes.append("listen")
+
+            def show(self, client):
+                notes.append("show")
+                return 7
+
+        with mock.patch.object(console, "choose", lambda wanted: next(ports)), \
+                mock.patch.object(console, "connect", connect), mock.patch.object(console, "FIND_INTERVAL", 0):
+            try:
+                status = connection.run(launch, False, Viewer())
+            except Error as e:
+                status = str(e)
+        return status, notes
 
     def test_the_monitor_is_there_before_the_program(self):
         connection = self.connect("uart", "p")
-        self.assertEqual(self.run_steps(connection), (7, ["write", "connected", "start", "shown"]))
-        self.assertEqual(self.run_steps(connection, fails=True), ("it does not start", ["write", "connected", "over"]))
+        self.assertEqual(self.run_steps(connection), (7, ["write", "listen", "start", "show", "close"]))
+        self.assertEqual(self.run_steps(connection, fails=True), ("it does not start", ["write", "listen", "close"]))
         # It is not started for nobody.
-        self.assertEqual(self.run_steps(connection, "exit 3"), (3, ["write"]))
+        self.assertEqual(self.run_steps(connection, connects=False), ("it does not open", ["write"]))
+
+    def test_a_port_may_come_with_the_program(self):
+        status, notes = self.run_steps(self.connect("usb"), ports=[None, None, None, "p"])
+        self.assertEqual((status, notes), (7, ["write", "start", "listen", "show", "close"]))
 
     def test_usb(self):
-        ids = ["--usb", "1:2,3:4"]
-        self.assertEqual(self.connect("usb").options, ids)
+        ids = Wanted(None, ("1:2", "3:4"))
+        self.assertEqual(self.connect("usb").wanted, ids)
         self.assertEqual(self.ports(self.connect("usb"), True), ([(ids, "closed")], "/dev/found"))
         self.assertEqual(self.ports(self.connect("usb"), False), ([(ids, "closed")], None))
         os.environ["TOOL_PORT"] = "variable"
-        self.assertEqual(self.connect("usb").options, ["--port", "variable"])
-        self.assertEqual(self.connect("usb", "p").options, ["--port", "p"])
+        self.assertEqual(self.connect("usb").wanted, Wanted("variable"))
+        self.assertEqual(self.connect("usb", "p").wanted, Wanted("p"))
 
     def test_uart(self):
-        uart, usb = ["--port", "p"], ["--usb", "1:2,3:4"]
+        uart, usb = Wanted("p"), Wanted(None, ("1:2", "3:4"))
         self.assertEqual(self.ports(self.connect("uart", "p"), True), ([(uart, "closed")], "/dev/found"))
         self.assertEqual(self.ports(self.connect("uart", "p"), False), ([(uart, "shared")], None))
         self.assertEqual(self.ports(self.connect("uart", console_port="p"), True)[0],
                          [(uart, "shared"), (usb, "closed")])
         self.assertEqual(self.ports(self.connect("uart", console_port="p", flash_port="q"), True)[0],
-                         [(uart, "shared"), (["--port", "q"], "closed")])
+                         [(uart, "shared"), (Wanted("q"), "closed")])
         self.assertEqual(self.ports(self.connect("uart"), True), ([(usb, "closed")], "/dev/found"))
         for flash_port in [None, "q"]:
             with self.assertRaisesRegex(Error, "is a UART; name the serial port"):
                 self.connect("uart", flash_port=flash_port, needed=True)
         os.environ["TOOL_PORT"] = "variable"
         connection = self.connect("uart", needed=True)
-        self.assertEqual(self.ports(connection, True)[0], [(["--port", "variable"], "closed")])
+        self.assertEqual(self.ports(connection, True)[0], [(Wanted("variable"), "closed")])
         self.assertEqual(self.connect("uart", console_port="p").flash_device, "variable")
 
     def test_usb_with_one_port_named(self):
         self.devices = [usb.Device("1:2", "A", (), ("/dev/a",)), usb.Device("7:8", "U", (), ("/dev/u",))]
-        ids = ["--usb", "1:2,3:4"]
+        ids = Wanted(None, ("1:2", "3:4"))
         for option in ["console_port", "flash_port"]:
             # The board, also if it is not connected now.
             for name in ["/dev/a", "A", "B"]:
                 connection = self.connect("usb", **{option: name})
-                self.assertEqual((connection.options, connection.flash_device), (["--port", name], name))
+                self.assertEqual((connection.wanted, connection.flash_device), (Wanted(name), name))
         connection = self.connect("usb", flash_port="U")
-        self.assertEqual(self.ports(connection, True)[0], [(ids, "closed"), (["--port", "U"], "closed")])
+        self.assertEqual(self.ports(connection, True)[0], [(ids, "closed"), (Wanted("U"), "closed")])
         connection = self.connect("usb", console_port="U")
-        self.assertEqual(self.ports(connection, True)[0], [(["--port", "U"], "closed"), (ids, "closed")])
+        self.assertEqual(self.ports(connection, True)[0], [(Wanted("U"), "closed"), (ids, "closed")])
 
     def test_the_same_port_by_other_names(self):
         self.devices = [usb.Device("1:2", "A", (), ("/dev/a",))]
         connection = self.connect("uart", console_port="/dev/a", flash_port="A")
-        self.assertEqual(self.ports(connection, True)[0], [(["--port", "A"], "closed")])
+        self.assertEqual(self.ports(connection, True)[0], [(Wanted("A"), "closed")])
         connection = self.connect("uart", console_port="/dev/a")
-        self.assertEqual(self.ports(connection, True)[0], [(["--usb", "1:2,3:4"], "closed")])
+        self.assertEqual(self.ports(connection, True)[0], [(Wanted(None, ("1:2", "3:4")), "closed")])
 
     def test_several_boards(self):
         self.devices = [usb.Device("1:2", serial, (), (f"/dev/{serial}",)) for serial in "AB"]
-        for console, option in [("usb", "--port"), ("none", "--port"), ("uart", "--flash-port")]:
+        for kind, option in [("usb", "--port"), ("none", "--port"), ("uart", "--flash-port")]:
             with self.assertRaisesRegex(Error, f"(?s)choose one with {option}:.*number A.*number B"):
-                self.ports(self.connect(console), True)
+                self.ports(self.connect(kind), True)
 
     def test_none(self):
         with self.assertRaisesRegex(Error, "has no console"):
             self.connect("none", console_port="p")
-        self.assertEqual(self.ports(self.connect("none", "p"), True), ([(["--port", "p"], "closed")], "/dev/found"))
+        self.assertEqual(self.ports(self.connect("none", "p"), True), ([(Wanted("p"), "closed")], "/dev/found"))
         self.assertEqual(self.ports(self.connect("none"), False), ([], None))
         self.assertEqual(self.run_steps(self.connect("none")), (0, ["write", "start"]))
         with self.assertRaisesRegex(Error, "has no console"):
@@ -215,7 +221,7 @@ class Connections(unittest.TestCase):
             self.connect("usb", usb_ids=(), needed=True)
 
     def test_simulator(self):
-        self.assertEqual(self.connect("socket").options[0], "--socket")
+        self.assertIsInstance(self.connect("socket", needed=True), console.Socket)
         for option in ["port", "console_port", "flash_port", "debugger"]:
             with self.assertRaisesRegex(Error, "no serial port or debugger"):
                 self.connect("socket", **{option: "p"})

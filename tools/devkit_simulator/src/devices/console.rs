@@ -6,8 +6,8 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use devkit_console::link::{self, Link};
-use devkit_console::wire::Event;
+use devkit_console_protocol::link::{self, Link};
+use devkit_console_protocol::wire::Event;
 
 use crate::bus::{Device, Line};
 use crate::memory::Memory;

@@ -8,6 +8,9 @@
 
 use std::io::{self, Read, Write};
 
+/// Of all that is here. A process that shares a port may be older than its
+/// clients, as it goes on while the tools are updated.
+const VERSION: u8 = 2;
 const MAX: usize = 1 << 20;
 
 /// What nobody else may do in the meantime.
@@ -135,7 +138,7 @@ impl Request {
 impl Event {
     pub fn write(&self, out: &mut impl Write) -> io::Result<()> {
         match self {
-            Self::Hello(text) => write(out, 0, &[text.as_bytes()]),
+            Self::Hello(text) => write(out, 0, &[&[VERSION], text.as_bytes()]),
             Self::Packet { kind, content } => write(out, 1, &[&[*kind], content]),
             Self::Raw(bytes) => write(out, 2, &[bytes]),
             Self::Damaged(count) => write(out, 3, &[&count.to_le_bytes()]),
@@ -150,7 +153,7 @@ impl Event {
     pub fn read(from: &mut impl Read) -> io::Result<Self> {
         let (kind, content) = read(from)?;
         Ok(match (kind, &content[..]) {
-            (0, content) => Self::Hello(text(content)),
+            (0, [VERSION, content @ ..]) => Self::Hello(text(content)),
             (1, [kind, content @ ..]) => Self::Packet { kind: *kind, content: content.to_vec() },
             (2, _) => Self::Raw(content),
             (3, content) => Self::Damaged(number(content)?.0),
@@ -206,6 +209,8 @@ mod tests {
         events.iter().for_each(|event| event.write(&mut bytes).unwrap());
         let mut from = &bytes[..];
         events.iter().for_each(|event| assert_eq!(Event::read(&mut from).unwrap(), *event));
+        // Of another version.
+        assert!(Event::read(&mut &[3, 0, 0, 0, 0, VERSION - 1, b'x'][..]).is_err());
         assert!(Event::read(&mut &[1, 0, 0, 0, 99][..]).is_err());
         assert!(Event::read(&mut &[0xff; 9][..]).is_err());
     }

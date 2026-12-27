@@ -6,20 +6,20 @@
  */
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use devkit_console::decoder::{Decoder, Message, Program};
-use devkit_console::protocol;
-use devkit_console::wire::Event;
+use crate::decoder::{Decoder, Message, Program};
+use crate::packet;
+use crate::wire::Event;
 
 pub struct ElfFile {
-    path: Option<PathBuf>,
+    path: PathBuf,
     read: Option<SystemTime>,
 }
 
 impl ElfFile {
-    pub fn new(path: Option<PathBuf>) -> Self {
+    pub fn new(path: PathBuf) -> Self {
         Self { path, read: None }
     }
 
@@ -31,21 +31,29 @@ impl ElfFile {
     /// Gives the decoder the file again if `event` tells of another program.
     /// Before it is decoded.
     pub fn update(&mut self, decoder: &mut Decoder, event: &Event) {
-        if let Event::Packet { kind: protocol::STATUS, content } = event
-            && let Some(Message::Status { matches: false, .. }) = decoder.decode(protocol::STATUS, content)
+        if let Event::Packet { kind: packet::STATUS, content } = event
+            && let Some(Message::Status { matches: false, .. }) = decoder.decode(packet::STATUS, content)
             && let Some(program) = self.changed()
         {
             decoder.set_program(program);
         }
     }
 
+    /// The path, if the file is still that of the program that runs.
+    pub fn of_running(&self, decoder: &Decoder) -> Option<&Path> {
+        decoder.runs(&self.parse()?).then_some(&self.path)
+    }
+
+    fn parse(&self) -> Option<Program> {
+        Program::parse(&fs::read(&self.path).ok()?).ok()
+    }
+
     fn changed(&mut self) -> Option<Program> {
-        let path = self.path.as_ref()?;
-        let modified = fs::metadata(path).and_then(|metadata| metadata.modified()).ok()?;
+        let modified = fs::metadata(&self.path).and_then(|metadata| metadata.modified()).ok()?;
         if self.read == Some(modified) {
             return None;
         }
-        let program = Program::parse(&fs::read(path).ok()?).ok()?;
+        let program = self.parse()?;
         self.read = Some(modified);
         Some(program)
     }

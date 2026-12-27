@@ -28,6 +28,13 @@ def fail(args, status, said):
     raise Error(f"{Path(args[0]).name} failed ({status})")
 
 
+def popen(args, **options):
+    try:
+        return subprocess.Popen([str(a) for a in args], **options)
+    except FileNotFoundError:
+        raise Error(f"{args[0]} is not in this devShell")
+
+
 @contextlib.contextmanager
 def paused(args, mark):
     """Runs a command that has to succeed, and that says `mark` once it waits

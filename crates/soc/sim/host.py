@@ -2,7 +2,7 @@
 import subprocess
 from dataclasses import replace
 
-from devkit_cli import monitor, process
+from devkit_cli import console, process
 from devkit_cli.error import Error
 from devkit_cli.host import images, runner
 
@@ -49,13 +49,14 @@ def make_images(build):
 def run_simulator(build, args, scripted):
     """The simulator waits for a client to start the program."""
     options = ["--skip-idle"] if scripted else []
-    child = monitor.popen([process.tool("devkit-simulator"), "--flash", build.work / "flash.bin",
-                           "--socket", monitor.socket_path(build.work), "--attached", *options, *args, app(build)],
-                          stdout=subprocess.PIPE)
+    # In a group of its own, as a Ctrl-C would end it before its client.
+    child = process.popen([process.tool("devkit-simulator"), "--flash", build.work / "flash.bin",
+                           "--socket", console.socket_path(build.work), "--attached", *options, *args, app(build)],
+                          stdout=subprocess.PIPE, process_group=0)
     if not child.stdout.readline():
         child.wait()
         raise Error("the simulator did not start")
     try:
         yield
     finally:
-        monitor.wait(child)
+        child.wait()

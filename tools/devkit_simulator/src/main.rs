@@ -14,10 +14,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use devkit_console::decoder::{Decoder, Program};
-use devkit_console::hub::{Hub, Socket};
-use devkit_console::printer::Printer;
-use devkit_console::wire::Event;
+use devkit_console_protocol::decoder::{Decoder, Program};
+use devkit_console_protocol::hub::{Hub, Socket};
+use devkit_console_protocol::printer::Printer;
+use devkit_console_protocol::wire::Event;
 use devkit_simulator::control::Exit;
 use devkit_simulator::devices::Output;
 use devkit_simulator::gdb::Gdb;
@@ -30,7 +30,7 @@ const USAGE: &str = "\
 usage: devkit-simulator [options] <file>
 
   --flash PATH       keep the contents of the flash in this file
-  --socket PATH      a Unix socket to make, for devkit-monitor
+  --socket PATH      a Unix socket to make, for `devkit monitor` and others
   --attached         start the program once a client of the socket asks for it,
                      print nothing, and stop once the last client is gone
   --script PATH      carry out the commands in this file, and stop; implies

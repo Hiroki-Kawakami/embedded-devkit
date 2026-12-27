@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
-use crate::protocol;
+use crate::packet;
 use crate::wire::{Event, Lock, Port, Request};
 
 /// Of events that are kept for a client that is slow.
@@ -197,7 +197,7 @@ impl Hub {
                     state.status = None;
                 }
             }
-            Event::Packet { kind: protocol::STATUS, .. } => state.status = Some(encoded.clone()),
+            Event::Packet { kind: packet::STATUS, .. } => state.status = Some(encoded.clone()),
             _ => {}
         }
         for client in state.clients.values().filter(|client| client.is_subscribed) {
@@ -525,7 +525,7 @@ mod tests {
     fn everybody_sees_the_same_and_commands_are_answered() {
         let (hub, notes, path, _socket) = start(false);
         let raw = |text: &str| Event::Raw(text.as_bytes().to_vec());
-        let status = Event::Packet { kind: protocol::STATUS, content: vec![1] };
+        let status = Event::Packet { kind: packet::STATUS, content: vec![1] };
         hub.publish(&status);
         hub.publish(&raw("before"));
         hub.publish(&Event::Port(Port::Open));
@@ -540,6 +540,11 @@ mod tests {
         assert_eq!([a.next().unwrap(), b.next().unwrap()], [const { Event::Port(Port::Flashing) }; 2]);
         hub.publish(&raw("after"));
         assert_eq!([a.next().unwrap(), b.next().unwrap()], [raw("after"), raw("after")]);
+        assert_eq!(a.next_timeout(Duration::ZERO).unwrap(), None);
+        hub.publish(&raw("kept"));
+        let id = a.start_command("up").unwrap();
+        assert_eq!(a.answer_timeout(id, Duration::from_secs(5)).unwrap(), Some(Ok("UP".into())));
+        assert_eq!(a.next_timeout(Duration::ZERO).unwrap(), Some(raw("kept")));
         assert_eq!(a.command("tap 1"), Ok("TAP 1".into()));
         assert_eq!(b.command("bad"), Err("it is bad".into()));
         a.send(&Request::Input(vec![1, 2])).unwrap();
@@ -557,7 +562,8 @@ mod tests {
         assert_eq!(b.lock(Lock::Flash { close: true }, false), Err(LOCKED.into()));
         assert_eq!(a.command("x"), Ok("X".into()));
         // The next one gets it as soon as it is free, also if its owner is gone.
-        let id = b.start_lock(Lock::Flash { close: true }).unwrap();
+        let id = b.start_lock(Lock::Flash { close: true }, true).unwrap();
+        assert_eq!(b.answer_timeout(id, Duration::from_millis(1)).unwrap(), None);
         drop(a);
         assert_eq!(b.next().unwrap(), Event::Answer { id, result: Ok(String::new()) });
         notes.wait_for("begin flash true");

@@ -246,7 +246,7 @@ impl Session {
 pub(crate) mod tests {
     use std::time::Instant;
 
-    use devkit_console::wire::Event;
+    use devkit_console_protocol::wire::Event;
 
     use super::*;
     use crate::protocol::{

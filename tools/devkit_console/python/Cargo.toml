@@ -1,0 +1,19 @@
+[package]
+name = "devkit-console-python"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "devkit_console"
+crate-type = ["cdylib"]
+# They would have to be linked with Python.
+test = false
+doctest = false
+
+[dependencies]
+devkit-console-protocol = { path = "../protocol" }
+pyo3 = { version = "0.27", features = ["abi3-py312", "extension-module"] }
+
+[build-dependencies]
+pyo3-build-config = "0.27"

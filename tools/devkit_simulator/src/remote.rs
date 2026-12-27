@@ -8,7 +8,7 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-use devkit_console::hub::Machine;
+use devkit_console_protocol::hub::Machine;
 
 use crate::operator::Operator;
 use crate::session::Session;

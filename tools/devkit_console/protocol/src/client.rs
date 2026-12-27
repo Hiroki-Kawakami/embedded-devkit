@@ -6,10 +6,11 @@
  */
 
 use std::collections::VecDeque;
-use std::io::{self, BufReader};
+use std::io::{self, BufRead, BufReader};
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::wire::{Event, Lock, Request};
 
@@ -35,6 +36,7 @@ impl Sender {
 }
 
 impl Client {
+    /// `InvalidData` if the hub is of another version.
     pub fn connect(path: &Path) -> io::Result<Self> {
         let stream = UnixStream::connect(path)?;
         stream.set_read_timeout(Some(HELLO_TIMEOUT))?;
@@ -58,12 +60,42 @@ impl Client {
         self.sender.send(request)
     }
 
+    /// Ends the connection, also for each `sender`.
+    pub fn close(&self) {
+        // Fails if the hub is gone.
+        let _ = self.sender.0.shutdown(Shutdown::Both);
+    }
+
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> io::Result<Event> {
         match self.events.pop_front() {
             Some(event) => Ok(event),
             None => Event::read(&mut self.reader),
         }
+    }
+
+    /// `None` if nothing comes in this time, or before a signal.
+    pub fn next_timeout(&mut self, timeout: Duration) -> io::Result<Option<Event>> {
+        if let Some(event) = self.events.pop_front() {
+            return Ok(Some(event));
+        }
+        self.read_timeout(timeout)
+    }
+
+    fn read_timeout(&mut self, timeout: Duration) -> io::Result<Option<Event>> {
+        if self.reader.buffer().is_empty() {
+            // Zero would be to wait for ever.
+            self.reader.get_ref().set_read_timeout(Some(timeout.max(Duration::from_micros(1))))?;
+            // Takes nothing, so that no event is cut in two.
+            let filled = self.reader.fill_buf().map(|_| ());
+            self.reader.get_ref().set_read_timeout(None)?;
+            use io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+            match filled {
+                Err(e) if matches!(e.kind(), WouldBlock | TimedOut | Interrupted) => return Ok(None),
+                filled => filled?,
+            }
+        }
+        Event::read(&mut self.reader).map(Some)
     }
 
     fn id(&mut self) -> u32 {
@@ -73,22 +105,29 @@ impl Client {
 
     /// Gets everything from now on, for `next`.
     pub fn subscribe(&mut self) -> Result<(), String> {
-        let id = self.id();
-        self.send(&Request::Subscribe { id }).map_err(|e| e.to_string())?;
+        let id = self.start_subscribe().map_err(|e| e.to_string())?;
         self.answer(id).map(|_| ())
     }
 
     /// Returns the id of the answer, which comes with the other events.
+    pub fn start_subscribe(&mut self) -> io::Result<u32> {
+        let id = self.id();
+        self.send(&Request::Subscribe { id })?;
+        Ok(id)
+    }
+
+    /// As `start_subscribe`.
     pub fn start_command(&mut self, line: &str) -> io::Result<u32> {
         let id = self.id();
         self.send(&Request::Command { id, line: line.into() })?;
         Ok(id)
     }
 
-    /// As `start_command`. The answer comes once nobody else has a lock.
-    pub fn start_lock(&mut self, lock: Lock) -> io::Result<u32> {
+    /// As `start_subscribe`. With `wait`, the answer comes once nobody else has
+    /// a lock, instead of an error.
+    pub fn start_lock(&mut self, lock: Lock, wait: bool) -> io::Result<u32> {
         let id = self.id();
-        self.send(&Request::Lock { id, lock, wait: true })?;
+        self.send(&Request::Lock { id, lock, wait })?;
         Ok(id)
     }
 
@@ -98,10 +137,9 @@ impl Client {
         self.answer(id)
     }
 
-    /// With `wait`, once nobody else has a lock, instead of an error.
+    /// As `start_lock`, but waits for the answer.
     pub fn lock(&mut self, lock: Lock, wait: bool) -> Result<(), String> {
-        let id = self.id();
-        self.send(&Request::Lock { id, lock, wait }).map_err(|e| e.to_string())?;
+        let id = self.start_lock(lock, wait).map_err(|e| e.to_string())?;
         self.answer(id).map(|_| ())
     }
 
@@ -110,6 +148,22 @@ impl Client {
             match Event::read(&mut self.reader).map_err(|_| "the connection is closed")? {
                 Event::Answer { id, result } if id == wanted => return result,
                 event => self.events.push_back(event),
+            }
+        }
+    }
+
+    /// The answer `wanted`, or `None` if it does not come in this time. Keeps
+    /// the events before it for `next`.
+    pub fn answer_timeout(&mut self, wanted: u32, timeout: Duration) -> io::Result<Option<Result<String, String>>> {
+        let end = Instant::now() + timeout;
+        loop {
+            match self.read_timeout(end.saturating_duration_since(Instant::now()))? {
+                Some(Event::Answer { id, result }) if id == wanted => return Ok(Some(result)),
+                Some(event) => self.events.push_back(event),
+                None => return Ok(None),
+            }
+            if Instant::now() >= end {
+                return Ok(None);
             }
         }
     }

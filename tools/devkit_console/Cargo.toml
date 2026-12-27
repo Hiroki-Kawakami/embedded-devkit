@@ -1,5 +1,3 @@
-[package]
-name = "devkit-console"
-version = "0.1.0"
-edition = "2024"
-publish = false
+[workspace]
+members = ["protocol", "python", "serial"]
+resolver = "3"

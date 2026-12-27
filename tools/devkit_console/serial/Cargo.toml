@@ -1,11 +1,10 @@
 [package]
-name = "devkit-monitor"
+name = "devkit-console-serial"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-devkit-console = { path = "../devkit_console" }
+devkit-console-protocol = { path = "../protocol" }
 libc = "0.2"
-ratatui = "0.30"
 serialport = { version = "4.10", default-features = false }

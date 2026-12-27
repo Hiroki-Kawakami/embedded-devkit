@@ -12,8 +12,7 @@ pkgs.rustPlatform.buildRustPackage ({
       ../tools/devkit_simulator/Cargo.lock
       ../tools/devkit_simulator/src
       ../tools/devkit_simulator/tests
-      ../tools/devkit_console/Cargo.toml
-      ../tools/devkit_console/src
+      ../tools/devkit_console/protocol
       (pkgs.lib.fileset.fileFilter (file: file.name == "protocol.rs") ../crates)
     ];
   };

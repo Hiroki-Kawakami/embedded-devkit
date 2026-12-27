@@ -48,9 +48,9 @@ others](configuration.md#the-crates-of-a-project).
 | `targets` | list the targets |
 | `switch [target]` | make the target the one to use, and write `rust-project.json` for rust-analyzer |
 | `build [target] [--debug]` | build the application of the target, its other [programs](configuration.md#programs) and the [images](#images) for the flash |
-| `run [target] [--runner R] [devices] [--script FILE] [--plain] [--debug] [-- args]` | build, then start it with a runner, which may take arguments, and show it as `monitor` does, or carry out a script and end |
+| `run [target] [--runner R] [devices] [--script FILE] [shown] [--debug] [-- args]` | build, then start it with a runner, which may take arguments, and show it as `monitor` does, or carry out a script and end |
 | `flash [target] [--runner R] [devices] [--debug]` | build, then write it to flash without starting it |
-| `monitor [target] [devices] [--plain] [--debug]` | show the logs and output of the program that runs, and send it [commands and input](console.md) |
+| `monitor [target] [devices] [shown] [--debug]` | show the logs and output of the program that runs, and send it the lines that are typed |
 | `script [target] FILE [devices] [--debug]` | have it carry out the commands in a file |
 | `cmd [target] LINE... [devices]` | have it carry out commands, each of them quoted |
 | `devices` | list the [devices](#devices) that are connected |
@@ -61,7 +61,8 @@ others](configuration.md#the-crates-of-a-project).
 | `test [crate...] [--target T] [-- args]` | build and run the tests of crates |
 | `clippy --tests [crate...] [-- args]` | check crates with their tests, for the host |
 
-`[devices]` are the options that name [devices](#devices).
+`[devices]` are the options that name [devices](#devices), and `[shown]` those that
+choose [what is shown](console.md#monitor).
 `devkit <command> --help` describes the arguments, which can come in any order.
 
 Without a target, they use the switched target, else `default_target`, else the

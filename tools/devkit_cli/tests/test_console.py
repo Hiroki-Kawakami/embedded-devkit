@@ -1,0 +1,198 @@
+# How the ports of consoles are chosen, and programs are shown and controlled
+# through the extension module of the devShell, with a hub that is a script.
+# Run with `PYTHONPATH=tools python3 tools/devkit_cli/tests/test_console.py`.
+import contextlib
+import io
+import os
+import socket
+import struct
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from devkit_cli import console, monitor, process, usb
+from devkit_cli.console import Port, Wanted
+from devkit_cli.error import Error
+
+VERSION = b"\x02"
+# Requests and events of tools/devkit_console/protocol/src/wire.rs.
+SUBSCRIBE, INPUT, COMMAND, LOCK, START = 0, 1, 2, 3, 5
+HELLO, PACKET, RAW, ENDED, ANSWER, FAILURE = 0, 1, 2, 5, 7, 8
+STDIO = 6
+
+
+class Hub:
+    """Answers one client after another: commands with themselves in capitals,
+    `bad` with an error. Sends `events` once somebody subscribes."""
+
+    def __init__(self, path, version=VERSION):
+        self.requests = []
+        self.events = []
+        self.version = version
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.listener.bind(str(path))
+        self.listener.listen()
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        while True:
+            try:
+                connection, _ = self.listener.accept()
+            except OSError:
+                return
+            with connection, connection.makefile("rwb") as stream, contextlib.suppress(OSError, struct.error):
+                self.talk(stream)
+
+    def talk(self, stream):
+        def send(kind, content):
+            stream.write(struct.pack("<IB", 1 + len(content), kind) + content)
+            stream.flush()
+
+        send(HELLO, self.version + b"hub")
+        while True:
+            length, kind = struct.unpack("<IB", stream.read(5))
+            content = stream.read(length - 1)
+            self.requests.append((kind, content))
+            if kind in (SUBSCRIBE, LOCK):
+                send(ANSWER, content[:4])
+            if kind == SUBSCRIBE:
+                for event in self.events:
+                    send(*event)
+            if kind == COMMAND:
+                bad = content[4:] == b"bad"
+                send(RAW, b"[" + content[4:] + b"]\n")
+                send(FAILURE if bad else ANSWER, content[:4] + (b"it is bad" if bad else content[4:].upper()))
+
+
+@unittest.skipUnless(os.environ.get("DEVKIT_HOST_TOOLS"), "needs the module of the devShell")
+class Viewers(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
+        self.hub = Hub(self.dir / "s")
+        self.addCleanup(self.hub.listener.close)
+        self.connection = console.Socket(self.dir / "s")
+        self.out = io.BytesIO()
+        self.enterContext(mock.patch("sys.stdout", io.TextIOWrapper(self.out, write_through=True)))
+        self.enterContext(mock.patch("sys.stdin", None))
+
+    def text(self):
+        return self.out.getvalue().decode()
+
+    def script(self, text):
+        file = self.dir / "script"
+        file.write_text(text)
+        return monitor.show(self.connection, monitor.Script(self.dir / "elf", file))
+
+    def test_the_status_is_that_of_the_program(self):
+        self.hub.events = [(RAW, b"rom\n"), (PACKET, bytes([STDIO]) + b"out\n"), (ENDED, b"\x07it is over")]
+        self.assertEqual(monitor.show(self.connection, monitor.Monitor(self.dir / "elf")), 7)
+        self.assertEqual(self.text(), "rom\nout\n--- it is over\n")
+
+    def test_only_what_is_wanted_is_shown(self):
+        self.hub.events = [(RAW, b"rom\n"), (PACKET, bytes([STDIO]) + b"out\n"), (ENDED, b"\x00it is over")]
+        monitor.show(self.connection, monitor.Monitor(self.dir / "elf", output=False))
+        self.assertEqual(self.text(), "rom\n--- it is over\n")
+
+    def test_what_is_refused_is_told(self):
+        self.hub.events = [(FAILURE, bytes(4) + b"not now"), (ENDED, b"\x00it is over")]
+        monitor.show(self.connection, monitor.Monitor(self.dir / "elf"))
+        self.assertEqual(self.text(), "--- not now\n--- it is over\n")
+
+    def test_scripts(self):
+        self.assertEqual(self.script("one\nquit\nbad\n"), 0)
+        self.assertEqual(self.text(), "[one]\n--- ONE\n[quit]\n")
+        self.assertEqual([kind for kind, _ in self.hub.requests], [LOCK, SUBSCRIBE, COMMAND, COMMAND])
+        with self.assertRaisesRegex(Error, "script: line 2: it is bad"):
+            self.script("one\nbad\ntwo")
+        with self.assertRaisesRegex(Error, "none: No such file|No such file.*none"):
+            monitor.Script(self.dir / "elf", self.dir / "none")
+
+    def test_commands(self):
+        monitor.command(self.connection, ["one"])
+        self.assertEqual((self.text(), len(self.hub.requests)), ("ONE\n", 1))
+        with self.assertRaisesRegex(Error, "it is bad"):
+            monitor.command(self.connection, ["two", "bad", "three"])
+        self.assertEqual(self.text(), "ONE\nTWO\n")
+
+    def test_the_program_starts_once_somebody_listens(self):
+        self.hub.events = [(ENDED, b"\x03it is over")]
+        notes = []
+
+        def launch(port):
+            notes.append("ready")
+            try:
+                yield
+            finally:
+                notes.append("over")
+
+        self.assertEqual(self.connection.run(launch, False, monitor.Monitor(self.dir / "elf")), 3)
+        self.assertEqual(notes, ["ready", "over"])
+        self.assertEqual([kind for kind, _ in self.hub.requests][0], SUBSCRIBE)
+
+    def test_other_versions_are_not_used(self):
+        Hub(self.dir / "old", version=b"/")
+        port = Port("/dev/a", socket=str(self.dir / "old"))
+        with self.assertRaisesRegex(Error, "/dev/a: other tools use it, which are of another version"):
+            console.connect(port)
+
+    def test_no_simulator(self):
+        with self.assertRaisesRegex(Error, "the simulator does not run"):
+            monitor.command(console.Socket(self.dir / "none"), ["one"])
+
+
+class Ports(unittest.TestCase):
+    def setUp(self):
+        self.shared = []
+        devices = [usb.Device("1:2", "A", (), ("/dev/a",)), usb.Device("1:2", "B", (), ("/dev/b",)),
+                   usb.Device("3:4", "", (), ("/dev/c",))]
+        self.enterContext(mock.patch.object(usb, "devices", lambda: devices))
+        self.enterContext(mock.patch.object(console, "shared_ports", lambda: self.shared))
+
+    def test_names_and_ids(self):
+        self.assertEqual(console.choose(Wanted("/dev/a")), Port("/dev/a", "1:2", "A"))
+        self.assertEqual(console.choose(Wanted("B")), Port("/dev/b", "1:2", "B"))
+        self.assertEqual(console.choose(Wanted(None, ("3:4", "5:6"))), Port("/dev/c", "3:4"))
+        self.assertIsNone(console.choose(Wanted("C")))
+        self.assertIsNone(console.choose(Wanted(None, ("5:6",))))
+        # A port that is of no USB device.
+        self.assertEqual(console.choose(Wanted("/dev/null")), Port("/dev/null"))
+        with self.assertRaisesRegex(Error, r"(?s)with --port:\n  /dev/a \(serial number A\)\n  /dev/b"):
+            console.choose(Wanted(None, ("1:2",)))
+
+    def test_shared_ports_are_there_while_they_are_gone(self):
+        gone = Port("/dev/d", "5:6", "D", "/s/d")
+        self.shared = [Port("/dev/old", "1:2", "A", "/s/a"), Port("/dev/c", "3:4", "", "/s/c"), gone]
+        self.assertEqual(console.choose(Wanted(None, ("5:6",))), gone)
+        self.assertEqual(console.choose(Wanted("D")), gone)
+        self.assertEqual(console.choose(Wanted("A")).path, "/dev/a")
+        self.assertIsNone(console.choose(Wanted(None, ("3:4",))).socket)
+
+    def test_missing_ports(self):
+        with self.assertRaisesRegex(Error, "there is no serial port C"):
+            console.wait_for(Wanted("C"), 0)
+        with self.assertRaisesRegex(Error, "there is no serial port of the board"):
+            console.wait_for(Wanted(None, ("5:6",)), 0)
+
+
+class Sharing(unittest.TestCase):
+    def share(self, script):
+        """With a `serve` that is a shell script."""
+        popen = process.popen
+        with mock.patch.object(process, "tool", lambda name: name), \
+                mock.patch.object(process, "popen", lambda args, **options: popen(["sh", "-c", script], **options)):
+            return console.share(Port("/dev/a"), idle=True)
+
+    def test_what_the_process_says(self):
+        self.assertEqual(self.share("echo ready /s/a"), "/s/a")
+        self.assertEqual(self.share("echo busy /s/a"), "/s/a")
+        with self.assertRaisesRegex(Error, "/dev/a: it is busy"):
+            self.share("echo /dev/a: it is busy")
+        with self.assertRaisesRegex(Error, "cannot share /dev/a"):
+            self.share("true")
+
+
+if __name__ == "__main__":
+    unittest.main()
