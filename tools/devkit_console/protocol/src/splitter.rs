@@ -26,6 +26,8 @@ pub enum Piece {
 pub struct Splitter {
     /// What came after a zero, which may be a packet.
     segment: Option<Vec<u8>>,
+    /// Whether the start of `segment` was missed.
+    is_cut: bool,
 }
 
 impl Splitter {
@@ -35,14 +37,19 @@ impl Splitter {
             let (before, after) = bytes.split_at(zero.unwrap_or(bytes.len()));
             bytes = after.get(1..).unwrap_or(&[]);
             match &mut self.segment {
-                // The end of a packet whose start was missed, if it is no text.
-                None if zero.is_some() && !is_text(before) => {}
-                None if !before.is_empty() => pieces.push(Piece::Raw(before.to_vec())),
-                None => {}
+                None if before.is_empty() => {}
+                None if is_text(after_character(before)) => pieces.push(Piece::Raw(before.to_vec())),
+                None => {
+                    self.segment = Some(before.to_vec());
+                    self.is_cut = true;
+                }
                 Some(segment) => segment.extend(before),
             }
             if zero.is_some() {
                 let mut segment = self.segment.replace(Vec::new()).unwrap_or_default();
+                if std::mem::take(&mut self.is_cut) {
+                    continue;
+                }
                 let bytes = segment.clone();
                 match decode(&mut segment) {
                     Some((kind, content)) => pieces.push(Piece::Packet { kind, content: content.to_vec() }),
@@ -56,8 +63,24 @@ impl Splitter {
 
     /// Nothing came for `IDLE`, so what there is belongs to no packet.
     pub fn flush(&mut self, pieces: &mut Vec<Piece>) {
-        other(self.segment.take().unwrap_or_default(), pieces);
+        let mut bytes = self.segment.take().unwrap_or_default();
+        if std::mem::take(&mut self.is_cut) {
+            // Text may have come after the end of a packet, or noise.
+            let lines = bytes.split_inclusive(|&byte| byte == b'\n').filter(|line| is_line(line));
+            bytes = lines.flatten().copied().collect();
+        }
+        other(bytes, pieces);
     }
+}
+
+fn is_line(bytes: &[u8]) -> bool {
+    bytes.ends_with(b"\n") && is_text(bytes)
+}
+
+/// Without the rest of a character that began in what came before.
+fn after_character(bytes: &[u8]) -> &[u8] {
+    let rest = bytes.iter().take(3).take_while(|&&byte| byte & 0xc0 == 0x80).count();
+    &bytes[rest..]
 }
 
 fn other(bytes: Vec<u8>, pieces: &mut Vec<Piece>) {
@@ -132,6 +155,27 @@ mod tests {
             assert_eq!(pieces[0], packet(LOG, b"a"));
             assert_eq!(pieces[2..], [Piece::Raw(text.clone())]);
         }
+    }
+
+    #[test]
+    fn the_end_of_a_packet_is_no_text() {
+        let (mut splitter, mut pieces) = (Splitter::default(), Vec::new());
+        // Its zero comes later, or never.
+        splitter.push(b"\x04\xff\xfe\xfd", &mut pieces);
+        splitter.push(b"ab", &mut pieces);
+        assert_eq!(pieces, []);
+        splitter.push(&[&[0][..], &frame(LOG, b"a")].concat(), &mut pieces);
+        assert_eq!(std::mem::take(&mut pieces), [packet(LOG, b"a")]);
+        let mut splitter = Splitter::default();
+        splitter.push(b"\x04\xff\xfe\xfd", &mut pieces);
+        splitter.flush(&mut pieces);
+        assert_eq!(pieces, []);
+        splitter.push(b"\x04\xff\nrom v1\r\n", &mut pieces);
+        splitter.flush(&mut pieces);
+        assert_eq!(std::mem::take(&mut pieces), [Piece::Raw(b"rom v1\r\n".to_vec())]);
+        // Characters may be cut by the reads.
+        "パニック".as_bytes().chunks(2).for_each(|chunk| splitter.push(chunk, &mut pieces));
+        assert!(pieces.iter().all(|piece| matches!(piece, Piece::Raw(_))) && pieces.len() == 6);
     }
 
     #[test]

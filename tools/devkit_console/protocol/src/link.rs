@@ -22,6 +22,9 @@ struct Request {
 pub struct Link {
     splitter: Splitter,
     is_ready: bool,
+    /// Whether all comes from the program that runs. Before that, there may be
+    /// a part of a packet: adapters keep some bytes until their port is opened.
+    is_current: bool,
     last_number: u8,
     request: Option<Request>,
 }
@@ -38,12 +41,15 @@ impl Link {
     pub fn idle(&mut self) -> Vec<Event> {
         let mut pieces = Vec::new();
         self.splitter.flush(&mut pieces);
-        self.events(pieces)
+        let events = self.events(pieces);
+        self.is_current = true;
+        events
     }
 
     /// The program is gone, or another one may run.
     pub fn lost(&mut self) {
         self.is_ready = false;
+        self.is_current = false;
         self.fail("the program is gone");
     }
 
@@ -85,9 +91,10 @@ impl Link {
     fn event(&mut self, piece: Piece) -> Option<Event> {
         let (kind, content) = match piece {
             Piece::Raw(bytes) => return Some(Event::Raw(bytes)),
-            Piece::Damaged(count) => return Some(Event::Damaged(count as u32)),
+            Piece::Damaged(count) => return self.is_current.then_some(Event::Damaged(count as u32)),
             Piece::Packet { kind, content } => (kind, content),
         };
+        self.is_current |= kind == packet::STATUS;
         match (kind, &content[..]) {
             (packet::COMMAND, [number, kind, text @ ..]) => {
                 let request = self.request.as_mut().filter(|r| r.number == *number && r.result.is_none())?;
@@ -158,6 +165,21 @@ mod tests {
         link.request("");
         link.received(&answer(2, packet::ANSWER_ERROR, "bad"));
         assert_eq!(link.answer(), Some(Err("bad".into())));
+    }
+
+    #[test]
+    fn what_is_left_of_the_last_program_is_not_damaged() {
+        let cut = [0, 2, 1, 6, 0xe1, 0xa5];
+        let start = frame(packet::STATUS, &[packet::STARTING, 0]);
+        let mut link = Link::default();
+        // The next program starts at once, or later.
+        assert_eq!(link.received(&[&cut[..], &start].concat()).len(), 1);
+        assert_eq!(link.received(&[&cut[..], &start].concat())[0], Event::Damaged(5));
+        link.lost();
+        link.received(&cut);
+        assert_eq!(link.idle(), []);
+        link.received(&cut);
+        assert_eq!(link.idle(), [Event::Damaged(5)]);
     }
 
     #[test]
