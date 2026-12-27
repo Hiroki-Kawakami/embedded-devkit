@@ -28,10 +28,13 @@ goes on the method, not on its `impl`.
 Makes an `async fn` a [command of the console](../../docs/console.md#adding-commands),
 as `devkit::console::command`. The function stays as it is, without `#[range]` and
 `#[choices]`. Beside it, there is an enum of the same name, by which
-`console::commands!` finds the command: its name, the code that reads the arguments
-and calls the function, and the address of its
+`console::commands!` finds the command: its name, the code that reads the values of
+the arguments and calls the function, and the address of its
 [schema](../../docs/console.md#schemas).
+
+`#[command(data = "image/jpeg")]` is for one that answers data of this media type.
 
 The types of the arguments are read as they are written, so an alias of one is a
 compile error. So are an argument that has to be given after one that may be left
-out, and a function that is not `async`, or returns nothing.
+out, a function that is not `async`, or returns nothing, and one that returns an
+`Answer` without `data`, or a `String` with it.

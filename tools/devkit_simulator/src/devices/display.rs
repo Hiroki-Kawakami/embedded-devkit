@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex};
 use super::display_protocol as protocol;
 use crate::bus::{Device, Line};
 use crate::clock::{Clock, FOREVER, Waiter};
+use crate::jpeg;
 use crate::memory::Memory;
-use crate::part::{Board, Command, Part};
+use crate::part::{Answer, Board, Call, Command, Part};
 use crate::pixels::Format;
-use crate::png;
 
 const WIDTH: u32 = protocol::WIDTH as u32;
 const HEIGHT: u32 = protocol::HEIGHT as u32;
@@ -25,6 +25,9 @@ const SCANNING: u32 = protocol::SCANNING as u32;
 const FRAMES: u32 = protocol::FRAMES as u32;
 const INTERRUPT_CLEAR: u32 = protocol::INTERRUPT_CLEAR as u32;
 const BRIGHTNESS: u32 = protocol::BRIGHTNESS as u32;
+
+/// Of a picture, as on a board.
+const QUALITY: u8 = 90;
 
 /// What is on the screen.
 #[derive(PartialEq, Eq, Debug)]
@@ -101,8 +104,9 @@ impl Part for Display {
     fn commands(&self) -> &'static [Command] {
         &[Command {
             name: "capture",
-            arguments: &["path text"],
-            about: "Writes what the display shows to a PNG file, and answers its size and brightness.",
+            arguments: &[],
+            data: Some("image/jpeg"),
+            about: "Answers a picture of what the display shows, with its size and brightness.",
         }]
     }
 
@@ -110,15 +114,13 @@ impl Part for Display {
         self.panel.lock().unwrap().as_ref().is_some_and(|p| p.state.lock().unwrap().shown.is_some())
     }
 
-    fn execute(&self, command: &str, args: &[&str]) -> Result<String, String> {
-        if args.is_empty() {
-            return Err(format!("{command} needs the PATH of the file to write"));
-        }
-        let path = args.join(" ");
-        let screen = self.screen().ok_or("the screen is off")?;
-        let file = png::encode(screen.width, screen.height, &screen.pixels);
-        std::fs::write(&path, file).map_err(|e| format!("{path}: {e}"))?;
-        Ok(format!("{}x{}, brightness {}", screen.width, screen.height, screen.brightness))
+    fn execute(&self, _: &Call) -> Result<Answer, String> {
+        let Screen { width, height, brightness, pixels } = self.screen().ok_or("the screen is off")?;
+        let (Ok(columns), Ok(rows)) = (u16::try_from(width), u16::try_from(height)) else {
+            return Err("the screen is too large for a JPEG file".into());
+        };
+        let data = jpeg::encode(columns, rows, &pixels, QUALITY);
+        Ok(Answer { text: format!("{width}x{height}, brightness {brightness}"), data })
     }
 }
 
@@ -285,6 +287,22 @@ mod tests {
         assert_eq!(display.screen(), screen([3, 2, 1, 6, 5, 4]));
         write(CONTROL, 0).unwrap();
         assert_eq!(display.screen(), None);
+    }
+
+    #[test]
+    fn captures_are_pictures_of_the_screen() {
+        let mut memory = Memory::new();
+        memory.add(RAM, 0x1000, true).unwrap();
+        let panel = panel(memory, channel().0);
+        let registers = [(WIDTH, 2), (HEIGHT, 1), (PITCH, 4), (BRIGHTNESS, 40), (BUFFER, RAM), (CONTROL, 1)];
+        registers.into_iter().for_each(|(register, value)| panel.write(register, value).unwrap());
+        let display = Display { panel: Mutex::new(Some(Arc::new(panel))) };
+        let capture = |display: &Display| display.execute(&Call::new("capture", vec![]));
+
+        let picture = capture(&display).unwrap();
+        assert_eq!((&picture.text[..], &picture.data[..2]), ("2x1, brightness 40", &[0xff, 0xd8][..]));
+        assert_eq!(picture.data, jpeg::encode(2, 1, &[0; 6], QUALITY));
+        assert_eq!(capture(&Display::default()), Err("the screen is off".into()));
     }
 
     #[test]

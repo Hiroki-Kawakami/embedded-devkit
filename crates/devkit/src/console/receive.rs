@@ -5,16 +5,13 @@
  * What the host sends.
  */
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::protocol::{self, Frame, MAX_VARINT, Segment, varint};
+use super::protocol::{self, Frame, MAX_REQUEST, MAX_VARINT, Segment, varint};
 use super::{command, input};
 use crate::device;
 use crate::device::serial::Serial;
 use crate::platform;
-
-const MAX_LINE: usize = 1024;
 
 pub(super) fn start(serial: Serial) {
     let state = if serial.can_read() {
@@ -74,22 +71,21 @@ pub(super) async fn receive(serial: Serial) {
 #[derive(Default)]
 struct Request {
     number: u8,
-    text: Vec<u8>,
+    call: Vec<u8>,
 }
 
 impl Request {
     fn received(&mut self, content: &[u8]) {
-        let &[number, kind, ref text @ ..] = content else { return };
+        let &[number, kind, ref part @ ..] = content else { return };
         if number != self.number {
             self.number = number;
-            self.text.clear();
+            self.call.clear();
         }
-        if self.text.len() + text.len() <= MAX_LINE {
-            self.text.extend_from_slice(text);
+        if self.call.len() + part.len() <= MAX_REQUEST {
+            self.call.extend_from_slice(part);
         }
         if kind == protocol::REQUEST {
-            let text = core::mem::take(&mut self.text);
-            command::request(number, String::from_utf8_lossy(&text).into_owned());
+            command::request(number, core::mem::take(&mut self.call));
         }
     }
 }

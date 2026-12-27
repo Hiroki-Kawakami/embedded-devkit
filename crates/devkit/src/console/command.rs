@@ -13,7 +13,7 @@ use core::pin::pin;
 use core::ptr;
 use core::task::Poll;
 
-use super::call::{Line, Running};
+use super::call::{Bytes, Running, damaged};
 use super::protocol::{self, Frame};
 use crate::device::serial::Serial;
 use crate::executor::{sleep, timeout};
@@ -27,8 +27,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const SEND_INTERVAL: Duration = Duration::from_millis(1);
 const SEND_TRIES: usize = 1000;
 
-/// What a command answers. The text is a whole answer by itself. The data, in
-/// any memory, is more for those that know the command.
+/// What a command with `data` returns. The text is for a person to read. The
+/// data, in any memory, is of the type that the command names.
 pub struct Answer {
     pub text: String,
     pub data: Vec<u8, Caps>,
@@ -45,7 +45,7 @@ pub struct Command {
     name: &'static str,
     /// Its address is that in the section of the ELF file, which may be 0.
     schema: *const (),
-    run: fn(Line) -> Running,
+    run: fn(Bytes) -> Running,
 }
 
 // Nothing is ever read through the pointer.
@@ -54,14 +54,14 @@ unsafe impl Sync for Command {}
 
 impl Command {
     #[doc(hidden)]
-    pub const fn new(name: &'static str, schema: *const (), run: fn(Line) -> Running) -> Self {
+    pub const fn new(name: &'static str, schema: *const (), run: fn(Bytes) -> Running) -> Self {
         Self { name, schema, run }
     }
 }
 
 static COMMANDS: Mutex<Vec<&'static [Command]>> = Mutex::new(Vec::new());
 static ADDED: Signal<()> = Signal::new();
-static REQUEST: Signal<(u8, String)> = Signal::new();
+static REQUEST: Signal<(u8, Bytes)> = Signal::new();
 
 const BUILT_IN: &[Command] = super::commands![help];
 
@@ -89,11 +89,12 @@ fn all() -> Vec<&'static Command> {
     all
 }
 
-/// Lists the commands.
-#[super::command]
+/// Tells what the commands do.
+#[super::command(data = "application/vnd.devkit.commands")]
 async fn help() -> Result<Answer, String> {
-    let mut answer = Answer::from(names());
-    for command in all() {
+    let commands = all();
+    let mut answer = Answer::from(names(&commands));
+    for command in commands {
         let data = &mut answer.data;
         data.push(command.name.len() as u8);
         data.extend_from_slice(command.name.as_bytes());
@@ -103,25 +104,25 @@ async fn help() -> Result<Answer, String> {
     Ok(answer)
 }
 
-fn names() -> String {
-    all().iter().map(|command| command.name).collect::<Vec<_>>().join(", ")
+fn names(commands: &[&Command]) -> String {
+    commands.iter().map(|command| command.name).collect::<Vec<_>>().join(", ")
 }
 
-pub(super) fn request(number: u8, line: String) {
-    REQUEST.signal((number, line));
+pub(super) fn request(number: u8, call: Bytes) {
+    REQUEST.signal((number, call));
 }
 
 pub(super) async fn run(serial: Serial) {
     let mut next = None;
     loop {
-        let (number, line) = match next.take() {
+        let (number, call) = match next.take() {
             Some(request) => request,
             None => REQUEST.wait_async().await,
         };
         // The host gives another one once it has the answer, or no longer waits
         // for it.
         let mut answer = pin!(async {
-            let result = execute(line).await;
+            let result = execute(call).await;
             send(&serial, number, result).await;
         });
         let mut other = pin!(REQUEST.wait_async());
@@ -133,15 +134,24 @@ pub(super) async fn run(serial: Serial) {
     }
 }
 
-async fn execute(line: String) -> Result<Answer, String> {
-    let Some(name) = line.split_whitespace().next() else { return Ok(String::new().into()) };
+async fn execute(mut call: Bytes) -> Result<Answer, String> {
+    let (&len, rest) = call.split_first().ok_or_else(damaged)?;
+    let name = rest.get(..usize::from(len)).and_then(|name| str::from_utf8(name).ok()).ok_or_else(damaged)?;
+    let command = find(name).await?;
+    call.drain(..1 + usize::from(len));
+    (command.run)(call).await
+}
+
+/// Waits for one that the program may still add.
+async fn find(name: &str) -> Result<&'static Command, String> {
     loop {
         let left = PATIENCE.saturating_sub(Instant::now().since_boot());
-        if let Some(command) = all().into_iter().find(|c| c.name == name) {
-            return (command.run)(line).await;
+        let all = all();
+        if let Some(command) = all.iter().find(|c| c.name == name) {
+            return Ok(command);
         }
         if left.is_zero() {
-            return Err(format!("`{line}` is none of: {}", names()));
+            return Err(format!("`{name}` is none of: {}", names(&all)));
         }
         // Looks once more after the time is up.
         let _ = timeout(left, ADDED.wait_async()).await;

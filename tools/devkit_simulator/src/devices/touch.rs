@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use super::touch_protocol as protocol;
 use crate::bus::{Device, Line};
-use crate::part::{Board, Command, Part};
+use crate::part::{Answer, Board, Call, Command, Part, Value};
 
 const WIDTH: u32 = protocol::WIDTH as u32;
 const HEIGHT: u32 = protocol::HEIGHT as u32;
@@ -61,16 +61,19 @@ impl Part for Touch {
             Command {
                 name: "down",
                 arguments: &["x integer 0 65535", "y integer 0 65535", "?id integer 0 255"],
+                data: None,
                 about: "A finger touches the panel here. ID tells it from others.",
             },
             Command {
                 name: "move",
                 arguments: &["x integer 0 65535", "y integer 0 65535", "?id integer 0 255"],
+                data: None,
                 about: "The finger is here now.",
             },
             Command {
                 name: "up",
                 arguments: &["?id integer 0 255"],
+                data: None,
                 about: "The finger does not touch the panel any more.",
             },
         ]
@@ -80,18 +83,20 @@ impl Part for Touch {
         self.panel.lock().unwrap().as_ref().is_some_and(|p| p.state.lock().unwrap().enabled)
     }
 
-    fn execute(&self, command: &str, args: &[&str]) -> Result<String, String> {
-        let number = |text: &&str| text.parse::<u32>().map_err(|_| format!("`{text}` is not a number"));
-        let numbers = args.iter().map(number).collect::<Result<Vec<_>, _>>()?;
-        let id = |id: u32| u8::try_from(id).map_err(|_| format!("there is no finger {id}"));
-        match (command, &numbers[..]) {
-            ("up", []) => self.up(0)?,
-            ("up", &[finger]) => self.up(id(finger)?)?,
-            ("down" | "move", &[x, y]) => self.down(0, x, y)?,
-            ("down" | "move", &[x, y, finger]) => self.down(id(finger)?, x, y)?,
-            _ => return Err(format!("{command} does not take {} numbers", numbers.len())),
+    fn execute(&self, call: &Call) -> Result<Answer, String> {
+        let number = |value: &Value| match value {
+            Value::Unsigned(number) => u32::try_from(*number).ok(),
+            _ => None,
+        };
+        let numbers = call.arguments.iter().map(number).collect::<Option<Vec<_>>>();
+        match (&call.name[..], numbers.as_deref()) {
+            ("up", Some([])) => self.up(0)?,
+            ("up", Some(&[id @ 0..=255])) => self.up(id as u8)?,
+            ("down" | "move", Some(&[x, y])) => self.down(0, x, y)?,
+            ("down" | "move", Some(&[x, y, id @ 0..=255])) => self.down(id as u8, x, y)?,
+            _ => return Err(format!("the touch panel does not take `{call}`")),
         }
-        Ok(String::new())
+        Ok(Answer::default())
     }
 }
 
@@ -264,9 +269,11 @@ mod tests {
     fn fingers_move_apart_and_a_reset_lifts_them() {
         let touch = Touch::default();
         let device = start(&touch, &Arc::default());
-        for line in ["down 1 2", "move 3 4 7", "move 5 6", "up 7"] {
-            let words: Vec<_> = line.split(' ').collect();
-            touch.execute(words[0], &words[1..]).unwrap();
+        let execute = |name: &str, numbers: &[u64]| {
+            touch.execute(&Call::new(name, numbers.iter().copied().map(Value::Unsigned).collect()))
+        };
+        for (name, numbers) in [("down", &[1, 2][..]), ("move", &[3, 4, 7]), ("move", &[5, 6]), ("up", &[7])] {
+            execute(name, numbers).unwrap();
         }
         let mut samples = Vec::new();
         while device.read(SAMPLES) != Some(0) {
@@ -277,9 +284,10 @@ mod tests {
         }
         assert_eq!(samples, [vec![(0, 1)], vec![(0, 1), (7, 3)], vec![(0, 5), (7, 3)], vec![(0, 5)]]);
 
-        for (command, args) in [("down", &["1"][..]), ("down", &["1", "-2"]), ("up", &["256"]), ("up", &["1", "2"])] {
-            assert!(touch.execute(command, args).is_err());
+        for (name, numbers) in [("down", &[1][..]), ("down", &[1, 2, 256]), ("up", &[256]), ("up", &[1, 2])] {
+            assert!(execute(name, numbers).is_err());
         }
+        assert!(touch.execute(&Call::new("up", vec![Value::Bool(true)])).is_err());
         device.stop();
         assert!(touch.up(0).is_err());
         start(&touch, &Arc::default());

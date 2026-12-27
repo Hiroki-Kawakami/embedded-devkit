@@ -7,15 +7,16 @@
  */
 
 use alloc::boxed::Box;
-use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
-use core::str::FromStr;
 
 use super::command::Answer;
+use super::protocol;
 
-pub type Line = String;
+/// The arguments, as docs/console.md tells.
+pub type Bytes = Vec<u8>;
 pub type Running = Pin<Box<dyn Future<Output = Result<Answer, String>> + Send>>;
 
 pub fn start(run: impl Future<Output = Result<Answer, String>> + Send + 'static) -> Running {
@@ -37,69 +38,102 @@ impl<const LEN: usize> Schema<LEN> {
     }
 }
 
-/// Reads one argument after another. `None` is for one that is not there.
+#[diagnostic::on_unimplemented(message = "a command returns an `Answer` if it has `data`, and a `String` if not")]
+pub trait Returned<const HAS_DATA: bool> {
+    fn answer(self) -> Answer;
+}
+
+impl Returned<false> for String {
+    fn answer(self) -> Answer {
+        self.into()
+    }
+}
+
+impl Returned<true> for Answer {
+    fn answer(self) -> Answer {
+        self
+    }
+}
+
+type Read<T> = Result<T, String>;
+
+/// Reads one argument after another. The host has checked them, so that errors
+/// only tell that they were damaged.
 pub struct Arguments<'a> {
-    left: &'a str,
+    left: &'a [u8],
 }
 
 impl<'a> Arguments<'a> {
-    pub fn new(line: &'a str) -> Self {
-        let mut arguments = Self { left: line };
-        arguments.word();
-        arguments
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self { left: bytes }
     }
 
-    fn word(&mut self) -> Option<&'a str> {
-        let left = self.left.trim_start();
-        let (word, left) = left.split_at(left.find(char::is_whitespace).unwrap_or(left.len()));
-        self.left = left;
-        (!word.is_empty()).then_some(word)
+    pub fn is_over(&self) -> bool {
+        self.left.is_empty()
     }
 
-    pub fn number<T: FromStr + PartialOrd>(
-        &mut self,
-        name: &str,
-        range: Option<(T, T)>,
-    ) -> Result<Option<T>, String> {
-        let Some(word) = self.word() else { return Ok(None) };
-        let is_inside = |value: &T| range.is_none_or(|(least, greatest)| (least..=greatest).contains(value));
-        word.parse().ok().filter(is_inside).map(Some).ok_or_else(|| wrong(name, word))
+    fn byte(&mut self) -> Read<u8> {
+        self.left.split_off_first().copied().ok_or_else(damaged)
     }
 
-    pub fn flag(&mut self, name: &str) -> Result<Option<bool>, String> {
-        self.word().map(|word| word.parse().map_err(|_| wrong(name, word))).transpose()
+    fn varint(&mut self) -> Read<u64> {
+        let mut value = 0;
+        for shift in (0..u64::BITS).step_by(7) {
+            let byte = self.byte()?;
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Ok(value);
+            }
+        }
+        Err(damaged())
     }
 
-    pub fn choice(&mut self, name: &str, choices: &[&'static str]) -> Result<Option<&'static str>, String> {
-        let Some(word) = self.word() else { return Ok(None) };
-        match choices.iter().find(|choice| **choice == word) {
-            Some(choice) => Ok(Some(*choice)),
-            None => Err(format!("{name} is one of {}, not `{word}`", choices.join(", "))),
+    pub fn integer<T: TryFrom<u64> + TryFrom<i64>>(&mut self) -> Read<T> {
+        let value = match self.byte()? {
+            protocol::ARG_UNSIGNED => self.varint()?.try_into().ok(),
+            protocol::ARG_I64 => protocol::unzigzag(self.varint()?).try_into().ok(),
+            _ => None,
+        };
+        value.ok_or_else(damaged)
+    }
+
+    pub fn number(&mut self) -> Read<f64> {
+        match (self.byte()?, self.left.split_off(..8).and_then(|bytes| bytes.first_chunk())) {
+            (protocol::ARG_F64, Some(bytes)) => Ok(f64::from_le_bytes(*bytes)),
+            _ => Err(damaged()),
         }
     }
 
-    pub fn text(&mut self) -> Option<String> {
-        self.word().map(String::from)
-    }
-
-    /// All that is left, with the spaces inside.
-    pub fn rest(&mut self) -> Option<String> {
-        let rest = core::mem::take(&mut self.left).trim();
-        (!rest.is_empty()).then(|| rest.into())
-    }
-
-    pub fn end(self) -> Result<(), String> {
-        match self.left.trim() {
-            "" => Ok(()),
-            more => Err(format!("`{more}` is more than the command takes")),
+    pub fn flag(&mut self) -> Read<bool> {
+        match self.byte()? {
+            protocol::ARG_FALSE => Ok(false),
+            protocol::ARG_TRUE => Ok(true),
+            _ => Err(damaged()),
         }
     }
+
+    pub fn choice(&mut self, choices: &[&'static str]) -> Read<&'static str> {
+        let text = self.str()?;
+        choices.iter().find(|choice| **choice == text).copied().ok_or_else(damaged)
+    }
+
+    pub fn text(&mut self) -> Read<String> {
+        self.str().map(String::from)
+    }
+
+    fn str(&mut self) -> Read<&'a str> {
+        let is_text = self.byte()? == protocol::ARG_STR;
+        let end = self.left.iter().position(|&byte| byte == protocol::ARG_END).filter(|_| is_text);
+        let bytes = self.left.split_off(..end.ok_or_else(damaged)?).ok_or_else(damaged)?;
+        self.byte()?;
+        str::from_utf8(bytes).map_err(|_| damaged())
+    }
+
+    pub fn end(self) -> Read<()> {
+        if self.is_over() { Ok(()) } else { Err(damaged()) }
+    }
 }
 
-fn wrong(name: &str, word: &str) -> String {
-    format!("`{word}` is no value for {name}")
-}
-
-pub fn required<T>(name: &str, value: Option<T>) -> Result<T, String> {
-    value.ok_or_else(|| format!("{name} is missing"))
+pub(super) fn damaged() -> String {
+    "the request is damaged".into()
 }

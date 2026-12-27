@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use devkit_console_protocol::call::Call;
 use devkit_console_protocol::link::{self, Link};
 use devkit_console_protocol::wire::{Answer, Event};
 
@@ -58,8 +59,8 @@ impl Console {
     }
 
     /// Gives the program a command, whose answer `answer` has later.
-    pub fn request(&self, line: &str) -> Result<(), String> {
-        let bytes = self.sent.link.lock().unwrap().request(line);
+    pub fn request(&self, call: &Call) -> Result<(), String> {
+        let bytes = self.sent.link.lock().unwrap().request(call);
         self.send(&bytes)
     }
 
@@ -199,7 +200,7 @@ mod tests {
         let line = Box::new(TestLine(on.clone()));
         let device = console.start(Board { memory: Arc::new(Memory::new()), clock: Arc::default(), line }).unwrap();
         assert!(console.input(b"x").is_err());
-        console.request("x").unwrap();
+        console.request(&Call::new("x", vec![])).unwrap();
         assert!(!is_on());
         device.write(INTERRUPT_ENABLE, 1).unwrap();
         assert!(is_on());
@@ -207,7 +208,7 @@ mod tests {
         while let Some(byte @ 0..CONSOLE_NONE) = device.read(RX) {
             bytes.push(byte as u8);
         }
-        assert_eq!(bytes, Link::default().request("x"));
+        assert_eq!(bytes, Link::default().request(&Call::new("x", vec![])));
         assert!(!is_on());
         assert_eq!(device.write(SEND, 0x8000_0000), None);
     }

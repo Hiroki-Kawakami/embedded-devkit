@@ -16,6 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
+use crate::call::Call;
 use crate::packet;
 use crate::wire::{Answer, Event, Lock, MAX_ANSWER, Port, Request};
 
@@ -34,7 +35,8 @@ pub trait Machine: Send + Sync {
     fn input(&self, bytes: &[u8]) -> Result<(), String>;
 
     /// Carries out a command, and returns its answer. Called on one thread.
-    fn execute(&self, line: &str) -> Result<Answer, String>;
+    /// Without a name, there is nothing to do.
+    fn execute(&self, call: &Call) -> Result<Answer, String>;
 
     /// Several commands follow, up to `end_script`, which comes on the thread
     /// of `execute`.
@@ -118,7 +120,7 @@ struct Client {
 }
 
 enum Job {
-    Command { client: u64, id: u32, line: String },
+    Command { client: u64, id: u32, call: Call },
     EndScript,
 }
 
@@ -234,8 +236,8 @@ impl Hub {
             let state = self.state.lock().unwrap();
             let job = self.changed.wait_while(state, |s| s.jobs.is_empty()).unwrap().jobs.pop_front();
             match job {
-                Some(Job::Command { client, id, line }) => {
-                    let result = machine.execute(&line);
+                Some(Job::Command { client, id, call }) => {
+                    let result = machine.execute(&call);
                     self.answer(client, id, result);
                 }
                 Some(Job::EndScript) => machine.end_script(),
@@ -325,9 +327,9 @@ impl Hub {
                     self.answer(client, 0, Err(error));
                 }
             }
-            Request::Command { id, line } => match busy(&state, client) {
+            Request::Command { id, call } => match busy(&state, client) {
                 Ok(()) => {
-                    state.jobs.push_back(Job::Command { client, id, line });
+                    state.jobs.push_back(Job::Command { client, id, call });
                     self.changed.notify_all();
                 }
                 Err(error) => outbox.push(encode(&Event::Answer { id, result: Err(error) }), false),
@@ -454,6 +456,7 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
+    use crate::call::Value;
     use crate::client::Client as Remote;
 
     #[derive(Default)]
@@ -486,13 +489,13 @@ mod tests {
             Ok(())
         }
 
-        fn execute(&self, line: &str) -> Result<Answer, String> {
-            self.add(line);
-            match line {
+        fn execute(&self, call: &Call) -> Result<Answer, String> {
+            self.add(call.to_string());
+            match &call.name[..] {
                 "bad" => Err("it is bad".into()),
                 "long" => Ok(Answer { text: String::new(), data: vec![1; MAX_ANSWER] }),
-                "too long" => Ok(Answer { text: "x".into(), data: vec![1; MAX_ANSWER] }),
-                _ => Ok(line.to_uppercase().into()),
+                "longer" => Ok(Answer { text: "x".into(), data: vec![1; MAX_ANSWER] }),
+                _ => Ok(call.to_string().to_uppercase().into()),
             }
         }
 
@@ -527,6 +530,10 @@ mod tests {
         (hub, notes, path, socket)
     }
 
+    fn call(name: &str) -> Call {
+        Call::new(name, vec![])
+    }
+
     const LOCKED: &str = "another process runs a script";
     const FLASHING: &str = "another process writes to the flash";
 
@@ -551,13 +558,13 @@ mod tests {
         assert_eq!([a.next().unwrap(), b.next().unwrap()], [raw("after"), raw("after")]);
         assert_eq!(a.next_timeout(Duration::ZERO).unwrap(), None);
         hub.publish(&raw("kept"));
-        let id = a.start_command("up").unwrap();
+        let id = a.start_command(call("up")).unwrap();
         assert_eq!(a.answer_timeout(id, Duration::from_secs(5)).unwrap(), Some(Ok("UP".to_string().into())));
         assert_eq!(a.next_timeout(Duration::ZERO).unwrap(), Some(raw("kept")));
-        assert_eq!(a.command("tap 1"), Ok("TAP 1".to_string().into()));
-        assert_eq!(a.command("long").map(|answer| answer.data.len()), Ok(MAX_ANSWER));
-        assert_eq!(a.command("too long"), Err("the answer is too long".into()));
-        assert_eq!(b.command("bad"), Err("it is bad".into()));
+        assert_eq!(a.command(Call::new("tap", vec![Value::Unsigned(1)])), Ok("TAP 1".to_string().into()));
+        assert_eq!(a.command(call("long")).map(|answer| answer.data.len()), Ok(MAX_ANSWER));
+        assert_eq!(a.command(call("longer")), Err("the answer is too long".into()));
+        assert_eq!(b.command(call("bad")), Err("it is bad".into()));
         a.send(&Request::Input(vec![1, 2])).unwrap();
         notes.wait_for("input 2");
         drop((a, b));
@@ -569,16 +576,16 @@ mod tests {
         let (hub, notes, path, _socket) = start(false);
         let [mut a, mut b, mut c] = [(); 3].map(|()| Remote::connect(&path).unwrap());
         a.lock(Lock::Script, false).unwrap();
-        assert_eq!(b.command("x"), Err(LOCKED.into()));
+        assert_eq!(b.command(call("x")), Err(LOCKED.into()));
         assert_eq!(b.lock(Lock::Flash { close: true }, false), Err(LOCKED.into()));
-        assert_eq!(a.command("x"), Ok("X".to_string().into()));
+        assert_eq!(a.command(call("x")), Ok("X".to_string().into()));
         // The next one gets it as soon as it is free, also if its owner is gone.
         let id = b.start_lock(Lock::Flash { close: true }, true).unwrap();
         assert_eq!(b.answer_timeout(id, Duration::from_millis(1)).unwrap(), None);
         drop(a);
         assert_eq!(b.next().unwrap(), Event::Answer { id, result: Ok(Answer::default()) });
         notes.wait_for("begin flash true");
-        assert_eq!(c.command("x"), Err(FLASHING.into()));
+        assert_eq!(c.command(call("x")), Err(FLASHING.into()));
         assert_eq!(c.lock(Lock::Script, false), Err(FLASHING.into()));
         c.send(&Request::Input(vec![1])).unwrap();
         assert_eq!(c.next().unwrap(), Event::Answer { id: 0, result: Err(FLASHING.into()) });

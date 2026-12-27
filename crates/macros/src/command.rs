@@ -13,7 +13,8 @@ use proc_macro::{Delimiter, Group, Literal, TokenStream, TokenTree};
 
 use crate::log::fill;
 
-pub fn expand(item: TokenStream) -> Result<TokenStream, String> {
+pub fn expand(options: TokenStream, item: TokenStream) -> Result<TokenStream, String> {
+    let data = data_of(options)?;
     let mut tokens = item.into_iter().peekable();
     let (attributes, about) = attributes(&mut tokens)?;
     let mut before = TokenStream::new();
@@ -68,8 +69,11 @@ pub fn expand(item: TokenStream) -> Result<TokenStream, String> {
         schema.push('\n');
         declared.extend(parameter.declared.clone());
         declared.extend(parse(","));
-        values.extend(parameter.value(index + 1 == parameters.len()));
+        values.extend(parameter.value());
         passed.extend(fill("__values.__0,", &[Literal::usize_unsuffixed(index)].map(|i| TokenTree::Literal(i).into())));
+    }
+    if let Some(data) = &data {
+        schema.push_str(&format!("-> {data}\n"));
     }
     schema.push('\n');
     schema.push_str(&about);
@@ -90,25 +94,55 @@ pub fn expand(item: TokenStream) -> Result<TokenStream, String> {
             pub const COMMAND: ::devkit::console::Command = {
                 #[cfg_attr(target_os = \"none\", unsafe(link_section = \".devkit_command\"))]
                 static SCHEMA: ::devkit::console::call::Schema<__2> = ::devkit::console::call::Schema::new(__3);
-                fn run(line: ::devkit::console::call::Line) -> ::devkit::console::call::Running {
+                fn run(bytes: ::devkit::console::call::Bytes) -> ::devkit::console::call::Running {
                     ::devkit::console::call::start(async move {
                         #[allow(unused_variables)]
                         let __values = {
                             #[allow(unused_mut)]
-                            let mut __arguments = ::devkit::console::call::Arguments::new(&line);
+                            let mut __arguments = ::devkit::console::call::Arguments::new(&bytes);
                             let values = (__5);
                             __arguments.end()?;
                             values
                         };
-                        __1(__6).await.map(::devkit::console::Answer::from).map_err(::core::convert::Into::into)
+                        __1(__6)
+                            .await
+                            .map(::devkit::console::call::Returned::<__7>::answer)
+                            .map_err(::core::convert::Into::into)
                     })
                 }
                 ::devkit::console::Command::new(__4, (&raw const SCHEMA).cast(), run)
             };
         }",
-        &[visibility, TokenTree::Ident(name).into(), length, string(&schema), string(&text_name), values, passed],
+        &[
+            visibility,
+            TokenTree::Ident(name).into(),
+            length,
+            string(&schema),
+            string(&text_name),
+            values,
+            passed,
+            parse(&data.is_some().to_string()),
+        ],
     ));
     Ok(out)
+}
+
+/// The media type of `data = ".."`.
+fn data_of(options: TokenStream) -> Result<Option<String>, String> {
+    let options: Vec<_> = options.into_iter().collect();
+    let kind = match &options[..] {
+        [] => return Ok(None),
+        [TokenTree::Ident(name), TokenTree::Punct(equals), TokenTree::Literal(kind)]
+            if name.to_string() == "data" && equals.as_char() == '=' =>
+        {
+            kind.str_value().ok()
+        }
+        _ => None,
+    };
+    let is_type = |kind: &String| {
+        kind.split('/').count() == 2 && !kind.split('/').any(str::is_empty) && !kind.contains(char::is_whitespace)
+    };
+    kind.filter(is_type).map(Some).ok_or_else(|| "expected a media type, as `data = \"image/png\"`".into())
 }
 
 fn parse(code: &str) -> TokenStream {
@@ -242,27 +276,18 @@ impl Parameter {
     }
 
     /// The code that reads it, with a comma.
-    fn value(&self, is_last: bool) -> TokenStream {
-        let name = format!("{:?}", self.name.to_uppercase());
+    fn value(&self) -> TokenStream {
         let read = match &self.kind {
-            Kind::Integer(kind, range) | Kind::Number(kind, range) => {
-                let range = match range {
-                    Some((least, greatest)) => format!("Some(({least} as {kind}, {greatest} as {kind}))"),
-                    None => "None".into(),
-                };
-                format!("__arguments.number::<{kind}>({name}, {range})?")
-            }
-            Kind::Bool => format!("__arguments.flag({name})?"),
-            Kind::Choice(choices) => {
-                format!("__arguments.choice({name}, &{choices:?})?.map(::core::convert::Into::into)")
-            }
-            Kind::Text if is_last => "__arguments.rest()".into(),
-            Kind::Text => "__arguments.text()".into(),
+            Kind::Integer(kind, _) => format!("__arguments.integer::<{kind}>()?"),
+            Kind::Number(kind, _) => format!("__arguments.number()? as {kind}"),
+            Kind::Bool => "__arguments.flag()?".into(),
+            Kind::Choice(choices) => format!("::core::convert::Into::into(__arguments.choice(&{choices:?})?)"),
+            Kind::Text => "__arguments.text()?".into(),
         };
         if self.is_optional {
-            parse(&format!("{read},"))
+            parse(&format!("if __arguments.is_over() {{ None }} else {{ Some({read}) }},"))
         } else {
-            parse(&format!("::devkit::console::call::required({name}, {read})?,"))
+            parse(&format!("{read},"))
         }
     }
 }

@@ -15,8 +15,8 @@ use devkit::executor::{sleep, timeout};
 use devkit::sync::{Mutex, Signal};
 use devkit::time::{Duration, Instant};
 
-/// How long after the start the program may still set the panel up.
-const PATIENCE: Duration = Duration::from_secs(5);
+use crate::PATIENCE;
+
 const TAP: Duration = Duration::from_millis(80);
 
 static FINGERS: Mutex<Vec<Contact>> = Mutex::new(Vec::new());

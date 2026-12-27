@@ -16,6 +16,7 @@ mod decoder;
 mod dither;
 mod encoder;
 mod gif;
+mod jpeg_code;
 mod jpeg_decode;
 mod jpeg_encode;
 mod math;

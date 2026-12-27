@@ -10,6 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use devkit_console_protocol::call::{Call, Value};
 use devkit_console_protocol::hub::{Hub, Machine, Socket};
 use devkit_console_protocol::link::{self, Link};
 use devkit_console_protocol::schema::{self, Command};
@@ -36,9 +37,10 @@ const COMMANDS: [Command; 2] = [
     Command {
         name: "wait",
         arguments: &["ms integer 0 4294967295"],
+        data: None,
         about: "Waits on the host for this many milliseconds.",
     },
-    Command { name: "quit", arguments: &[], about: "Ends a script." },
+    Command { name: "quit", arguments: &[], data: None, about: "Ends a script." },
 ];
 
 struct State {
@@ -183,10 +185,10 @@ impl Serial {
         self.changed.notify_all();
     }
 
-    fn ask(&self, line: &str) -> Result<Answer, String> {
+    fn ask(&self, call: &Call) -> Result<Answer, String> {
         self.want();
         self.wait_ready()?;
-        let bytes = self.lock().link.request(line);
+        let bytes = self.lock().link.request(call);
         self.write(&bytes)?;
         let mut len = 0;
         loop {
@@ -198,7 +200,7 @@ impl Serial {
             match more {
                 Some(Some(answer)) => return answer,
                 Some(None) => {}
-                None => return Err(format!("the program did not answer `{line}` in time")),
+                None => return Err(format!("the program did not answer `{call}` in time")),
             }
         }
     }
@@ -220,24 +222,30 @@ impl Machine for Serial {
         self.write(&link::input(bytes))
     }
 
-    fn execute(&self, line: &str) -> Result<Answer, String> {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        match words[..] {
-            [] | ["quit"] => Ok(Answer::default()),
-            [first, ..] if first.starts_with('#') => Ok(Answer::default()),
-            ["wait", time] => {
-                let time = time.parse().map_err(|_| format!("`{line}` has no time in milliseconds"))?;
+    fn execute(&self, call: &Call) -> Result<Answer, String> {
+        match (&call.name[..], &call.arguments[..]) {
+            ("" | "quit", _) => Ok(Answer::default()),
+            ("wait", &[Value::Unsigned(time)]) => {
                 self.wait(Duration::from_millis(time), |_| None::<()>);
                 Ok(Answer::default())
             }
-            ["help"] => Ok(schema::help(&COMMANDS, &self.ask(line)?)),
-            ["reset"] => {
-                self.ask(line)?;
+            ("help", []) => Ok(schema::help(&COMMANDS, &self.ask(call)?)),
+            ("help", [Value::Str(name)]) => {
+                let answer = schema::help_with(&COMMANDS, name);
+                if answer.data.is_empty() {
+                    // The client finds it in the ELF file, once it knows what runs.
+                    self.want();
+                    self.wait_ready()?;
+                }
+                Ok(answer)
+            }
+            ("reset", _) => {
+                self.ask(call)?;
                 self.wait(RESET_DELAY, |_| None::<()>);
                 self.lock().link.lost();
                 self.wait_ready().map(|()| Answer::default())
             }
-            _ => self.ask(line),
+            _ => self.ask(call),
         }
     }
 

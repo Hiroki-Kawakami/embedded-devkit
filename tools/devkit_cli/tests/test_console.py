@@ -16,25 +16,35 @@ from devkit_cli import console, monitor, process, usb
 from devkit_cli.console import Port, Wanted
 from devkit_cli.error import Error
 
-VERSION = b"\x03"
+VERSION = b"\x04"
 # Requests and events of tools/devkit_console/protocol/src/wire.rs.
 SUBSCRIBE, INPUT, COMMAND, LOCK, START = 0, 1, 2, 3, 5
 HELLO, PACKET, RAW, ENDED, ANSWER, FAILURE = 0, 1, 2, 5, 7, 8
 STDIO = 6
-# One with its schema, and one whose schema is in the ELF file.
-HELP = b"\x04wait\x01\x1c\x00wait\n\nms integer 0 9\n\nWaits."
-HELP_OF_PROGRAM = b"\x05count\x00\x00\x00\x00\x00"
+
+
+def described(name, takes="", about=""):
+    """What `help` answers of a command, with its schema."""
+    schema = f"{name}\n\n{takes}\n{about}".encode()
+    return struct.pack("<B", len(name)) + name.encode() + struct.pack("<BH", 1, len(schema)) + schema
+
+
+WAIT = described("wait", "ms integer 0 9\n", "Waits.")
+# The schema is in the ELF file.
+COUNT = b"\x05count\x00\x00\x00\x00\x00"
 
 
 class Hub:
-    """Answers one client after another: commands with themselves in capitals,
-    `bad` with an error, and `help` with `data`, too. Sends `events` once somebody
-    subscribes."""
+    """Answers one client after another: commands with their names in capitals and
+    `data`, `bad` with an error, and `help` with `commands`. Sends `events` once
+    somebody subscribes."""
 
     def __init__(self, path, version=VERSION):
         self.requests = []
         self.events = []
-        self.data = b""
+        self.data = b"\xff\x00"
+        self.commands = {"wait": WAIT, "count": COUNT, "take": described("take", "-> image/png\n"),
+                         "list": described("list", "-> text/plain\n")}
         self.version = version
         self.listener = socket.socket(socket.AF_UNIX)
         self.listener.bind(str(path))
@@ -67,13 +77,26 @@ class Hub:
                 for event in self.events:
                     send(*event)
             if kind == COMMAND:
-                id, line = content[:4], content[4:]
-                send(RAW, b"[" + line + b"]\n")
-                if line == b"bad":
+                id, end = content[:4], 5 + content[4]
+                name, arguments = content[5:end], content[end:]
+                data = self.data
+                if name == b"help":
+                    # Of all, or of the one that the text between two bytes names.
+                    asked = arguments[1:-1].decode()
+                    data = self.commands.get(asked, described(asked)) if asked else b"".join(self.commands.values())
+                    if asked and data == COUNT:
+                        data = b""
+                else:
+                    send(RAW, b"[" + name + b"]\n")
+                if name == b"bad":
                     send(FAILURE, id + b"it is bad")
                 else:
-                    data = self.data if line == b"help" else b"unknown"
-                    send(ANSWER, id + struct.pack("<I", len(line)) + line.upper() + data)
+                    send(ANSWER, id + struct.pack("<I", len(name)) + name.upper() + data)
+
+    def called(self):
+        """The commands so far, without `help`."""
+        calls = [content[4:] for kind, content in self.requests if kind == COMMAND]
+        return [call for call in calls if not call.startswith(b"\x04help")]
 
 
 @unittest.skipUnless(os.environ.get("DEVKIT_HOST_TOOLS"), "needs the module of the devShell")
@@ -113,7 +136,8 @@ class Viewers(unittest.TestCase):
     def test_scripts(self):
         self.assertEqual(self.script("one\nquit\nbad\n"), 0)
         self.assertEqual(self.text(), "[one]\n--- ONE\n[quit]\n")
-        self.assertEqual([kind for kind, _ in self.hub.requests], [LOCK, SUBSCRIBE, COMMAND, COMMAND])
+        self.assertEqual([kind for kind, _ in self.hub.requests][:2], [LOCK, SUBSCRIBE])
+        self.assertEqual(self.hub.called(), [b"\x03one", b"\x04quit"])
         with self.assertRaisesRegex(Error, "script: line 2: it is bad"):
             self.script("one\nbad\ntwo")
         with self.assertRaisesRegex(Error, "none: No such file|No such file.*none"):
@@ -121,24 +145,50 @@ class Viewers(unittest.TestCase):
 
     def test_commands(self):
         monitor.command(self.connection, ["one"], self.dir / "elf")
-        self.assertEqual((self.text(), len(self.hub.requests)), ("ONE\n", 1))
+        self.assertEqual((self.text(), self.hub.called()), ("ONE\n", [b"\x03one"]))
         with self.assertRaisesRegex(Error, "it is bad"):
             monitor.command(self.connection, ["two", "bad", "three"], self.dir / "elf")
         self.assertEqual(self.text(), "ONE\nTWO\n")
 
+    def test_only_what_commands_take_is_sent(self):
+        monitor.command(self.connection, ["wait 3"], self.dir / "elf")
+        self.assertEqual(self.hub.called(), [b"\x04wait\x05\x03"])
+        for line, error in [("wait 10", "`10` is not MS"), ("wait", "MS is missing"), ("wait 1 2", "`2` is more"),
+                            ("count", "ELF file is not that"), ("wait 3 > a", "no data"), ("wait \"", "quoted")]:
+            with self.assertRaisesRegex(Error, error):
+                monitor.command(self.connection, [line], self.dir / "elf")
+        self.assertEqual(len(self.hub.called()), 1)
+
     def test_help_tells_what_commands_take(self):
-        self.hub.data = HELP
+        self.hub.commands = {"wait": WAIT}
         self.hub.events = [(RAW, b"rom\n")]
         monitor.command(self.connection, ["help"], self.dir / "elf")
         text = "wait MS\n    Waits.\n    MS: an integer from 0 to 9\n"
         self.assertEqual(self.text(), text)
+        monitor.command(self.connection, ["help wait"], self.dir / "elf")
+        self.assertEqual(self.text(), text * 2)
         self.script("help")
         self.assertIn("".join(f"--- {line}\n" for line in text.splitlines()), self.text())
 
     def test_help_without_the_elf_file_has_the_names(self):
-        self.hub.data = HELP + HELP_OF_PROGRAM
         monitor.command(self.connection, ["help"], self.dir / "elf")
         self.assertEqual(self.text(), "HELP\n")
+
+    def test_files_are_written_where_the_command_is_given(self):
+        self.enterContext(contextlib.chdir(self.dir))
+        monitor.command(self.connection, ["take > my pic.png"], self.dir / "elf")
+        self.assertEqual((self.text(), Path("my pic.png").read_bytes()), ("TAKE\n", b"\xff\x00"))
+        self.script("take > b")
+        self.assertEqual(Path("b").read_bytes(), b"\xff\x00")
+        with self.assertRaisesRegex(Error, "script: line 2: none/c.png: "):
+            self.script("one\ntake > none/c.png")
+
+    def test_data_is_shown_if_it_is_text(self):
+        monitor.command(self.connection, ["take"], self.dir / "elf")
+        self.assertEqual(self.text(), "TAKE\n2 bytes of image/png, for a file with `take > FILE`\n")
+        self.hub.data = b"a\nb"
+        self.script("list")
+        self.assertIn("--- LIST\n--- a\n--- b\n", self.text())
 
     def test_the_program_starts_once_somebody_listens(self):
         self.hub.events = [(ENDED, b"\x03it is over")]

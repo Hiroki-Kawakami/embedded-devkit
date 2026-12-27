@@ -97,8 +97,9 @@ impl Host {
         }
     }
 
-    fn request(&self, number: u8, line: &str) {
-        for part in line.as_bytes().chunks(200) {
+    fn request(&self, number: u8, name: &str, arguments: &[&[u8]]) {
+        let call = [&[name.len() as u8], name.as_bytes(), &arguments.concat()].concat();
+        for part in call.chunks(200) {
             self.send(protocol::COMMAND, &[&[number, protocol::REQUEST_PART], part].concat());
         }
         self.send(protocol::COMMAND, &[number, protocol::REQUEST]);
@@ -128,6 +129,16 @@ impl Host {
     }
 }
 
+fn text(text: &str) -> Vec<u8> {
+    [&[protocol::ARG_STR], text.as_bytes(), &[protocol::ARG_END]].concat()
+}
+
+fn number(kind: u8, value: u64) -> Vec<u8> {
+    let mut bytes = [0; protocol::MAX_VARINT];
+    let len = protocol::varint(value, &mut bytes);
+    [&[kind], &bytes[..len]].concat()
+}
+
 #[command]
 async fn echo(text: Option<String>) -> Result<String, String> {
     Ok(text.unwrap_or_default())
@@ -148,7 +159,7 @@ async fn late() -> Result<String, String> {
     Ok("here".to_string())
 }
 
-#[command]
+#[command(data = "image/x-test")]
 async fn picture() -> Result<Answer, String> {
     let mut answer = Answer::from("small".to_string());
     answer.data.extend((0..1000).map(|i| i as u8));
@@ -165,10 +176,10 @@ async fn all(
     #[range(0..=1)] part: f32,
     on: bool,
     #[choices("up", "down")] way: &'static str,
-    word: String,
-    rest: Option<String>,
+    big: u64,
+    rest: Option<f64>,
 ) -> Result<String, String> {
-    Ok(std::format!("{first} {level} {part} {on} {way} {word} {rest:?}"))
+    Ok(std::format!("{first} {level} {part} {on} {way} {big} {rest:?}"))
 }
 
 // One test, as there is only one console.
@@ -197,51 +208,69 @@ fn the_host_and_the_program_talk() {
     input::forget();
 
     register(commands![echo, fail, hang, picture, all]);
-    host.request(1, "echo  a  b ");
-    assert_eq!(host.answer(1), (protocol::ANSWER_OK, "a  b".into()));
-    host.request(2, "fail");
+    let damaged = || (protocol::ANSWER_ERROR, "the request is damaged".to_string());
+    host.request(1, "echo", &[&text(" a  b ")]);
+    assert_eq!(host.answer(1), (protocol::ANSWER_OK, " a  b ".into()));
+    host.request(2, "fail", &[]);
     assert_eq!(host.answer(2), (protocol::ANSWER_ERROR, "no".into()));
-    host.request(3, "");
-    assert_eq!(host.answer(3), (protocol::ANSWER_OK, "".into()));
+    host.send(protocol::COMMAND, &[3, protocol::REQUEST]);
+    assert_eq!(host.answer(3), damaged());
+    host.send(protocol::COMMAND, &[3, protocol::REQUEST, 9, b'x']);
+    assert_eq!(host.answer(3), damaged());
     // The last parts have as much as there is room for, or less.
     for len in [0, 1, 122, 123, 247, 400] {
         let long = "é".repeat(len);
-        host.request(4, &("echo ".to_string() + &long));
+        host.request(4, "echo", &[&text(&long)]);
         assert_eq!(host.answer(4), (protocol::ANSWER_OK, long));
     }
+    host.request(4, "echo", &[&text(&"x".repeat(protocol::MAX_REQUEST))]);
+    assert_eq!(host.answer(4), damaged());
 
-    host.request(5, "help");
+    host.request(5, "help", &[]);
     let (_, names, data) = host.answer_with_data(5);
     assert_eq!(names, "help, echo, fail, hang, picture, all");
     assert!(data.starts_with(b"\x04help\0") && data[10..].starts_with(b"\x04echo\0"), "{data:?}");
-    host.request(6, "hang");
-    host.request(7, "fail 1");
-    assert_eq!(host.answer(7), (protocol::ANSWER_ERROR, "`1` is more than the command takes".into()));
-    host.request(8, "picture");
+    host.request(6, "hang", &[]);
+    host.request(7, "fail", &[&number(protocol::ARG_UNSIGNED, 1)]);
+    assert_eq!(host.answer(7), damaged());
+    host.request(8, "picture", &[]);
     let picture: Vec<u8> = (0..1000).map(|i| i as u8).collect();
     assert_eq!(host.answer_with_data(8), (protocol::ANSWER_OK, "small".into(), picture));
 
     // It is only added while the command waits for it.
-    host.request(9, "late");
+    host.request(9, "late", &[]);
     std::thread::sleep(Duration::from_millis(20));
     register(commands![late]);
     assert_eq!(host.answer(9), (protocol::ANSWER_OK, "here".into()));
-    host.request(10, "jump 3");
-    assert_eq!(host.answer(10), (protocol::ANSWER_ERROR, std::format!("`jump 3` is none of: {names}, late")));
+    host.request(10, "jump", &[]);
+    assert_eq!(host.answer(10), (protocol::ANSWER_ERROR, std::format!("`jump` is none of: {names}, late")));
 
-    for (line, answer) in [
-        ("all a -5 0.5 true up b  c  d ", Ok("a -5 0.5 true up b Some(\"c  d\")")),
-        ("all a 5 1 false down b", Ok("a 5 1 false down b None")),
-        ("all a 6 1 false down b", Err("`6` is no value for LEVEL")),
-        ("all a x 1 false down b", Err("`x` is no value for LEVEL")),
-        ("all a 5 1.5 false down b", Err("`1.5` is no value for PART")),
-        ("all a 5 1 yes down b", Err("`yes` is no value for ON")),
-        ("all a 5 1 true left b", Err("WAY is one of up, down, not `left`")),
-        ("all a 5 1 true up", Err("WORD is missing")),
-        ("fail now", Err("`now` is more than the command takes")),
+    let real = |value: f64| [&[protocol::ARG_F64][..], &value.to_le_bytes()].concat();
+    let signed = |value: i64| number(protocol::ARG_I64, protocol::zigzag(value));
+    let unsigned = |value: u64| number(protocol::ARG_UNSIGNED, value);
+    let on = |on: bool| Vec::from([if on { protocol::ARG_TRUE } else { protocol::ARG_FALSE }]);
+    let first = [text("a b"), signed(-5), real(0.5), on(true), text("up"), unsigned(u64::MAX)];
+    let mut all = |changes: &[(usize, Vec<u8>)], len: usize| {
+        let mut arguments = [&first[..], &[real(-1.5)]].concat();
+        changes.iter().for_each(|(at, value)| arguments[*at] = value.clone());
+        host.request(11, "all", &arguments[..len].iter().map(Vec::as_slice).collect::<Vec<_>>());
+        host.answer(11)
+    };
+    assert_eq!(all(&[], 7), (protocol::ANSWER_OK, "a b -5 0.5 true up 18446744073709551615 Some(-1.5)".into()));
+    let changes = [(1, unsigned(5)), (3, on(false)), (4, text("down"))];
+    assert_eq!(all(&changes, 6), (protocol::ANSWER_OK, "a b 5 0.5 false down 18446744073709551615 None".into()));
+    assert_eq!(all(&[], 5), damaged());
+    for (at, value) in [
+        (0, b"\x01a".to_vec()),
+        (0, b"\x01\xc3\xff".to_vec()),
+        (1, unsigned(128)),
+        (1, text("5")),
+        (2, real(0.5)[..4].to_vec()),
+        (3, unsigned(1)),
+        (4, text("left")),
+        (5, signed(-1)),
+        (5, [&[protocol::ARG_UNSIGNED][..], &[0x80; 10]].concat()),
     ] {
-        host.request(11, line);
-        let kind = if answer.is_ok() { protocol::ANSWER_OK } else { protocol::ANSWER_ERROR };
-        assert_eq!(host.answer(11), (kind, answer.unwrap_or_else(|error| error).into()));
+        assert_eq!(all(&[(at, value)], if at == 0 { 1 } else { 7 }), damaged(), "{at}");
     }
 }

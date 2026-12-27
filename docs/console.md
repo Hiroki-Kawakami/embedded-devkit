@@ -43,12 +43,14 @@ also the output of a boot ROM.
 
 ## Commands
 
-Every program has `help`, which lists the commands. Crates have these, and a program
-can [add its own](#adding-commands):
+Every program has `help [NAME]`, which tells what the commands take, do and answer,
+or only the one that is named. Crates have these, and a program can
+[add its own](#adding-commands):
 
 | command | |
 |---|---|
 | `tap X Y [ID]`, `down X Y [ID]`, `move X Y [ID]`, `up [ID]` | with [`devkit_harness`](../crates/harness/README.md): a finger on the first touch panel, as [in the simulator](simulator.md#commands) |
+| `capture` | with `devkit_harness`: answers what the display shows as a JPEG file, for [`capture > screen.jpg`](#files) |
 | `reset` | with `devkit_harness`: starts the program again |
 | `settle [MS]` | with [`devkit_ui`](../crates/ui/README.md#testing): waits until nothing moves on the screen, for up to 5 seconds or `MS` |
 
@@ -59,12 +61,41 @@ has come for 30 seconds. In the simulator, the
 [simulator's own](simulator.md#commands) come first, and those that it does not
 know go to the program.
 
-`devkit cmd help` also shows what each command takes, for which it needs the ELF
-file of the program that runs. Without it, there are only the names.
+Arguments are separated by spaces. One that has spaces itself, or a `>`, is put in
+`"`, where `\"` and `\\` are a `"` and a `\`.
+
+The host reads the arguments, and sends values. If one is wrong or missing, or
+there are too many, that is an error, and nothing is sent. What a command of the
+program takes is in the ELF file, so it has to be that of the program that runs:
+that of the last build, or with `--debug`, of the last debug build. Otherwise only
+`help` works, and has only the names.
 
 A script is a file with a command in each line. Empty lines and those that start
 with `#` do nothing. It waits until the program takes commands, and ends at the
 first error.
+
+### Files
+
+Some commands answer with data besides text. A `>` writes it to a file as it is, and
+all that is after the `>` is the path:
+
+```sh
+devkit cmd "capture > my screen.jpg"
+```
+
+The quotes are for the shell, which would take the `>` for itself. The host writes
+the file, over one that is there. A relative path is from where `devkit cmd` or
+`devkit script` was started. A `>` after a command that answers no data is an error,
+and the command is not sent. If the data is missing in the answer, that is an error,
+too, and no file is written.
+
+`help` tells which type of data a command answers. Without a `>`, what is shown
+after the text depends on it:
+
+| | |
+|---|---|
+| `text/*` | the data |
+| others, such as `image/*` | how large it is, and that it is for a file |
 
 ### Adding commands
 
@@ -86,29 +117,31 @@ registered before with the same name, but not of `help`.
 |---|---|
 | `u8` to `u64`, `i8` to `i64`, `usize`, `isize`, `f32`, `f64` | `#[range(0..=9)]` limits it |
 | `bool` | `true` or `false` |
-| `String` | a word, or as the last argument, all that is left |
+| `String` | text |
 | `String`, `&'static str` with `#[choices("a", "b")]` | one of these words |
 | `Option` of one of these | may be left out, if all after it may, too |
-
-Arguments are separated by spaces. If one is wrong or missing, or there are too
-many, the function is not called, and the answer is an error.
 
 A command runs as a future on the thread of the
 [drivers](../crates/devkit/docs/device.md), so it may wait, but must not block. It
 is dropped if the host gives another one before it returns. It returns a text, or
-an `Answer`, which also has data:
+with `data`, an `Answer`, which also has [data](#files) of this
+[media type](https://www.iana.org/assignments/media-types/media-types.xhtml):
 
 ```rust
+/// Answers a picture of what the display shows, with its size.
+#[console::command(data = "image/jpeg")]
+async fn capture() -> Result<Answer, String> {
+    ...
+}
+
 pub struct Answer {
     pub text: String,
     pub data: Vec<u8, Caps>,
 }
 ```
 
-The text is a whole answer by itself. The data is more for those that know the
-command, and others only show the text. `devkit cmd` and `devkit script` know that
-of `help`. The data can be in any memory, and is sent once all of it is there. Text
-and data together have at most 16 MB.
+The data can be in any memory, and is sent once all of it is there. Text and data
+together have at most 16 MB.
 
 ## Monitor
 
@@ -212,7 +245,7 @@ next log that has room tells how many were lost.
 
 | | | the rest |
 |---|---|---|
-| 0, 1 | a request: a part, and the last one | text |
+| 0, 1 | a request: a part, and the last one | bytes |
 | 2 | a part of the text of an answer | text |
 | 5 | a part of its data | bytes |
 | 3, 4 | the end of an answer, or of an error | how many bytes of text and data came before, in 4 bytes, and the last part of the text |
@@ -220,10 +253,28 @@ next log that has room tells how many were lost.
 If the number of bytes is not that of what came, a part was lost, and the host
 makes the answer an error.
 
+The parts of a request together are the length of the name of the command in a byte,
+the name, and the arguments, in at most 1024 bytes. The arguments are as those of a
+log: a byte for what follows, and the value.
+
+| | |
+|---|---|
+| 1 | text, up to a byte of ff |
+| 2, 3 | `false`, `true` |
+| 5 | an integer, as a varint |
+| 9 | one that is negative, as a varint in zigzag |
+| 11 | a number, as an `f64` in little-endian |
+
+Those that are left out are not there. The program checks that the values are what
+the function takes, but not `#[range]`, and answers an error if not.
+
+The answer is an error if there is no such command. In the first 5 seconds after the
+start, the program waits for one that is not registered yet.
+
 ### Schemas
 
-What a command takes is in the ELF's `.devkit_command`, and not in the program: a
-length of 2 bytes, and text.
+What a command takes and answers is in the ELF's `.devkit_command`, and not in the
+program: a length of 2 bytes, and text.
 
 ```
 count
@@ -233,16 +284,23 @@ src/main.rs:29
 Sets the count, or tells it.
 ```
 
-After the name and the place of the function, there is a line for each argument,
-and after an empty line, the documentation. A `?` is for one that may be left out.
+After the name and the place of the function, there is a line for each argument, one
+with `->` and the type of the data, as in `-> image/jpeg`, if it answers any, and
+after an empty line, the documentation. A `?` is for an argument that may be left out.
 The types are `integer LEAST GREATEST`, `number` and `number LEAST GREATEST`,
 `bool`, `choice WORD..` and `text`.
 
-The text that `help` answers is the names. The data has for each command the length
+The text that `help` answers is the names. Its data, of the type
+`application/vnd.devkit.commands`, has for each command the length
 of its name in a byte, the name, and a 0 with the address of the schema in 4 bytes,
 or a 1 with a schema as it is in the ELF file. The latter is for the commands of the
 host and the simulator, which they add to those of the program. The place in such a
 schema is empty.
+
+Before the host sends a command, it looks for its schema by the name: first among the
+commands of the host and the simulator, then in the ELF file. The program is only
+asked for `help` if that does not tell: for an error if there is none, or if there are
+several of the name that take or answer something else, of which it has registered one.
 
 ## Reports
 

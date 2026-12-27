@@ -14,13 +14,6 @@ from .error import Error
 
 LEVELS = ("error", "warn", "info", "debug", "trace")
 READ_INTERVAL = 0.5
-# The commands whose data is known here: what to show of an answer rather than its
-# text, or None.
-ANSWERS = {"help": lambda printer, event: printer.help(event)}
-
-
-def answers(line):
-    return ANSWERS.get(line.strip().partition(" ")[0])
 
 
 class Viewer:
@@ -51,12 +44,12 @@ class Viewer:
             self.see(event)
         return event
 
-    def carry_out(self, client, line):
-        """What to show of the answer to a command."""
-        event = self.answer(client, client.command(line))
-        text = event.result()
-        show = answers(line)
-        return show and show(self.printer, event) or text
+    def carry_out(self, client, text):
+        """What to show of the answer to a command. Writes the file, if it names one."""
+        line = module().Line(text)
+        while (question := client.ask(line)) is not None:
+            self.printer.learn(line, self.answer(client, question))
+        return self.printer.answer(line, self.answer(client, client.command(line)))
 
 
 class Monitor(Viewer):
@@ -138,14 +131,11 @@ class Script(Viewer):
 
 
 class Answers(Viewer):
-    """Only what commands answer. Listens only if that needs the ELF file."""
-
-    printer = None
+    """Only what commands answer."""
 
     def see(self, event):
-        if self.printer:
-            # Some tell which program it is.
-            self.printer.event(event)
+        # Some tell which program it is.
+        self.printer.event(event)
 
 
 @errors()
@@ -164,8 +154,7 @@ def command(connection, lines, elf):
     with contextlib.closing(connection.connect()) as client:
         if len(lines) > 1:
             client.answer(client.lock_script())
-        if any(map(answers, lines)):
-            viewer.listen(client)
+        viewer.listen(client)
         for line in lines:
             try:
                 text = viewer.carry_out(client, line)

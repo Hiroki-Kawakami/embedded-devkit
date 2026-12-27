@@ -222,7 +222,7 @@ from any context, and go to the [console](#console).
 | `print!`, `println!`, `console::write` | the standard output |
 | `console::read`, `read_line` | wait for the standard input |
 | `#[console::command]`, `console::commands!`, `register` | [add commands](../../docs/console.md#adding-commands), which the host gives by their names |
-| `console::Answer` | what a command returns if it has more than a text |
+| `console::Answer` | what a command with `data` returns: a text, and data for the host |
 | `console::write_text` | text in no packet, for bootloaders and reports of a panic |
 | `console::start_early`, `start` | for boards: what logs and all of these go through |
 | `console::set_output` | the same for a bootloader, which only sends text |

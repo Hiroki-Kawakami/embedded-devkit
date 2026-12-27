@@ -32,8 +32,12 @@ pub const COMMAND: u8 = 7;
 /// its ELF file. From the host, with nothing: asks for one.
 pub const STATUS: u8 = 8;
 
+/// The parts together, and the last one, are the length of a command's name in a
+/// byte, the name, and its arguments: `ARG_FALSE`, `ARG_TRUE`, `ARG_UNSIGNED`,
+/// `ARG_I64` for what is negative, `ARG_F64` and `ARG_STR`.
 pub const REQUEST_PART: u8 = 0;
 pub const REQUEST: u8 = 1;
+pub const MAX_REQUEST: usize = 1024;
 pub const ANSWER_PART: u8 = 2;
 /// The end: how many bytes of text and data came before, in 4 bytes, and the
 /// rest of the text.
@@ -101,6 +105,10 @@ pub fn varint(mut value: u64, out: &mut [u8; MAX_VARINT]) -> usize {
 
 pub fn zigzag(value: i64) -> u64 {
     (value << 1 ^ value >> 63) as u64
+}
+
+pub fn unzigzag(value: u64) -> i64 {
+    (value >> 1) as i64 ^ -(value as i64 & 1)
 }
 
 const CRC_START: u16 = 0xffff;

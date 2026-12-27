@@ -7,6 +7,7 @@
 
 use std::collections::VecDeque;
 
+use crate::call::Call;
 use crate::packet::{self, Frame, MAX_CONTENT};
 use crate::splitter::{Piece, Splitter};
 use crate::wire::{Answer, Event};
@@ -88,15 +89,16 @@ impl Link {
 
     /// Returns what to send. The answer to the request before is not waited
     /// for any more.
-    pub fn request(&mut self, line: &str) -> Vec<u8> {
+    pub fn request(&mut self, call: &Call) -> Vec<u8> {
         // The program takes 0 for that of its last one after a start.
         self.last_number = self.last_number.wrapping_add(1).max(1);
         let number = self.last_number;
         self.request = Some(Request { number, text: Vec::new(), data: Vec::new(), result: None });
-        let mut parts: VecDeque<_> = line.as_bytes().chunks(MAX_CONTENT - 2).collect();
+        let encoded = call.encode();
+        let mut parts: VecDeque<_> = encoded.chunks(MAX_CONTENT - 2).collect();
         let last = parts.pop_back().unwrap_or_default();
-        let part = |kind: u8, text: &[u8]| frame(packet::COMMAND, &[&[number, kind], text].concat());
-        let mut bytes: Vec<u8> = parts.into_iter().flat_map(|text| part(packet::REQUEST_PART, text)).collect();
+        let part = |kind: u8, content: &[u8]| frame(packet::COMMAND, &[&[number, kind], content].concat());
+        let mut bytes: Vec<u8> = parts.into_iter().flat_map(|content| part(packet::REQUEST_PART, content)).collect();
         bytes.extend(part(packet::REQUEST, last));
         bytes
     }
@@ -163,6 +165,7 @@ pub fn status_request() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::call::Value;
     use crate::packet::Segment;
 
     fn answer(number: u8, kind: u8, text: &str) -> Vec<u8> {
@@ -176,16 +179,18 @@ mod tests {
     #[test]
     fn requests_are_answered() {
         let mut link = Link::default();
-        let line = "x".repeat(600);
+        let call = Call::new("say", vec![Value::Str("x".repeat(600))]);
         let mut segment = Segment::new();
-        let mut sent = Vec::new();
-        for byte in link.request(&line) {
-            if let Some((packet::COMMAND, [1, kind, text @ ..])) = segment.push(byte) {
-                sent.push((*kind, text.len()));
+        let (mut sent, mut whole) = (Vec::new(), Vec::new());
+        for byte in link.request(&call) {
+            if let Some((packet::COMMAND, [1, kind, content @ ..])) = segment.push(byte) {
+                sent.push((*kind, content.len()));
+                whole.extend(content);
             }
         }
         let part = packet::REQUEST_PART;
-        assert_eq!(sent, [(part, 249), (part, 249), (packet::REQUEST, 102)]);
+        assert_eq!(sent, [(part, 249), (part, 249), (packet::REQUEST, 108)]);
+        assert_eq!(Call::decode(&whole), Some(call));
         assert_eq!(link.received(&answer(1, packet::ANSWER_PART, "a ")), []);
         // That of an older one.
         link.received(&end(9, packet::ANSWER_ERROR, 0, "no"));
@@ -195,7 +200,7 @@ mod tests {
         link.received(&end(1, packet::ANSWER_OK, 4, "b"));
         assert_eq!(link.answer(), Some(Ok(Answer { text: "a b".into(), data: vec![0, 1] })));
         assert_eq!((link.answer(), link.answer_len()), (None, 0));
-        link.request("");
+        link.request(&Call::default());
         link.received(&end(2, packet::ANSWER_ERROR, 0, "bad"));
         assert_eq!(link.answer(), Some(Err("bad".into())));
     }
@@ -204,7 +209,7 @@ mod tests {
     fn answers_are_whole_or_an_error() {
         let mut link = Link::default();
         for (number, last) in [end(1, packet::ANSWER_OK, 5, ""), answer(2, packet::ANSWER_OK, "x")].iter().enumerate() {
-            link.request("");
+            link.request(&Call::default());
             link.received(&answer(number as u8 + 1, packet::ANSWER_DATA, "abc"));
             link.received(last);
             assert_eq!(link.answer(), Some(Err("a part of the answer was lost".into())));
@@ -232,11 +237,11 @@ mod tests {
         let status = |state: u8| frame(packet::STATUS, &[state, 0]);
         assert_eq!(link.received(&status(packet::READY)).len(), 1);
         assert!(link.is_ready());
-        link.request("a");
+        link.request(&Call::default());
         link.received(&status(packet::STARTING));
         assert!(!link.is_ready() && link.answer().is_some_and(|answer| answer.is_err()));
         link.received(&status(packet::RUNNING));
-        link.request("a");
+        link.request(&Call::default());
         link.lost();
         assert!(!link.is_ready() && link.answer().is_some_and(|answer| answer.is_err()));
     }

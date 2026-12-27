@@ -7,7 +7,9 @@
 
 use std::sync::Arc;
 
+pub use devkit_console_protocol::call::{Call, Value};
 pub use devkit_console_protocol::schema::Command;
+pub use devkit_console_protocol::wire::Answer;
 
 use crate::bus::{Device, Line};
 use crate::clock::Clock;
@@ -36,9 +38,10 @@ pub trait Part: Send + Sync {
         true
     }
 
-    /// Carries out one of `commands`, and returns what to answer, in a line.
-    fn execute(&self, command: &str, _args: &[&str]) -> Result<String, String> {
-        Err(format!("there is no command {command}"))
+    /// Carries out one of `commands`. The text of the answer, or of the error,
+    /// is a line.
+    fn execute(&self, call: &Call) -> Result<Answer, String> {
+        Err(format!("there is no command `{call}`"))
     }
 }
 

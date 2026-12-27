@@ -160,14 +160,15 @@ def target_first(project, names):
 
 
 @command(PROGRAM, "cmd", arg("lines", nargs="+", metavar=("[target] LINE", "LINE"),
-                        help="what to carry out, after the target if it is not the default"), PORT, CONSOLE_PORT)
+                        help="what to carry out, after the target if it is not the default"), PORT, CONSOLE_PORT,
+         DEBUG)
 def cmd(args):
     """carry out commands, each of them quoted"""
     project = Project.find(args.dir)
     name, lines = target_first(project, args.lines)
     if not lines:
         raise Error("there is no command")
-    connection, elf = running(project, name, "release", args)
+    connection, elf = running(project, name, profile(args), args)
     monitor.command(connection, lines, elf)
     return 0
 

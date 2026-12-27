@@ -6,12 +6,14 @@
  * processes. See docs/console.md.
  */
 
+pub mod call;
 pub mod client;
 pub mod decoder;
 pub mod elf;
 pub mod elf_file;
 mod format;
 pub mod hub;
+pub mod line;
 pub mod link;
 pub mod printer;
 mod report;

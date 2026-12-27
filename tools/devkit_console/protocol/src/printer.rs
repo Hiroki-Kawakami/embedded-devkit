@@ -10,9 +10,8 @@ use std::io::{self, Write};
 use crate::decoder::{Decoder, Level, Message};
 use crate::elf_file::ElfFile;
 use crate::report::{Line, Report};
-use crate::schema;
 use crate::symbols::Symbolizer;
-use crate::wire::{Answer, Event, Port};
+use crate::wire::{Event, Port};
 
 const RESET: &str = "\x1b[0m";
 const DIM: &str = "\x1b[2m";
@@ -135,11 +134,8 @@ impl<W: Write> Printer<W> {
         self.out.flush()
     }
 
-    /// What the answer to `help` lists, with what the commands take. `None` if the
-    /// ELF file is not known to be that of the program.
-    pub fn help(&self, answer: &Answer) -> Option<String> {
-        let commands = schema::commands(&answer.data, |address| self.decoder.schema(address))?;
-        Some(schema::describe(&commands))
+    pub fn decoder(&self) -> &Decoder {
+        &self.decoder
     }
 
     /// On a line of its own.

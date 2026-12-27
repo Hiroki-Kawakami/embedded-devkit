@@ -501,6 +501,20 @@ impl<T: Driver> Cast<Bound<T>> for DisplayClass {
 
 pub type Display = Device<DisplayClass>;
 
+/// The buffers that a display shows, all at the same time.
+pub struct Hold<'a> {
+    state: MutexGuard<'a, State>,
+}
+
+impl Hold<'_> {
+    /// The layers that show something, from the bottom one up, each with the
+    /// buffer given last. None while the display is stopped.
+    pub fn shown(&self) -> impl Iterator<Item = (usize, View)> {
+        let layers = if self.state.started { &self.state.layers[..] } else { &[] };
+        layers.iter().enumerate().filter_map(|(index, held)| Some((index, held.shown.as_ref()?.view())))
+    }
+}
+
 /// A layer of a display. Those that the display does not have fail with
 /// `InvalidArgument`.
 pub struct Layer<'a> {
@@ -556,6 +570,12 @@ impl Display {
     /// Of layer 0.
     pub async fn shown(&self) -> Option<View> {
         self.layer(0).shown().await
+    }
+
+    /// Keeps the buffers that are shown until the `Hold` is dropped. What would
+    /// change them waits meanwhile.
+    pub async fn hold(&self) -> Hold<'_> {
+        Hold { state: self.state().await }
     }
 
     /// `InvalidArgument` until layer 0 has a buffer.

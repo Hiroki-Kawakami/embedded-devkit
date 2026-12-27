@@ -15,7 +15,7 @@ use devkit_console_protocol::elf_file::ElfFile;
 use devkit_console_protocol::printer::{self, Filter};
 use devkit_console_protocol::symbols::Symbolizer;
 use devkit_console_protocol::wire::{Lock, Request};
-use devkit_console_protocol::{client, wire};
+use devkit_console_protocol::{client, line, wire};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
@@ -54,11 +54,7 @@ impl Event {
 
     /// The text of an answer. Raises that of an error.
     fn result(&self) -> PyResult<&str> {
-        match &self.0 {
-            wire::Event::Answer { result: Ok(answer), .. } => Ok(&answer.text),
-            wire::Event::Answer { result: Err(text), .. } => Err(error(text)),
-            _ => Err(PyValueError::new_err("it is no answer")),
-        }
+        self.ok().map(|answer| &answer.text[..])
     }
 
     /// The status of the program, if it is over.
@@ -68,6 +64,28 @@ impl Event {
             wire::Event::Ended { status, .. } => Some(status),
             _ => None,
         }
+    }
+}
+
+impl Event {
+    fn ok(&self) -> PyResult<&wire::Answer> {
+        match &self.0 {
+            wire::Event::Answer { result: Ok(answer), .. } => Ok(answer),
+            wire::Event::Answer { result: Err(text), .. } => Err(error(text)),
+            _ => Err(PyValueError::new_err("it is no answer")),
+        }
+    }
+}
+
+/// A command as it is written. Raises an error if it cannot be one.
+#[pyclass]
+struct Line(line::Line);
+
+#[pymethods]
+impl Line {
+    #[new]
+    fn new(text: &str) -> PyResult<Self> {
+        line::Line::parse(text).map(Self).map_err(error)
     }
 }
 
@@ -118,8 +136,15 @@ impl Client {
         self.0.start_subscribe().map_err(closed)
     }
 
-    fn command(&mut self, line: &str) -> PyResult<u32> {
-        self.0.start_command(line).map_err(closed)
+    /// Asks for something that `Printer.learn` needs to know what the command
+    /// takes, or returns None once that is known.
+    fn ask(&mut self, line: &Line) -> PyResult<Option<u32>> {
+        line.0.question().map(|call| self.0.start_command(call)).transpose().map_err(closed)
+    }
+
+    /// Gives the command, once what it takes is known.
+    fn command(&mut self, line: &Line) -> PyResult<u32> {
+        self.0.start_command(line.0.call().clone()).map_err(closed)
     }
 
     /// Keeps others from sending, or answers an error if one does so already,
@@ -192,13 +217,19 @@ impl Printer {
         Ok(PyBytes::new(py, &std::mem::take(self.0.out())))
     }
 
-    /// The commands in the answer to `help`, with what they take, or None if the
-    /// ELF file is not known to be that of the program, as `event` was told.
-    fn help(&self, answer: &Event) -> Option<String> {
-        match &answer.0 {
-            wire::Event::Answer { result: Ok(answer), .. } => self.0.help(answer),
-            _ => None,
-        }
+    /// Takes the answer to `Client.ask`. Raises an error if the line is not what
+    /// the command takes, or the ELF file is not known to be that of the program,
+    /// as `event` was told.
+    fn learn(&self, line: &mut Line, answer: &Event) -> PyResult<()> {
+        line.0.learn(answer.ok()?, self.0.decoder().running()).map_err(error)
+    }
+
+    /// What to show of the answer to `Client.command`, whose data is written to
+    /// the file in the line, if there is one.
+    fn answer(&self, line: &Line, answer: &Event) -> PyResult<String> {
+        let answer = answer.ok()?;
+        line.0.save(answer).map_err(error)?;
+        Ok(line.0.show(answer, self.0.decoder().running()))
     }
 
     /// `text` on a line of its own.
@@ -214,5 +245,6 @@ fn devkit_console(m: &Bound<PyModule>) -> PyResult<()> {
     m.add_class::<Client>()?;
     m.add_class::<Input>()?;
     m.add_class::<Event>()?;
+    m.add_class::<Line>()?;
     m.add_class::<Printer>()
 }

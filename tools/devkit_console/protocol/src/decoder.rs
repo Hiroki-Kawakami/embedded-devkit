@@ -51,9 +51,23 @@ impl Program {
         Ok(Self { build_id: section(".note.gnu.build-id"), records: section(RECORDS), schemas: section(SCHEMAS) })
     }
 
-    fn schema(&self, address: u32) -> Option<Schema> {
+    /// The schema at this address.
+    pub fn schema(&self, address: u32) -> Option<Schema> {
         let (len, text) = self.schemas.get(address as usize..)?.split_first_chunk()?;
         Schema::parse(str::from_utf8(text.get(..usize::from(u16::from_le_bytes(*len)))?).ok()?)
+    }
+
+    /// Those of the commands with this name, which may be several, of which the
+    /// program has added one or none.
+    pub fn schemas_of(&self, name: &str) -> Vec<Schema> {
+        let mut found = Vec::new();
+        let mut rest = &self.schemas[..];
+        while let Some((len, after)) = rest.split_first_chunk() {
+            let Some((text, after)) = after.split_at_checked(u16::from_le_bytes(*len).into()) else { break };
+            rest = after;
+            found.extend(str::from_utf8(text).ok().and_then(Schema::parse).filter(|schema| schema.name == name));
+        }
+        found
     }
 
     fn record(&self, address: u64) -> Option<Record<'_>> {
@@ -140,10 +154,9 @@ impl Decoder {
         self.build_id.as_ref() == Some(&program.build_id)
     }
 
-    /// The schema at this address, if the ELF file is that of the program that
-    /// runs.
-    pub fn schema(&self, address: u32) -> Option<Schema> {
-        self.program.schema(address).filter(|_| self.matches() == Some(true))
+    /// What the ELF file has, if it is that of the program that runs.
+    pub fn running(&self) -> Option<&Program> {
+        (self.matches() == Some(true)).then_some(&self.program)
     }
 
     /// `None` for what is not a message, or only a part of one.
@@ -211,10 +224,10 @@ fn varint(bytes: &mut &[u8]) -> Option<u64> {
     None
 }
 
-fn values(mut content: &[u8]) -> Option<Vec<Value>> {
+pub(crate) fn values(mut content: &[u8]) -> Option<Vec<Value>> {
     let mut values = Vec::new();
     while let Some(&kind) = content.split_off_first() {
-        let signed = |content: &mut &[u8]| varint(content).map(|value| (value >> 1) as i64 ^ -((value & 1) as i64));
+        let signed = |content: &mut &[u8]| varint(content).map(packet::unzigzag);
         values.push(match kind {
             packet::ARG_TEXT | packet::ARG_STR => {
                 let end = content.iter().position(|&byte| byte == packet::ARG_END)?;
@@ -239,6 +252,20 @@ fn values(mut content: &[u8]) -> Option<Vec<Value>> {
 }
 
 #[cfg(test)]
+impl Program {
+    /// One with these schemas, and the address of each.
+    pub fn with_schemas(texts: &[&str]) -> (Self, Vec<u32>) {
+        let (mut schemas, mut addresses) = (Vec::new(), Vec::new());
+        for text in texts {
+            addresses.push(schemas.len() as u32);
+            schemas.extend((text.len() as u16).to_le_bytes());
+            schemas.extend(text.as_bytes());
+        }
+        (Self { schemas, ..Self::default() }, addresses)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -256,12 +283,25 @@ mod tests {
     #[test]
     fn schemas_are_those_of_the_program_that_runs() {
         let mut decoder = decoder();
-        assert_eq!(decoder.schema(2), None);
+        assert_eq!(decoder.running(), None);
         decoder.decode(packet::STATUS, b"\0\0id");
-        assert_eq!(decoder.schema(2).unwrap().usage(), "a B");
-        assert_eq!([0, 3, 100].map(|address| decoder.schema(address)), [None, None, None]);
+        let program = decoder.running().unwrap();
+        assert_eq!(program.schema(2).unwrap().usage(), "a B");
+        assert_eq!([0, 3, 100].map(|address| program.schema(address)), [None, None, None]);
         decoder.decode(packet::STATUS, b"\0\0other");
-        assert_eq!(decoder.schema(2), None);
+        assert_eq!(decoder.running(), None);
+    }
+
+    #[test]
+    fn schemas_are_found_by_their_names() {
+        let (mut program, _) = Program::with_schemas(&["a\nx:1\n\n", "ab\n\n\n", "a\ny:2\nb text\n\n"]);
+        let places = |program: &Program, name| -> Vec<_> {
+            program.schemas_of(name).into_iter().map(|schema| schema.place).collect()
+        };
+        assert_eq!(places(&program, "a"), ["x:1", "y:2"]);
+        assert_eq!((places(&program, "ab").len(), places(&program, "b").len()), (1, 0));
+        program.schemas.pop();
+        assert_eq!(places(&program, "a"), ["x:1"]);
     }
 
     fn log(time: u64, level: Level, module: &str, line: u32, text: &str) -> Option<Message> {

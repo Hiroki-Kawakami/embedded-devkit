@@ -10,6 +10,7 @@ use devkit::device::touch::{Axis, ChipAxis, Driver, Info, Mapping, Samples};
 use devkit::device;
 
 use super::*;
+use crate::tests::start_devices;
 
 struct Panel(Info);
 
@@ -30,7 +31,7 @@ fn on_drivers<T: Send + 'static>(future: impl Future<Output = T> + Send + 'stati
 // One test, as they would share the fingers.
 #[test]
 fn commands_touch_the_panel() {
-    device::start(device::Config::default()).unwrap();
+    start_devices();
     let error = |text: &str| Err(text.into());
     let ok = Ok(String::new());
 

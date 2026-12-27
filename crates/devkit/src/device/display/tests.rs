@@ -243,6 +243,32 @@ fn buffers_stay_while_the_display_reads_them() {
 }
 
 #[test]
+fn a_hold_keeps_what_is_shown() {
+    let _heap = use_global_heap();
+    let (display, _) = display(&[FULL, PLACED]);
+    let shown = || block_on(display.hold()).shown().map(|(layer, view)| (layer, view.address())).collect::<Vec<_>>();
+    let layout = display.layout(0, Format::Rgb565, SCREEN).unwrap();
+    let [a, b] = [(); 2].map(|()| layout.allocate(Caps::empty()).unwrap());
+    let small = display.layout(1, Format::Argb8888, Size::new(10, 10)).unwrap().allocate(Caps::empty()).unwrap();
+    let [at_a, at_b, at_small] = [&a, &b, &small].map(|buffer| buffer.view.address());
+    block_on(display.configure(&LayerConfig::default(), a)).unwrap();
+    assert_eq!(shown(), []);
+    block_on(display.start()).unwrap();
+    assert_eq!(shown(), [(0, at_a)]);
+    {
+        let hold = block_on(display.hold());
+        let mut submit = core::pin::pin!(display.submit(b));
+        assert!(poll_once(submit.as_mut()).is_pending());
+        assert_eq!(hold.shown().next().unwrap().1.address(), at_a);
+        drop(hold);
+        assert!(poll_once(submit.as_mut()).is_ready());
+    }
+    block_on(display.layer(1).configure(&LayerConfig::default(), small)).unwrap();
+    assert_eq!(shown(), [(0, at_b), (1, at_small)]);
+    assert_eq!(block_on(display.stop()).unwrap().len(), 3);
+}
+
+#[test]
 fn views_keep_the_memory() {
     let _heap = use_global_heap();
     let (display, _) = display(&[FULL]);

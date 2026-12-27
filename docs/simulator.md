@@ -131,9 +131,9 @@ program is idle. A program that never ends keeps the host busy.
 ## Commands
 
 There is no window. Commands use the display and the touch panel instead, from
-a [script](#scripts) or [another process](#sharing-the-program). Each is a line.
-Empty lines and those that start with `#` do nothing. What is not among these
-goes to the program, which may have [commands of its own](console.md#commands).
+a [script](#scripts) or [another process](#sharing-the-program). They are written
+as [those of a program](console.md#commands), and what is not among these goes to
+the program, which may have its own.
 
 | command | |
 |---|---|
@@ -142,10 +142,10 @@ goes to the program, which may have [commands of its own](console.md#commands).
 | `down X Y [ID]` | a finger touches the panel here, in its coordinates; `ID` tells it from others, and is 0 if left out |
 | `move X Y [ID]` | the finger is here now; the same as `down` |
 | `up [ID]` | it does not touch any more |
-| `capture PATH` | writes what the display shows as a PNG file, and answers its size and brightness, which the picture leaves out |
+| `capture` | answers what the display shows as a JPEG file, for [`capture > screen.jpg`](console.md#files), with its size and brightness, which the picture leaves out |
 | `reset` | starts the program again, and answers once it has started |
 | `quit` | ends the simulator, with exit status 0 |
-| `help` | lists the commands, with those of the program that are none of these |
+| `help [NAME]` | tells what the commands do, with those of the program that are none of these, or the one that is named |
 
 Times are those of the program, which go on faster while it is
 [idle](#skipping-idle-time) and stay the same for it. A command for a device that
@@ -153,9 +153,12 @@ the program has not set up yet, such as after a reset, waits for that for up to
 5 seconds. It does not wait for what the program does then, such as an animation.
 
 A drag is several `move` with some time in between. The program gets each of them,
-also if it is late. A reset lifts all fingers. A relative `PATH` is from where the
-simulator was started. Programs that draw in the buffer that is shown may be half
-done in a picture, as they are on a display.
+also if it is late. A reset lifts all fingers.
+
+A picture is the same as [on a board](../crates/harness/README.md). Programs that
+draw in the buffer that is shown may be half done in it, as they are on a display. A
+relative path after a `>` is from where the command is given: where `devkit cmd` or
+`devkit script` was started, or the simulator for a `--script` of its own.
 
 ### Scripts
 
@@ -163,7 +166,7 @@ done in a picture, as they are on a display.
 # Opens the list.
 tap 360 400
 wait 500
-capture list.png
+capture > list.jpg
 ```
 
 ```sh
@@ -185,7 +188,7 @@ one.
 stays across resets, as the port of a board [is](console.md#sharing-the-port):
 
 ```sh
-devkit cmd sim "tap 360 400" "capture list.png"
+devkit cmd sim "tap 360 400" "capture > list.jpg"
 devkit script sim list.txt
 devkit monitor sim
 ```
@@ -237,7 +240,7 @@ machine, across resets and other files, on a thread of its own.
 | `reset()` | starts the program again as it was loaded, also one that is over |
 | `quit()` | ends the session |
 | `state()`, `wait(timeout)` | whether the program runs, or how it ended |
-| `execute(line)` | carries out a [command](#commands) |
+| `execute(line)` | carries out a [command](#commands), and writes the file after a `>` |
 | `devices()` | the devices that have more than commands, such as `display.screen()` and `touch.down(..)` |
 | `debugger()` | halts and steps harts, and reads and writes their registers and memory |
 

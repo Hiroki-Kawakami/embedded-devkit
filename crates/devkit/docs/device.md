@@ -212,6 +212,10 @@ loop {
   last, to draw in what is on the screen. The memory stays allocated as long as
   there is a view. Drawing through one is `unsafe`: those who draw have to stay
   out of each other's cache lines. What is drawn on the screen may show in part.
+- **Holding.** `hold()` is to read what is on the screen: until the `Hold` is
+  dropped, `submit` and the others that would change the buffers wait. Its
+  `shown()` has a view for each layer that shows something, none while the display
+  is stopped. What is drawn in a buffer that is shown does not wait.
 - **Layers.** `layer(i).configure(config, buffer)` shows a buffer placed and
   blended by `LayerConfig`, of any format the layer shows. The operations of
   `Display` are those of layer 0. A display that cannot change formats as it runs

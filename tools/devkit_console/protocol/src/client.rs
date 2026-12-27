@@ -12,6 +12,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use crate::call::Call;
 use crate::wire::{Answer, Event, Lock, Request};
 
 /// A hub that ends does not answer any more.
@@ -117,9 +118,9 @@ impl Client {
     }
 
     /// As `start_subscribe`.
-    pub fn start_command(&mut self, line: &str) -> io::Result<u32> {
+    pub fn start_command(&mut self, call: Call) -> io::Result<u32> {
         let id = self.id();
-        self.send(&Request::Command { id, line: line.into() })?;
+        self.send(&Request::Command { id, call })?;
         Ok(id)
     }
 
@@ -132,8 +133,8 @@ impl Client {
     }
 
     /// Waits for the answer, and keeps the events before it for `next`.
-    pub fn command(&mut self, line: &str) -> Result<Answer, String> {
-        let id = self.start_command(line).map_err(|e| e.to_string())?;
+    pub fn command(&mut self, call: Call) -> Result<Answer, String> {
+        let id = self.start_command(call).map_err(|e| e.to_string())?;
         self.answer(id)
     }
 

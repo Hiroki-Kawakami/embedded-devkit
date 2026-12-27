@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
+use devkit_console_protocol::decoder::Program;
 use devkit_console_protocol::wire::Answer;
 
 use crate::clock::{Clock, Waiter};
@@ -46,6 +47,8 @@ struct Shared {
     /// Those of the last machine, by the id of the `Operator`.
     waiters: HashMap<u64, Option<Arc<Waiter>>>,
     next_id: u64,
+    /// The ELF file that was loaded last.
+    program: Arc<Program>,
 }
 
 pub struct Session {
@@ -61,8 +64,14 @@ impl Session {
     /// forgets them with the session. `skip_idle` is that of `Clock`.
     pub fn new(output: Output, flash: Option<File>, skip_idle: bool) -> Result<Arc<Self>, String> {
         let state = State::Ended(Exit::Fault("there is no program".into()));
-        let shared = Shared { state, request: None, machine: None, waiters: HashMap::new(), next_id: 0 };
-        let shared = Mutex::new(shared);
+        let shared = Mutex::new(Shared {
+            state,
+            request: None,
+            machine: None,
+            waiters: HashMap::new(),
+            next_id: 0,
+            program: Arc::default(),
+        });
         let devices = Devices::new(output, flash)?;
         let debugger = Arc::default();
         let session = Arc::new(Self { skip_idle, devices, debugger, shared, changed: Condvar::new() });
@@ -84,7 +93,10 @@ impl Session {
     /// Ends the program, and starts that of `file`, the contents of a file as
     /// `Image` reads it. If it cannot be read, the program goes on.
     pub fn load(&self, file: &[u8]) -> Result<(), String> {
-        self.request(Request::Load(Image::parse(file)?));
+        let image = Image::parse(file)?;
+        // One that is damaged does not start either.
+        self.shared.lock().unwrap().program = Program::parse(&image.elf).unwrap_or_default().into();
+        self.request(Request::Load(image));
         Ok(())
     }
 
@@ -119,10 +131,14 @@ impl Session {
         self.changed.wait_while(shared, |shared| shared.state == *state).unwrap().state.clone()
     }
 
-    /// Carries out a line of text: a command with its arguments, or nothing if
-    /// it is empty or a comment. `Operator` is for several.
+    /// As `Operator::execute`, which is for several.
     pub fn execute(self: &Arc<Self>, line: &str) -> Result<Answer, String> {
         Operator::new(self).execute(line)
+    }
+
+    /// What the ELF file has that was loaded last.
+    pub(crate) fn program(&self) -> Arc<Program> {
+        self.shared.lock().unwrap().program.clone()
     }
 
     /// Returns the id of the operator.
@@ -437,7 +453,8 @@ pub(crate) mod tests {
         assert_eq!(run(&idle, "wait 1\n\njump\nquit"), Err(format!("line 3: {error}")));
         // The device is waited for, but not used.
         assert_eq!(run(&idle, "tap 1 2"), Err("line 1: the program uses no touch panel".into()));
-        assert_eq!(run(&idle, "capture x"), Err("line 1: the screen is off".into()));
+        assert_eq!(run(&idle, "capture"), Err("line 1: the screen is off".into()));
+        assert_eq!(run(&idle, "wait 1 > x"), Err("line 1: `wait` answers no data for a file".into()));
 
         // Ends after almost a second.
         let sleep = [

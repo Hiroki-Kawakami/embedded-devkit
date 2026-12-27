@@ -8,12 +8,12 @@
 
 use std::sync::Arc;
 
-use devkit_console_protocol::schema;
-use devkit_console_protocol::wire::Answer;
+use devkit_console_protocol::line::Line;
+use devkit_console_protocol::schema::{self, HELP};
 
 use crate::clock::Waiter;
 use crate::devices::Console;
-use crate::part::{Command, Part};
+use crate::part::{Answer, Call, Command, Part, Value};
 use crate::session::{Session, State};
 
 /// Times are in microseconds.
@@ -28,16 +28,18 @@ const COMMANDS: [Command; 5] = [
     Command {
         name: "tap",
         arguments: &["x integer 0 65535", "y integer 0 65535", "?id integer 0 255"],
+        data: None,
         about: "Touches the panel for a moment.",
     },
     Command {
         name: "wait",
         arguments: &["ms integer 0 4294967295"],
+        data: None,
         about: "Waits for this many milliseconds, in the time of the program.",
     },
-    Command { name: "reset", arguments: &[], about: "Starts the program again." },
-    Command { name: "quit", arguments: &[], about: "Ends the simulator." },
-    Command { name: "help", arguments: &[], about: "Lists the commands." },
+    Command { name: "reset", arguments: &[], data: None, about: "Starts the program again." },
+    Command { name: "quit", arguments: &[], data: None, about: "Ends the simulator." },
+    HELP,
 ];
 
 /// Someone who gives commands, from one thread. No time is skipped between
@@ -62,56 +64,65 @@ impl Operator {
     /// program is over, ends it.
     pub fn run(&mut self, text: &str) -> Result<(), String> {
         for (number, line) in text.lines().enumerate() {
-            self.execute_next(line).map_err(|error| format!("line {}: {error}", number + 1))?;
+            let result = self.in_script(|operator| operator.execute(line));
+            result.map_err(|error| format!("line {}: {error}", number + 1))?;
             if self.session.is_quitting() {
                 return Ok(());
             }
         }
-        self.execute_next("").map(|_| ()).map_err(|error| format!("at its end: {error}"))
+        self.in_script(|_| Ok(Answer::default())).map(|_| ()).map_err(|error| format!("at its end: {error}"))
     }
 
-    /// As `execute`, for a line of a script: it is an error, too, if the program
-    /// is over, but none that the session is.
-    pub fn execute_next(&mut self, line: &str) -> Result<Answer, String> {
-        let result = self.waiter().map(|_| ()).and_then(|()| self.execute(line));
+    /// `next` is what a script does next: it is an error, too, if the program is
+    /// over, but none that the session is.
+    pub fn in_script(&mut self, next: impl FnOnce(&mut Self) -> Result<Answer, String>) -> Result<Answer, String> {
+        let result = self.waiter().map(|_| ()).and_then(|()| next(self));
         if self.session.is_quitting() { Ok(Answer::default()) } else { result }
     }
 
+    /// Carries out a line of text: a command with its arguments, or nothing if
+    /// it is empty or a comment. Writes the file, if there is one after a `>`.
     pub fn execute(&mut self, line: &str) -> Result<Answer, String> {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let Some((command, args)) = words.split_first().filter(|(first, _)| !first.starts_with('#')) else {
-            return Ok(Answer::default());
-        };
+        let mut line = Line::parse(line)?;
+        while let Some(question) = line.question() {
+            let answer = self.call(&question)?;
+            line.learn(&answer, Some(&self.session.program()))?;
+        }
+        let answer = self.call(line.call())?;
+        line.save(&answer)?;
+        Ok(answer)
+    }
+
+    pub fn call(&mut self, call: &Call) -> Result<Answer, String> {
         let session = self.session.clone();
         for slot in session.devices().slots() {
-            if slot.part.commands().iter().any(|c| c.name == *command) {
+            if slot.part.commands().iter().any(|c| c.name == call.name) {
                 self.wait_ready(&*slot.part)?;
-                return slot.part.execute(command, args).map(Answer::from);
+                return slot.part.execute(call);
             }
         }
-        match (*command, args) {
-            ("tap", [_, _] | [_, _, _]) => {
-                self.execute(&format!("down {}", args.join(" ")))?;
+        match (&call.name[..], &call.arguments[..]) {
+            ("", _) => {}
+            ("tap", [x, y, id @ ..]) => {
+                self.call(&Call::new("down", [&[x.clone(), y.clone()], id].concat()))?;
                 self.wait(TAP)?;
-                self.execute(&format!("up {}", args[2..].join(" ")))?;
+                self.call(&Call::new("up", id.to_vec()))?;
             }
-            ("wait", [time]) => {
-                let time = time.parse().ok().and_then(|ms: u64| ms.checked_mul(1000));
-                self.wait(time.ok_or_else(|| format!("`{line}` has no time in milliseconds"))?)?;
-            }
-            ("reset", []) => session.reset(),
-            ("quit", []) => session.quit(),
+            ("wait", &[Value::Unsigned(time)]) => self.wait(time.saturating_mul(1000))?,
+            ("reset", _) => session.reset(),
+            ("quit", _) => session.quit(),
             ("help", []) => return Ok(self.help()),
-            _ => {
-                if let Some(command) = COMMANDS.iter().find(|c| c.name == *command) {
-                    return Err(format!("`{line}` is not as `{}`", command.usage()));
+            ("help", [Value::Str(name)]) => {
+                let answer = schema::help_with(self.commands(), name);
+                // Who asks finds it in the ELF file, once it is known what runs.
+                if answer.data.is_empty() && !self.takes_requests() {
+                    let own = schema::help(self.commands(), &answer);
+                    return Err(format!("`{name}` is none of: {}", own.text));
                 }
-                if self.takes_requests() {
-                    return self.ask(line);
-                }
-                let own = schema::help(self.commands(), &Answer::default());
-                return Err(format!("`{line}` is none of: {}", own.text));
+                return Ok(answer);
             }
+            _ if self.takes_requests() => return self.ask(call),
+            _ => return Err(format!("there is no program for `{call}`")),
         }
         Ok(Answer::default())
     }
@@ -121,8 +132,8 @@ impl Operator {
         self.wait_until(READY_TIMEOUT, |console| console.takes_requests().then_some(())).is_some()
     }
 
-    fn ask(&mut self, line: &str) -> Result<Answer, String> {
-        self.session.devices().console.request(line)?;
+    fn ask(&mut self, call: &Call) -> Result<Answer, String> {
+        self.session.devices().console.request(call)?;
         let mut len = 0;
         loop {
             let more = self.wait_until(ANSWER_TIMEOUT, |console| {
@@ -133,14 +144,15 @@ impl Operator {
             match more {
                 Some(Some(answer)) => return answer,
                 Some(None) => {}
-                None => return Err(format!("the program did not answer `{line}` in time")),
+                None => return Err(format!("the program did not answer `{call}` in time")),
             }
         }
     }
 
     /// Also without an answer of the program.
     fn help(&mut self) -> Answer {
-        let program = if self.takes_requests() { self.ask("help").unwrap_or_default() } else { Answer::default() };
+        let all = Call::new(HELP.name, Vec::new());
+        let program = if self.takes_requests() { self.ask(&all).unwrap_or_default() } else { Answer::default() };
         schema::help(self.commands(), &program)
     }
 
@@ -208,11 +220,12 @@ mod tests {
         let help = session.execute("help").unwrap();
         assert_eq!(help.text, names.join(", "));
         // None is of a program.
-        let schemas = schema::commands(&help.data, |_| None).unwrap();
+        let schemas = schema::commands(&help.data, None).unwrap();
         assert!(schemas.iter().map(|schema| &schema.name).eq(&names));
-        assert_eq!(session.execute("jump 3"), Err(format!("`jump 3` is none of: {}", help.text)));
-        assert_eq!(session.execute("reset now"), Err("`reset now` is not as `reset`".into()));
-        assert_eq!(session.execute("tap 1"), Err("`tap 1` is not as `tap X Y [ID]`".into()));
+        assert_eq!(session.execute("jump 3"), Err(format!("`jump` is none of: {}", help.text)));
+        assert_eq!(session.execute("reset now"), Err("`now` is more than `reset`".into()));
+        assert_eq!(session.execute("tap 1"), Err("Y is missing: `tap X Y [ID]`".into()));
+        assert!(session.execute("help reset").is_ok());
         assert!(session.execute("wait -1").is_err());
         for line in ["", "  ", "# jump", "#jump"] {
             assert_eq!(session.execute(line), Ok(Answer::default()));

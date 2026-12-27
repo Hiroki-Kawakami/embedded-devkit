@@ -52,7 +52,7 @@ others](configuration.md#the-crates-of-a-project).
 | `flash [target] [--runner R] [devices] [--debug]` | build, then write it to flash without starting it |
 | `monitor [target] [devices] [shown] [--debug]` | show the logs and output of the program that runs, and send it the lines that are typed |
 | `script [target] FILE [devices] [--debug]` | have it carry out the commands in a file |
-| `cmd [target] LINE... [devices]` | have it carry out commands, each of them quoted |
+| `cmd [target] LINE... [devices] [--debug]` | have it carry out commands, each of them quoted |
 | `devices` | list the [devices](#devices) that are connected |
 | `devices name NAME DEVICE`, `devices unname NAME` | give a device a name, for all projects, or remove it |
 | `use [target] [device] [devices]` | make the target keep to devices, or show those that it keeps to |

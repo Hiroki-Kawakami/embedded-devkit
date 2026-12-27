@@ -8,9 +8,11 @@
 
 use std::io::{self, Read, Write};
 
+use crate::call::Call;
+
 /// Of all that is here. A process that shares a port may be older than its
 /// clients, as it goes on while the tools are updated.
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 const MAX: usize = 16 << 20;
 /// Of the text and the data together.
 pub(crate) const MAX_ANSWER: usize = MAX - 16;
@@ -25,13 +27,13 @@ pub enum Lock {
 }
 
 /// From a client. `id`s are those of the answers.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Request {
     /// Everything from now on, after what the program and its port are. The
     /// answer comes once nothing is missed any more.
     Subscribe { id: u32 },
     Input(Vec<u8>),
-    Command { id: u32, line: String },
+    Command { id: u32, call: Call },
     /// With `wait`, once nobody else has a lock, instead of an error.
     Lock { id: u32, lock: Lock, wait: bool },
     Unlock,
@@ -40,8 +42,8 @@ pub enum Request {
     Quit,
 }
 
-/// The text is a whole answer by itself. The data is more for those that know
-/// the command.
+/// The text is for a person to read. The data is of the type that the schema of
+/// the command has.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Answer {
     pub text: String,
@@ -116,7 +118,7 @@ impl Request {
         match self {
             Self::Subscribe { id } => write(out, 0, &[&id.to_le_bytes()]),
             Self::Input(bytes) => write(out, 1, &[bytes]),
-            Self::Command { id, line } => write(out, 2, &[&id.to_le_bytes(), line.as_bytes()]),
+            Self::Command { id, call } => write(out, 2, &[&id.to_le_bytes(), &call.encode()]),
             Self::Lock { id, lock, wait } => {
                 let lock = match lock {
                     Lock::Script => 0,
@@ -136,7 +138,10 @@ impl Request {
         Ok(match (kind, &content[..]) {
             (0, content) => Self::Subscribe { id: number(content)?.0 },
             (1, _) => Self::Input(content),
-            (2, content) => number(content).map(|(id, line)| Self::Command { id, line: text(line) })?,
+            (2, content) => {
+                let (id, call) = number(content)?;
+                Self::Command { id, call: Call::decode(call).ok_or_else(damaged)? }
+            }
             (3, content) => {
                 let (id, rest) = number(content)?;
                 let &[lock @ 0..=2, wait] = rest else { return Err(damaged()) };
@@ -196,13 +201,14 @@ impl Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::call::Value;
 
     #[test]
     fn what_is_written_is_read() {
         let requests = [
             Request::Subscribe { id: 6 },
             Request::Input(vec![0, 1]),
-            Request::Command { id: 7, line: "tap 1 2".into() },
+            Request::Command { id: 7, call: Call::new("tap", vec![Value::Unsigned(1), Value::Unsigned(2)]) },
             Request::Lock { id: 8, lock: Lock::Script, wait: true },
             Request::Lock { id: 9, lock: Lock::Flash { close: false }, wait: false },
             Request::Lock { id: 9, lock: Lock::Flash { close: true }, wait: false },
