@@ -9,7 +9,7 @@ the devices that applications use.
 | `thread` | preemptive threads with priorities, on all cores ([design](docs/thread.md)) |
 | `sync` | locks, semaphores, channels and others, for threads and futures |
 | `executor` | futures, tasks and timers ([design](docs/executor.md)) |
-| `time` | `Instant`, in microseconds since boot, and `Duration` |
+| `time` | `Instant`, in microseconds since boot, `Duration`, and the [time of day](#time-of-day) |
 | `heap` | the global allocator, and memory with certain properties ([design](docs/heap.md)) |
 | `hal` | I2C buses, GPIO pins, PWMs, MIPI DSI hosts and USB device controllers for drivers, whatever implements them ([HAL](#hal)) |
 | `device` | the devices of a board, such as LEDs, buttons and displays, whatever drives them ([design](docs/device.md)) |
@@ -195,6 +195,29 @@ let total = block_on(async {
   their own loop.
 - A future that never returns `Pending` keeps others from running. Waiting for a
   timer always returns it at least once, even for no time.
+
+## Time of day
+
+```rust
+UtcOffset::set_local(UtcOffset::from_minutes(9 * 60).unwrap());
+let entered = DateTime { year: 2026, month: 12, day: 28, hour: 9, minute: 30, second: 0 };
+if let Some(time) = entered.to_system_time(UtcOffset::local()) {
+    SystemTime::set(time);
+}
+
+if let Some(now) = SystemTime::now() {
+    let local = now.date_time(UtcOffset::local());
+    devkit::info!("{}:{:02}", local.hour, local.minute);
+}
+```
+
+- `SystemTime` is a point in time in UTC. `now` returns `None` until something
+  calls `set`, and again after a reset.
+- `set` changes neither `Instant` nor what sleeps or waits with a timeout.
+- `DateTime` is what a calendar and a clock show, without where. Converting it
+  takes the `UtcOffset` of the place.
+- `UtcOffset::local` is UTC until `set_local`. It does not follow daylight saving
+  time by itself.
 
 ## Logging
 
