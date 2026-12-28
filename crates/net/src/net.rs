@@ -14,7 +14,7 @@ use core::task::{Poll, Waker};
 use core::time::Duration;
 
 use devkit::device::netif::Netif;
-use devkit::device::{Change, DeviceId, Watch};
+use devkit::device::{DeviceId, Event, Watch};
 use devkit::executor::{self, JoinHandle, LocalSpawner, Spawner};
 use devkit::heap::Caps;
 use devkit::sync::{LazyLock, Mutex, MutexGuard, OnceLock, Receiver, Sender, Signal};
@@ -176,7 +176,7 @@ static GLOBAL: LazyLock<Net> = LazyLock::new(Net::new);
 /// the network interfaces of `devkit::device`.
 pub(crate) fn registry() -> &'static Net {
     let net = &*GLOBAL;
-    net.devices.get_or_init(|| Netif::watch(move |change| net.device_changed(change)));
+    net.devices.get_or_init(|| Netif::watch(move |netif, event| net.device_changed(netif, event)));
     net
 }
 
@@ -384,13 +384,12 @@ impl Net {
         self.kick.signal(());
     }
 
-    fn device_changed(&'static self, change: Change<devkit::device::netif::NetifClass>) {
-        match change {
-            Change::Added(netif) => {
-                let device = netif.id();
-                self.add_link(Arc::new(DeviceLink::new(netif)), Some(device));
+    fn device_changed(&'static self, netif: &Netif, event: Event) {
+        match event {
+            Event::DeviceAdded => {
+                self.add_link(Arc::new(DeviceLink::new(netif.clone())), Some(netif.id()));
             }
-            Change::Removed(netif) => {
+            Event::DeviceRemoved => {
                 let inner = self.lock();
                 let slot = inner.slots.iter().flatten().find(|s| s.device == Some(netif.id()));
                 if let Some(slot) = slot {
@@ -399,6 +398,7 @@ impl Net {
                 drop(inner);
                 self.kick();
             }
+            _ => {}
         }
     }
 

@@ -7,7 +7,7 @@ use std::sync::Mutex as StdMutex;
 use std::vec::Vec;
 
 use super::*;
-use crate::device::{Change, Watch};
+use crate::device::Watch;
 use crate::sync::OnceLock;
 
 struct Fake {
@@ -40,6 +40,20 @@ fn fake(mtu: u16) -> Netif {
     crate::device::started();
     let info = Info { medium: Medium::Ethernet, mtu };
     Netif::register(Fake { info, frames: OnceLock::new(), sent: StdMutex::new(Vec::new()) })
+}
+
+type Heard = Arc<StdMutex<Vec<(DeviceId, Event)>>>;
+
+/// What a watch hears of the devices with `mtu`.
+fn events(mtu: u16) -> (Heard, Watch) {
+    let events = Heard::default();
+    let heard = events.clone();
+    let watch = Netif::watch(move |netif, event| {
+        if netif.info().mtu == mtu {
+            heard.lock().unwrap().push((netif.id(), event));
+        }
+    });
+    (events, watch)
 }
 
 fn frames(netif: &Netif) -> &Frames {
@@ -176,42 +190,76 @@ fn removal_ends_sessions_and_handles() {
     let log = Arc::new(Log::default());
     let session = netif.open(log.clone()).unwrap();
     frames(&netif).set_up(true);
-    let changes = Arc::new(StdMutex::new(Vec::new()));
-    let heard = changes.clone();
     let id = netif.id();
-    let _watch: Watch = Netif::watch(move |change| {
-        if let Change::Removed(removed) = change
-            && removed.id() == id
-        {
-            heard.lock().unwrap().push(removed.id());
-        }
-    });
+    let (events, _watch) = events(7);
     netif.remove();
     assert!(netif.is_removed());
-    assert_eq!(*changes.lock().unwrap(), [id]);
+    let all = [Event::DeviceAdded, Event::LinkUp, Event::LinkDown, Event::DeviceRemoved].map(|event| (id, event));
+    assert_eq!(*events.lock().unwrap(), all);
     assert_eq!(*log.links.lock().unwrap(), [false, true, false]);
     assert_eq!(*log.removed.lock().unwrap(), 1);
     assert_eq!(session.transmit(&[1]), Err(TransmitError::Removed));
     assert_eq!(netif.open(Arc::new(Log::default())).err(), Some(Error::Removed));
     assert!(Netif::with_id(id).is_none());
+    frames(&netif).set_up(true);
     netif.remove();
-    assert_eq!(changes.lock().unwrap().len(), 1);
+    assert_eq!(events.lock().unwrap().len(), all.len());
 }
 
 #[test]
 fn watches_hear_devices_before_and_after_them() {
     let before = fake(8);
-    let seen = Arc::new(StdMutex::new(Vec::new()));
-    let heard = seen.clone();
-    let watch = Netif::watch(move |change| {
-        if let Change::Added(netif) = change
-            && (8..=9).contains(&netif.info().mtu)
-        {
-            heard.lock().unwrap().push(netif.id());
+    let (events, watch) = events(8);
+    let after = fake(8);
+    drop(watch);
+    let _ignored = fake(8);
+    assert_eq!(*events.lock().unwrap(), [before.id(), after.id()].map(|id| (id, Event::DeviceAdded)));
+}
+
+#[test]
+fn watches_hear_each_change_of_the_link_once() {
+    let netif = fake(9);
+    let (events, _watch) = events(9);
+    for up in [false, true, true, false, false, true] {
+        frames(&netif).set_up(up);
+    }
+    let heard: Vec<_> = events.lock().unwrap().iter().map(|(_, event)| *event).collect();
+    assert_eq!(heard, [Event::DeviceAdded, Event::LinkUp, Event::LinkDown, Event::LinkUp]);
+}
+
+#[test]
+fn a_link_that_is_up_as_the_driver_is_attached_is_told() {
+    struct Up(Info);
+    impl Driver for Up {
+        fn info(&self) -> &Info {
+            &self.0
+        }
+        fn mac(&self) -> Option<[u8; 6]> {
+            None
+        }
+        fn transmit(&self, _frame: &[u8]) -> core::result::Result<(), TransmitError> {
+            Ok(())
+        }
+        fn attach(&self, frames: Frames) {
+            frames.set_up(true);
+        }
+    }
+    crate::device::started();
+    let (events, _watch) = events(10);
+    let id = Netif::register(Up(Info { medium: Medium::Ethernet, mtu: 10 })).id();
+    assert_eq!(*events.lock().unwrap(), [(id, Event::DeviceAdded), (id, Event::LinkUp)]);
+}
+
+#[test]
+fn a_callback_can_find_devices() {
+    let netif = fake(11);
+    let found = Arc::new(StdMutex::new(0));
+    let count = found.clone();
+    let _watch = Netif::watch(move |netif, event| {
+        if netif.info().mtu == 11 && event == Event::LinkUp {
+            *count.lock().unwrap() += Netif::find(|info| info.mtu == 11).filter(Netif::is_up).count();
         }
     });
-    let after = fake(9);
-    drop(watch);
-    let _ignored = fake(9);
-    assert_eq!(*seen.lock().unwrap(), [before.id(), after.id()]);
+    frames(&netif).set_up(true);
+    assert_eq!(*found.lock().unwrap(), 1);
 }

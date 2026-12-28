@@ -5,10 +5,11 @@
 
 use std::pin::pin;
 use std::sync::Mutex as StdMutex;
-use std::task::Context;
+use std::task::{Context, Poll, Waker};
+use std::vec::Vec;
 
 use super::*;
-use crate::device::started;
+use crate::device::{Watch, started};
 use crate::executor::block_on;
 use crate::heap::tests::use_global_heap;
 use crate::sync::{Receiver, Sender, Signal, channel};
@@ -74,6 +75,19 @@ struct Bench {
     done: Arc<Signal<()>>,
     fail: Arc<StdMutex<Option<Error>>>,
     written: Arc<StdMutex<Vec<(u64, usize)>>>,
+    events: Receiver<Event>,
+    _watch: Watch,
+}
+
+fn events(device: &BlockDevice) -> (Receiver<Event>, Watch) {
+    let (sender, events) = channel(8);
+    let id = device.id();
+    let watch = BlockDevice::watch(move |device, event| {
+        if device.id() == id {
+            let _ = sender.try_send(event);
+        }
+    });
+    (events, watch)
 }
 
 impl Bench {
@@ -82,14 +96,16 @@ impl Bench {
         let (steps, receiver) = channel(4);
         let (done, fail, written) = <(Arc<Signal<()>>, Arc<StdMutex<Option<Error>>>, Arc<StdMutex<Vec<_>>>)>::default();
         let device = BlockDevice::register(Fake {
-            info: Info { removable: true },
+            info: Info { kind: Kind::SdCard, removable: true },
             steps: receiver,
             done: done.clone(),
             hold,
             fail: fail.clone(),
             written: written.clone(),
         });
-        Self { device, steps, done, fail, written }
+        let (events, _watch) = events(&device);
+        assert_eq!(events.recv(), Some(Event::DeviceAdded));
+        Self { device, steps, done, fail, written, events, _watch }
     }
 
     fn step(&self, step: Step) {
@@ -115,20 +131,18 @@ fn a_medium_is_open_once_until_it_is_removed() {
     let _heap = use_global_heap();
     let bench = Bench::new(None);
     assert_eq!(bench.device.open().err(), Some(Error::NoMedia));
-    let mut inserted = pin!(bench.device.inserted());
-    assert!(poll(inserted.as_mut()).is_pending());
+    assert_eq!(bench.device.media(), None);
     bench.step(Step::Insert(MEDIA));
-    block_on(inserted);
+    assert_eq!(bench.device.media(), Some(MEDIA));
 
     let session = bench.device.open().unwrap();
     assert_eq!(*session.info(), MEDIA);
     assert_eq!(bench.device.open().err(), Some(Error::InUse));
     drop(session);
     let session = bench.device.open().unwrap();
-    assert!(poll(pin!(session.removed())).is_pending());
 
     bench.step(Step::Remove);
-    block_on(session.removed());
+    assert_eq!(bench.device.media(), None);
     assert_eq!(bench.device.open().err(), Some(Error::NoMedia));
     bench.step(Step::Insert(MEDIA));
     let mut buffer = IoBuffer::new(512).unwrap();
@@ -194,7 +208,8 @@ fn removal_waits_for_the_operation() {
         let mut read = pin!(session.read(0, &mut buffer));
         assert!(poll(read.as_mut()).is_pending());
         assert!(bench.steps.try_send(Step::Remove).is_ok());
-        block_on(session.removed());
+        assert_eq!(bench.events.recv(), Some(Event::MediaInserted));
+        assert_eq!(bench.events.recv(), Some(Event::MediaRemoved));
         assert!(bench.done.try_take().is_none());
         *bench.fail.lock().unwrap() = Some(Error::Hardware(crate::hal::Error::Timeout));
         hold.signal(());
@@ -207,17 +222,36 @@ fn removal_waits_for_the_operation() {
 fn removing_the_device_ends_its_medium() {
     let _heap = use_global_heap();
     let bench = Bench::new(None);
-    let mut inserted = pin!(bench.device.inserted());
-    assert!(poll(inserted.as_mut()).is_pending());
-    bench.device.remove();
-    block_on(inserted);
-    assert_eq!(bench.device.open().err(), Some(Error::Removed));
-
-    let bench = Bench::new(None);
     bench.step(Step::Insert(MEDIA));
     let session = bench.device.open().unwrap();
     bench.device.remove();
-    block_on(session.removed());
+    assert_eq!(bench.device.media(), None);
+    assert_eq!(bench.device.open().err(), Some(Error::Removed));
     let mut buffer = IoBuffer::new(512).unwrap();
     assert_eq!(block_on(session.read(0, &mut buffer)), Err(Error::Removed));
+    let heard = [(); 3].map(|()| bench.events.recv().unwrap());
+    assert_eq!(heard, [Event::MediaInserted, Event::MediaRemoved, Event::DeviceRemoved]);
+}
+
+#[test]
+fn watches_hear_of_each_medium() {
+    let _heap = use_global_heap();
+    let bench = Bench::new(None);
+    bench.step(Step::Insert(MEDIA));
+    let (late, _watch) = events(&bench.device);
+    assert_eq!([late.recv(), late.recv()], [Some(Event::DeviceAdded), Some(Event::MediaInserted)]);
+
+    // Another one, without `removed` in between.
+    bench.step(Step::Insert(MEDIA));
+    let session = bench.device.open().unwrap();
+    *bench.fail.lock().unwrap() = Some(Error::Removed);
+    let mut buffer = IoBuffer::new(512).unwrap();
+    assert_eq!(block_on(session.read(0, &mut buffer)), Err(Error::Removed));
+    bench.step(Step::Remove);
+    bench.step(Step::Remove);
+    bench.step(Step::Insert(MEDIA));
+    let heard = [(); 4].map(|()| late.recv().unwrap());
+    assert_eq!(heard, [Event::MediaRemoved, Event::MediaInserted, Event::MediaRemoved, Event::MediaInserted]);
+    bench.device.remove();
+    assert_eq!([late.recv(), late.recv()], [Some(Event::MediaRemoved), Some(Event::DeviceRemoved)]);
 }

@@ -6,13 +6,13 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::any::Any;
+use core::any::{Any, TypeId};
 use core::future::Future;
 use core::marker::PhantomData;
 use core::pin::Pin;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-use super::{Error, Result};
+use super::{Error, Event, Result};
 use crate::executor::JoinHandle;
 use crate::sync::{Mutex, Spinlock};
 
@@ -27,7 +27,12 @@ pub trait DeviceClass: Sized + 'static {
     /// The driver as it was registered.
     fn as_any(driver: &Self::Dyn) -> &dyn Any;
 
-    /// Called once as the device is removed, after it left the list.
+    /// What can be connected to a device and go again, up to 8: the event of
+    /// either. Classes `report` them by their index.
+    const CONNECTIONS: &'static [(Event, Event)] = &[];
+
+    /// Called once as the device is removed, after it left the list. Must not
+    /// `report`: the watchers hear that what was connected went.
     fn removed(driver: &Self::Dyn) {
         let _ = driver;
     }
@@ -56,6 +61,9 @@ impl DeviceId {
 pub(crate) struct Entry<C, T: ?Sized> {
     id: DeviceId,
     removed: AtomicBool,
+    /// A bit for each of `CONNECTIONS`, as the watchers heard last. Changed
+    /// with `WATCHERS` locked.
+    connected: AtomicU8,
     task: Spinlock<Option<JoinHandle<()>>>,
     _class: PhantomData<fn() -> C>,
     pub(crate) driver: T,
@@ -63,6 +71,13 @@ pub(crate) struct Entry<C, T: ?Sized> {
 
 trait AnyEntry: Send + Sync {
     fn id(&self) -> DeviceId;
+
+    /// The `TypeId` of the class.
+    fn class(&self) -> TypeId;
+
+    fn connections(&self) -> &'static [(Event, Event)];
+
+    fn connected(&self) -> &AtomicU8;
 
     /// Into `out` if it is an `Option<Device<C>>` of this entry's class.
     fn cast_into(self: Arc<Self>, out: &mut dyn Any);
@@ -73,6 +88,18 @@ impl<C: Cast<T>, T: Send + Sync + 'static> AnyEntry for Entry<C, T> {
         self.id
     }
 
+    fn class(&self) -> TypeId {
+        TypeId::of::<C>()
+    }
+
+    fn connections(&self) -> &'static [(Event, Event)] {
+        C::CONNECTIONS
+    }
+
+    fn connected(&self) -> &AtomicU8 {
+        &self.connected
+    }
+
     fn cast_into(self: Arc<Self>, out: &mut dyn Any) {
         if let Some(out) = out.downcast_mut::<Option<Device<C>>>() {
             *out = Some(Device(C::cast(self)));
@@ -81,21 +108,57 @@ impl<C: Cast<T>, T: Send + Sync + 'static> AnyEntry for Entry<C, T> {
 }
 
 fn cast<C: DeviceClass>(entry: &Arc<dyn AnyEntry>) -> Option<Device<C>> {
+    if entry.class() != TypeId::of::<C>() {
+        return None;
+    }
     let mut out = None::<Device<C>>;
     entry.clone().cast_into(&mut out);
     out
 }
 
-type Watcher = Box<dyn FnMut(&Arc<dyn AnyEntry>, bool) + Send>;
+type Watcher = Box<dyn FnMut(&Arc<dyn AnyEntry>, Event) + Send>;
 
-struct Registry {
-    devices: Vec<Arc<dyn AnyEntry>>,
-    watchers: Vec<(u32, Watcher)>,
-    next_watcher: u32,
+struct Watchers {
+    list: Vec<(u32, Watcher)>,
+    next: u32,
 }
 
-static REGISTRY: Mutex<Registry> = Mutex::new(Registry { devices: Vec::new(), watchers: Vec::new(), next_watcher: 0 });
+impl Watchers {
+    fn tell(&mut self, entry: &Arc<dyn AnyEntry>, event: Event) {
+        for (_, watcher) in self.list.iter_mut() {
+            watcher(entry, event);
+        }
+    }
+
+    fn connect(&mut self, entry: &Arc<dyn AnyEntry>, index: usize, on: bool) {
+        let bits = entry.connected().load(Ordering::Relaxed);
+        let new = if on { bits | 1 << index } else { bits & !(1 << index) };
+        if new != bits {
+            entry.connected().store(new, Ordering::Relaxed);
+            let (connected, gone) = entry.connections()[index];
+            self.tell(entry, if on { connected } else { gone });
+        }
+    }
+}
+
+/// Locked only to look at the list or to change it, the latter with `WATCHERS`
+/// locked.
+static DEVICES: Mutex<Vec<Arc<dyn AnyEntry>>> = Mutex::new(Vec::new());
+/// Locked while the watchers are called, which keeps the events in order.
+static WATCHERS: Mutex<Watchers> = Mutex::new(Watchers { list: Vec::new(), next: 0 });
 static NEXT_ID: Spinlock<u16> = Spinlock::new(0);
+
+/// Tells the watchers what changed of what is connected to `id`, if it is in the
+/// list. `now` passes on the index of each of `CONNECTIONS` and whether it is
+/// there, which it has to look up itself, as another report may have run first.
+/// Not with a lock that a callback of `watch` may take.
+pub(crate) fn report(id: DeviceId, now: impl FnOnce(&mut dyn FnMut(usize, bool))) {
+    let mut watchers = WATCHERS.lock();
+    let entry = DEVICES.lock().iter().find(|entry| entry.id() == id).cloned();
+    if let Some(entry) = entry {
+        now(&mut |index, on| watchers.connect(&entry, index, on));
+    }
+}
 
 /// Calls `setup` before the watchers hear of it and the driver runs.
 pub(crate) fn register<C: Cast<T>, T: Send + Sync + 'static>(driver: T, setup: impl FnOnce(&Device<C>)) -> Device<C> {
@@ -107,19 +170,18 @@ pub(crate) fn register<C: Cast<T>, T: Send + Sync + 'static>(driver: T, setup: i
     let entry = Arc::new(Entry {
         id,
         removed: AtomicBool::new(false),
+        connected: AtomicU8::new(0),
         task: Spinlock::new(None),
         _class: PhantomData,
         driver,
     });
     let device = Device(<C as Cast<T>>::cast(entry.clone()));
+    setup(&device);
     {
-        let mut registry = REGISTRY.lock();
+        let mut watchers = WATCHERS.lock();
         let entry: Arc<dyn AnyEntry> = entry;
-        registry.devices.push(entry.clone());
-        setup(&device);
-        for (_, watcher) in registry.watchers.iter_mut() {
-            watcher(&entry, true);
-        }
+        DEVICES.lock().push(entry.clone());
+        watchers.tell(&entry, Event::DeviceAdded);
     }
     let task = super::service::spawn_task(<C as Cast<T>>::run(device.0.clone()));
     device.0.task.with(|slot| *slot = Some(task));
@@ -140,14 +202,9 @@ impl<C: DeviceClass> Clone for Device<C> {
     }
 }
 
-/// What `watch` hears.
-pub enum Change<C: DeviceClass> {
-    Added(Device<C>),
-    Removed(Device<C>),
-}
-
 /// Stops the callback of `watch` when dropped. Once that returns, it is not
 /// called any more.
+#[must_use = "the callback is only called until this is dropped"]
 pub struct Watch {
     id: u32,
 }
@@ -155,9 +212,9 @@ pub struct Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         let watcher = {
-            let mut registry = REGISTRY.lock();
-            let index = registry.watchers.iter().position(|(id, _)| *id == self.id);
-            index.map(|index| registry.watchers.remove(index))
+            let mut watchers = WATCHERS.lock();
+            let index = watchers.list.iter().position(|(id, _)| *id == self.id);
+            index.map(|index| watchers.list.remove(index))
         };
         drop(watcher);
     }
@@ -166,7 +223,7 @@ impl Drop for Watch {
 impl<C: DeviceClass> Device<C> {
     /// Those for which `cond` is true, in the order of registration.
     pub fn find<F: Fn(&C::Info) -> bool>(cond: F) -> impl Iterator<Item = Self> {
-        let entries = REGISTRY.lock().devices.clone();
+        let entries = DEVICES.lock().clone();
         entries.into_iter().filter_map(move |entry| cast::<C>(&entry).filter(|device| cond(device.info())))
     }
 
@@ -175,24 +232,30 @@ impl<C: DeviceClass> Device<C> {
         Self::find(|_| true).next()
     }
 
-    /// Calls `callback` with each device there is as `Added`, before it
-    /// returns, and then with each that is added or removed. It runs where the
-    /// device is registered or removed, so it has to be short, and must not
-    /// register, remove, find or watch devices, nor drop a `Watch`.
-    pub fn watch(mut callback: impl FnMut(Change<C>) + Send + 'static) -> Watch {
-        let mut registry = REGISTRY.lock();
-        for entry in &registry.devices {
-            if let Some(device) = cast::<C>(entry) {
-                callback(Change::Added(device));
+    /// Calls `callback` with `DeviceAdded` for each device there is, and with
+    /// what is connected to it, before it returns, and then with each event. It
+    /// runs on the thread that an event comes from, so it has to be short, and
+    /// must not register, remove or watch devices, nor drop a `Watch`.
+    pub fn watch(mut callback: impl FnMut(&Self, Event) + Send + 'static) -> Watch {
+        let mut watchers = WATCHERS.lock();
+        let entries = DEVICES.lock().clone();
+        for entry in entries {
+            let Some(device) = cast::<C>(&entry) else { continue };
+            callback(&device, Event::DeviceAdded);
+            let bits = entry.connected().load(Ordering::Relaxed);
+            for (index, (connected, _)) in C::CONNECTIONS.iter().enumerate() {
+                if bits & 1 << index != 0 {
+                    callback(&device, *connected);
+                }
             }
         }
-        let id = registry.next_watcher;
-        registry.next_watcher = id.wrapping_add(1);
-        registry.watchers.push((
+        let id = watchers.next;
+        watchers.next = id.wrapping_add(1);
+        watchers.list.push((
             id,
-            Box::new(move |entry, added| {
+            Box::new(move |entry, event| {
                 if let Some(device) = cast::<C>(entry) {
-                    callback(if added { Change::Added(device) } else { Change::Removed(device) });
+                    callback(&device, event);
                 }
             }),
         ));
@@ -206,13 +269,17 @@ impl<C: DeviceClass> Device<C> {
             return;
         }
         {
-            let mut registry = REGISTRY.lock();
-            let Some(index) = registry.devices.iter().position(|entry| entry.id() == self.id()) else { return };
-            let entry = registry.devices.remove(index);
+            let mut watchers = WATCHERS.lock();
+            let entry = {
+                let mut devices = DEVICES.lock();
+                let Some(index) = devices.iter().position(|entry| entry.id() == self.id()) else { return };
+                devices.remove(index)
+            };
             C::removed(&self.0.driver);
-            for (_, watcher) in registry.watchers.iter_mut() {
-                watcher(&entry, false);
+            for index in 0..C::CONNECTIONS.len() {
+                watchers.connect(&entry, index, false);
             }
+            watchers.tell(&entry, Event::DeviceRemoved);
         }
         if let Some(task) = self.0.task.with(|slot| slot.take()) {
             task.abort();

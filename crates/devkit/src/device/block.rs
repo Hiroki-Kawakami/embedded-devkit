@@ -7,19 +7,26 @@
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use alloc::vec::Vec;
 use core::any::Any;
-use core::future::{Future, poll_fn};
+use core::future::Future;
 use core::pin::Pin;
-use core::task::{Poll, Waker};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use super::registry::{self, Cast, Entry, Task};
-use super::{Device, DeviceClass, Error, Result};
-use crate::sync::Mutex;
+use super::{Device, DeviceClass, DeviceId, Error, Event, Result};
+use crate::sync::{Mutex, OnceLock};
 use crate::{IoBuffer, IoSlice, IoSliceMut};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub enum Kind {
+    SdCard,
+}
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Info {
+    /// What the device is to its host, also while there is no medium.
+    pub kind: Kind,
     /// Whether the medium can be taken out.
     pub removable: bool,
 }
@@ -41,7 +48,7 @@ pub trait Driver: Send + Sync + 'static {
 
     /// Whole blocks of the medium, one or more, at a multiple of
     /// `IoBuffer::ALIGN`. `Removed` if it finds the medium gone, which ends the
-    /// session.
+    /// session; `run` then tells `medium`, too.
     fn read(&self, lba: u64, out: IoSliceMut<'_>) -> impl Future<Output = Result<()>> + Send;
 
     /// Returns once the medium keeps the data without power.
@@ -97,7 +104,10 @@ impl<T: Driver> DynDriver for Bound<T> {
 
 /// What a driver reports the medium through, given to its `run`.
 pub struct Medium {
+    device: OnceLock<DeviceId>,
     state: Mutex<State>,
+    /// The `generation` of the last report.
+    reported: AtomicU32,
     /// Held during an operation.
     operation: Mutex<()>,
 }
@@ -107,7 +117,6 @@ struct State {
     /// Counts the media, so that a session tells its own from later ones.
     generation: u32,
     open: bool,
-    waiting: Vec<Waker>,
 }
 
 impl State {
@@ -116,33 +125,27 @@ impl State {
             self.generation = self.generation.wrapping_add(1);
             self.open = false;
         }
-        self.wake();
-    }
-
-    fn wake(&mut self) {
-        self.waiting.drain(..).for_each(Waker::wake);
-    }
-
-    fn wait(&mut self, waker: &Waker) {
-        if !self.waiting.iter().any(|other| other.will_wake(waker)) {
-            self.waiting.push(waker.clone());
-        }
     }
 }
 
 impl Medium {
     fn new() -> Self {
         Self {
-            state: Mutex::new(State { info: None, generation: 0, open: false, waiting: Vec::new() }),
+            device: OnceLock::new(),
+            state: Mutex::new(State { info: None, generation: 0, open: false }),
+            reported: AtomicU32::new(0),
             operation: Mutex::new(()),
         }
     }
 
     /// There is a medium, ready to read. After `removed`, if there was another.
     pub fn inserted(&self, info: MediaInfo) {
-        let mut state = self.state.lock();
-        state.end();
-        state.info = Some(info);
+        {
+            let mut state = self.state.lock();
+            state.end();
+            state.info = Some(info);
+        }
+        self.report();
     }
 
     /// The medium is gone. Returns once the driver's `read` and `write` are no
@@ -150,7 +153,22 @@ impl Medium {
     /// that they take.
     pub async fn removed(&self) {
         self.state.lock().end();
+        self.report();
         drop(self.operation.lock_async().await);
+    }
+
+    fn report(&self) {
+        let Some(&device) = self.device.get() else { return };
+        registry::report(device, |tell| {
+            let (generation, inserted) = {
+                let state = self.state.lock();
+                (state.generation, state.info.is_some())
+            };
+            if self.reported.swap(generation, Ordering::Relaxed) != generation {
+                tell(0, false);
+            }
+            tell(0, inserted);
+        });
     }
 
     fn is(&self, generation: u32) -> bool {
@@ -163,6 +181,8 @@ pub enum BlockClass {}
 impl DeviceClass for BlockClass {
     type Dyn = dyn DynDriver;
     type Info = Info;
+
+    const CONNECTIONS: &'static [(Event, Event)] = &[(Event::MediaInserted, Event::MediaRemoved)];
 
     fn info(driver: &Self::Dyn) -> &Info {
         driver.info()
@@ -192,20 +212,14 @@ pub type BlockDevice = Device<BlockClass>;
 
 impl BlockDevice {
     pub fn register<T: Driver>(driver: T) -> Self {
-        registry::register(Bound { driver, medium: Medium::new() }, |_| {})
+        registry::register(Bound { driver, medium: Medium::new() }, |device: &Self| {
+            let _ = device.driver().medium().device.set(device.id());
+        })
     }
 
-    /// Waits until there is a medium, or the device is removed.
-    pub async fn inserted(&self) {
-        poll_fn(|cx| {
-            let mut state = self.driver().medium().state.lock();
-            if state.info.is_some() || self.is_removed() {
-                return Poll::Ready(());
-            }
-            state.wait(cx.waker());
-            Poll::Pending
-        })
-        .await
+    /// The medium that is there now.
+    pub fn media(&self) -> Option<MediaInfo> {
+        self.driver().medium().state.lock().info
     }
 
     /// `NoMedia` if there is no medium, `InUse` if it is open already.
@@ -261,19 +275,6 @@ impl Session {
             return Ok(());
         }
         self.run(self.device.driver().write(lba, data)).await
-    }
-
-    /// Waits until the medium is removed.
-    pub async fn removed(&self) {
-        poll_fn(|cx| {
-            let mut state = self.medium().state.lock();
-            if state.generation != self.generation {
-                return Poll::Ready(());
-            }
-            state.wait(cx.waker());
-            Poll::Pending
-        })
-        .await
     }
 
     fn medium(&self) -> &Medium {

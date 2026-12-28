@@ -8,6 +8,7 @@
 pub mod block;
 pub mod display;
 mod error;
+mod event;
 mod grid;
 pub mod input;
 pub mod led;
@@ -21,9 +22,10 @@ pub mod touch;
 pub mod wireless;
 
 pub use error::{Error, Result};
+pub use event::Event;
 pub use grid::{Grid, Position};
 pub use mount::{Direction, Mount};
-pub use registry::{Change, Device, DeviceClass, DeviceId, Watch};
+pub use registry::{Device, DeviceClass, DeviceId, Watch};
 pub use service::{spawn, start};
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use super::{Info as WirelessInfo, Wireless};
 use crate::device::netif::Netif;
-use crate::device::{Change, DeviceId, Watch, spawn};
+use crate::device::{self, DeviceId, Watch, spawn};
 use crate::executor::timeout;
 use crate::hal;
 use crate::sync::{Mutex, OnceLock, Signal, Spinlock};
@@ -457,12 +457,13 @@ impl Wifi {
             devices: Mutex::new(Vec::new()),
         });
         let watched = subscriber.clone();
-        let watch = Wireless::watch(move |change| match change {
-            Change::Added(wireless) => attach(&watched, &wireless),
-            Change::Removed(wireless) => {
+        let watch = Wireless::watch(move |wireless, event| match event {
+            device::Event::DeviceAdded => attach(&watched, wireless),
+            device::Event::DeviceRemoved => {
                 watched.devices.lock().retain(|device| device.id() != wireless.id());
-                detach(&watched, &wireless);
+                detach(&watched, wireless);
             }
+            _ => {}
         });
         Subscription { subscriber, watch: Some(watch) }
     }

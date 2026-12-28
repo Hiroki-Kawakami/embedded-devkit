@@ -27,7 +27,7 @@ same for all kinds:
 | `register(driver)` | adds a device; boards call it |
 | `find(cond)` | the devices whose `Info` `cond` is true for, in the order of registration |
 | `first()` | the first one registered |
-| `watch(callback)` | each device there is, as `Change::Added`, then each one added or removed, until the `Watch` is dropped |
+| `watch(callback)` | the [events](#events) of the devices, until the `Watch` is dropped |
 | `remove()` | takes the device out, for drivers of devices that go away |
 | `id()` | a `DeviceId`, not given to another device after |
 | `downcast_ref::<T>()` | the driver, if it is a `T`: for what only that driver has |
@@ -36,12 +36,8 @@ Handles are clones of one entry, which holds the driver itself. Errors are
 `InvalidArgument`, `Unsupported`, `NoMemory`, `InUse`, `Removed`, `NoMedia`, and
 `Hardware` with the HAL's error.
 
-`watch` calls back with the devices there are before it returns, and then
-where a device is registered or removed, so that none is missed or heard of
-twice. The callback has to be short, and must not register, remove, find or
-watch devices, nor drop a `Watch`; once the `Watch` is dropped, it is not
-called any more. A removed device leaves the list and its driver's `run`
-stops; its handles stay, and their calls that return errors return `Removed`.
+A removed device leaves the list and its driver's `run` stops; its handles stay,
+and their calls that return errors return `Removed`.
 
 `start()` starts a thread for the drivers, on the host, too. The setting
 `device.thread` is its [stack, priority and core](../../../docs/configuration.md#threads),
@@ -50,6 +46,42 @@ registers devices, and panics if it fails. A
 driver's `run`, if it has one, runs there for as long as the device is
 registered: the device owns what the driver does in the background. `spawn`
 runs other futures there.
+
+## Events
+
+An `Event` tells that a device, or what is connected to it, came or went. All
+kinds of devices share the type:
+
+| event | of | what to do then |
+|---|---|---|
+| `DeviceAdded`, `DeviceRemoved` | all | take the device, or let go of it |
+| `MediaInserted`, `MediaRemoved` | block devices | open the medium, or drop its session |
+| `LinkUp`, `LinkDown` | network interfaces | start to communicate, or stop |
+
+```rust
+static CHANGED: Signal<()> = Signal::new();
+
+let _watch = BlockDevice::watch(|_slot, event| match event {
+    Event::MediaInserted | Event::MediaRemoved => CHANGED.signal(()),
+    _ => {}
+});
+```
+
+An event has no data: the device tells what there is now, by `media` or `is_up`
+here. Before `watch` returns, the callback hears `DeviceAdded` of each device
+there is, and of what is connected to it. After that it hears each change once
+and in order, and that what was connected went before `DeviceRemoved`.
+
+The callback runs on the thread that the event comes from, one at a time, so it
+has to be short: what takes longer is for a thread or a task that it signals. It
+can find devices, but must not register, remove or watch them, nor drop a
+`Watch`. Once the `Watch` is dropped, it is not called any more.
+
+What comes often, such as keys and samples, is no event; the kinds of devices
+that have it have a `subscribe`.
+
+A kind lists its events in `DeviceClass::CONNECTIONS`, and calls
+`registry::report` as they change.
 
 ## Mounts
 
@@ -337,19 +369,19 @@ of its own.
 ## Block devices
 
 A block device holds a medium that is read and written in blocks. The device
-stays registered while there is no medium in it, as a slot without a card.
+stays registered while there is no medium in it, as a slot without a card. The
+`kind` in its `Info` is what the device is, with a medium or without.
 
 ```rust
-let slot = BlockDevice::first().unwrap();
-slot.inserted().await;
+let slot = BlockDevice::find(|info| info.kind == Kind::SdCard).next().unwrap();
 let session = slot.open()?;
 let mut buffer = IoBuffer::new(4096)?;
 session.read(0, &mut buffer).await?;
 session.write(8, buffer.slice(..512)).await?;
-session.removed().await;
 ```
 
-`inserted` waits for a medium, and also returns if the device is removed. `open`
+`media` is the `MediaInfo` of the medium, or `None`, and `MediaInserted` and
+`MediaRemoved` tell of its changes, also if one medium replaces another. `open`
 returns `NoMedia` without one, and `InUse` while another has it open: only one
 at a time, usually a file system. The `Session` is of the medium that is there.
 Once that is taken out, its operations return `Removed`, also after the same one
@@ -369,7 +401,8 @@ A driver has `info`, `run`, `read` and `write`. `run` looks for the medium, and
 tells the `Medium` it gets when one is `inserted`, with its `MediaInfo`, and
 `removed`, which waits for the operation that runs. `read` and `write` are
 called one at a time, with what the medium has, and only between the two. If one
-finds the medium gone, it returns `Removed`, which ends the session at once.
+finds the medium gone, it returns `Removed`, which ends the session at once, and
+`run` tells the `Medium`, from which the event comes.
 
 ## Network interfaces
 
@@ -400,7 +433,9 @@ receiver hears `transmit_ready`, with `Down` while the link is down, and with
 A driver has `info`, `mac`, `transmit`, and `attach`, which is called once as
 the device is registered with the `Frames` it reports to: `deliver`, `set_up`,
 `reconnected` and `transmit_ready`, from any thread. The device forwards them
-to the receiver, so that drivers do not depend on who uses them.
+to the receiver, so that drivers do not depend on who uses them. `set_up` is
+also what `LinkUp` and `LinkDown` come from, so a driver calls it without its
+locks.
 
 ## Wireless
 

@@ -71,7 +71,7 @@ pub async fn up(id: Option<u8>) -> Result<String, String> {
 
 async fn panel() -> Result<Touch, String> {
     static ADDED: Signal<()> = Signal::new();
-    let _watch = Touch::watch(|_| ADDED.signal(()));
+    let _watch = Touch::watch(|_, _| ADDED.signal(()));
     loop {
         let left = PATIENCE.saturating_sub(Instant::now().since_boot());
         if let Some(panel) = Touch::find(on_display()).next() {

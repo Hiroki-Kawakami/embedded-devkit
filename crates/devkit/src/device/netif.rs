@@ -13,8 +13,8 @@ use core::ptr::NonNull;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::registry::{self, Cast, Entry, Task};
-use super::{Device, DeviceClass, DeviceId, Error, Result};
-use crate::sync::Spinlock;
+use super::{Device, DeviceClass, DeviceId, Error, Event, Result};
+use crate::sync::{OnceLock, Spinlock};
 use crate::time::Duration;
 
 /// What a frame is.
@@ -129,6 +129,7 @@ pub trait Driver: Any + Send + Sync {
 pub struct Frames(Arc<Shared>);
 
 struct Shared {
+    device: OnceLock<DeviceId>,
     receiver: Spinlock<Option<Arc<dyn Receiver>>>,
     /// Calls of the receiver under way.
     calls: AtomicUsize,
@@ -142,9 +143,25 @@ impl Frames {
         self.call(|receiver| receiver.receive(frame)).unwrap_or(false)
     }
 
+    /// Not from an interrupt, nor with a lock that the callback of a `watch`
+    /// may take.
     pub fn set_up(&self, up: bool) {
-        if self.0.up.swap(up, Ordering::AcqRel) != up {
+        if self.change_link(up) {
+            self.report();
+        }
+    }
+
+    fn change_link(&self, up: bool) -> bool {
+        let is_changed = self.0.up.swap(up, Ordering::AcqRel) != up;
+        if is_changed {
             self.call(|receiver| receiver.link_changed(up));
+        }
+        is_changed
+    }
+
+    fn report(&self) {
+        if let Some(&device) = self.0.device.get() {
+            registry::report(device, |tell| tell(0, self.0.up.load(Ordering::Acquire)));
         }
     }
 
@@ -185,6 +202,8 @@ impl DeviceClass for NetifClass {
     type Dyn = Interface<dyn Driver>;
     type Info = Info;
 
+    const CONNECTIONS: &'static [(Event, Event)] = &[(Event::LinkUp, Event::LinkDown)];
+
     fn info(interface: &Self::Dyn) -> &Info {
         interface.driver.info()
     }
@@ -196,7 +215,7 @@ impl DeviceClass for NetifClass {
     fn removed(interface: &Self::Dyn) {
         let frames = &interface.frames;
         frames.0.removed.store(true, Ordering::Release);
-        frames.set_up(false);
+        frames.change_link(false);
         frames.call(|receiver| receiver.removed());
     }
 }
@@ -223,15 +242,20 @@ pub struct Session {
 impl Netif {
     pub fn register<T: Driver>(driver: T) -> Self {
         let frames = Frames(Arc::new(Shared {
+            device: OnceLock::new(),
             receiver: Spinlock::new(None),
             calls: AtomicUsize::new(0),
             up: AtomicBool::new(false),
             removed: AtomicBool::new(false),
         }));
-        registry::register(Interface { frames, driver }, |netif: &Self| {
+        let netif = registry::register(Interface { frames, driver }, |netif: &Self| {
             let interface = netif.driver();
+            let _ = interface.frames.0.device.set(netif.id());
             interface.driver.attach(interface.frames.clone());
-        })
+        });
+        // The link may have come up before the device was in the list.
+        netif.driver().frames.report();
+        netif
     }
 
     /// The one that `id` names.

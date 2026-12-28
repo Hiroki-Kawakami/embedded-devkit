@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex as StdMutex, MutexGuard, Once};
-use std::task::{Context, Waker};
 
 use devkit::IoBuffer;
 use devkit::device::block::BlockDevice;
@@ -368,6 +367,16 @@ impl Bench {
         let host = FakeHost::new(fake);
         Self { device: register(SdCard::new(SharedHost::new(host.clone()), CONFIG)), host }
     }
+
+    /// Waits until there is a medium, or none.
+    fn wait(&self, inserted: bool) {
+        let changed = Arc::new(Signal::new());
+        let signal = changed.clone();
+        let _watch = BlockDevice::watch(move |_, _| signal.signal(()));
+        while self.device.media().is_some() != inserted {
+            changed.wait();
+        }
+    }
 }
 
 impl Drop for Bench {
@@ -379,17 +388,17 @@ impl Drop for Bench {
 #[test]
 fn a_card_is_found_and_missed_by_asking() {
     let bench = Bench::new(Fake { present: false, ..Fake::new() }, BlockDevice::register);
-    assert!(pin!(bench.device.inserted()).poll(&mut Context::from_waker(Waker::noop())).is_pending());
+    assert_eq!(bench.device.media(), None);
     bench.host.fake().present = true;
-    block_on(bench.device.inserted());
+    bench.wait(true);
     let session = bench.device.open().unwrap();
     let mut out = buffer(BLOCK);
     block_on(session.read(0, &mut out)).unwrap();
     bench.host.fake().present = false;
-    block_on(session.removed());
+    bench.wait(false);
 
     bench.host.fake().present = true;
-    block_on(bench.device.inserted());
+    bench.wait(true);
     let session = bench.device.open().unwrap();
     bench.host.fake().present = false;
     assert_eq!(block_on(session.read(0, &mut out)), Err(Error::Removed));
@@ -399,12 +408,12 @@ fn a_card_is_found_and_missed_by_asking() {
 #[test]
 fn another_card_in_place_of_one_is_a_new_medium() {
     let bench = Bench::new(Fake::new(), BlockDevice::register);
-    block_on(bench.device.inserted());
+    bench.wait(true);
     let session = bench.device.open().unwrap();
     *bench.host.fake() = Fake::new();
     let mut out = buffer(BLOCK);
     assert_eq!(block_on(session.read(0, &mut out)), Err(Error::Removed));
-    block_on(bench.device.inserted());
+    bench.wait(true);
     assert_eq!(block_on(session.read(0, &mut out)), Err(Error::Removed));
     let next = bench.device.open().unwrap();
     block_on(next.read(0, &mut out)).unwrap();
@@ -444,8 +453,8 @@ fn a_detection_pin_tells_of_the_card() {
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(bench.host.fake().log.is_empty());
     pin.set(false);
-    block_on(bench.device.inserted());
-    let session = bench.device.open().unwrap();
+    bench.wait(true);
+    let _session = bench.device.open().unwrap();
     pin.set(true);
-    block_on(session.removed());
+    bench.wait(false);
 }

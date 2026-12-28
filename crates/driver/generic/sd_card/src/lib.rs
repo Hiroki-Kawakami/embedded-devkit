@@ -16,7 +16,7 @@ use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::Poll;
 
-use devkit::device::block::{Driver, Info, Medium};
+use devkit::device::block::{Driver, Info, Kind, Medium};
 use devkit::device::{self, Error};
 use devkit::executor::sleep;
 use devkit::hal;
@@ -90,7 +90,7 @@ pub struct SdCard<H, D = NoDetect> {
 impl<H: Host> SdCard<H> {
     /// `config` has the most width and frequency to use.
     pub fn new(host: Arc<SharedHost<H>>, config: Config) -> Self {
-        let info = Info { removable: true };
+        let info = Info { kind: Kind::SdCard, removable: true };
         Self { host, config, detect: NoDetect, info, card: Mutex::new(None), lost: Signal::new() }
     }
 

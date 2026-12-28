@@ -15,7 +15,7 @@ use core::pin::Pin;
 
 use super::display::Size;
 use super::registry::{self, Cast, Entry, Task};
-use super::{Change, Device, DeviceClass, DeviceId, Error, Result, Watch};
+use super::{Device, DeviceClass, DeviceId, Error, Event, Result, Watch};
 use crate::sync::{Mutex, Spinlock};
 use crate::time::Instant;
 
@@ -263,12 +263,13 @@ impl Touch {
             devices: Mutex::new(Vec::new()),
         });
         let watched = subscriber.clone();
-        let watch = Self::watch(move |change| match change {
-            Change::Added(touch) => attach(&watched, &touch),
-            Change::Removed(touch) => {
+        let watch = Self::watch(move |touch, event| match event {
+            Event::DeviceAdded => attach(&watched, touch),
+            Event::DeviceRemoved => {
                 watched.devices.lock().retain(|device| device.id() != touch.id());
-                detach(&watched, &touch);
+                detach(&watched, touch);
             }
+            _ => {}
         });
         Subscription { subscriber, watch: Some(watch) }
     }

@@ -20,7 +20,7 @@ use core::task::Poll;
 
 pub use crate::__gestures as gestures;
 use crate::device::registry::{self, Cast, Entry, Task};
-use crate::device::{Change, Device, DeviceClass, DeviceId, Error, Grid, Position, Result, Watch};
+use crate::device::{self, Device, DeviceClass, DeviceId, Error, Grid, Position, Result, Watch};
 use crate::sync::Mutex;
 use crate::time::Instant;
 pub use events::Events;
@@ -272,16 +272,17 @@ impl Input {
             devices: Mutex::new(Vec::new()),
         });
         let watched = subscriber.clone();
-        let watch = Self::watch(move |change| match change {
-            Change::Added(input) => {
-                if attach(&watched, &input) {
+        let watch = Self::watch(move |input, event| match event {
+            device::Event::DeviceAdded => {
+                if attach(&watched, input) {
                     input.driver().configure();
                 }
             }
-            Change::Removed(input) => {
+            device::Event::DeviceRemoved => {
                 watched.devices.lock().retain(|device| device.id() != input.id());
                 input.driver().events().detach(&watched);
             }
+            _ => {}
         });
         Subscription { subscriber, watch: Some(watch) }
     }

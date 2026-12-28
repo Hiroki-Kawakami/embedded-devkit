@@ -13,7 +13,7 @@ use core::future::Future;
 use core::pin::Pin;
 
 use super::registry::{self, Cast, Entry, Task};
-use super::{Change, Device, DeviceClass, DeviceId, Error, Mount, Result, Watch};
+use super::{Device, DeviceClass, DeviceId, Error, Event, Mount, Result, Watch};
 use crate::sync::{Mutex, Signal};
 use crate::time::{Duration, Instant};
 
@@ -340,12 +340,13 @@ impl Sensor {
             devices: Mutex::new(Vec::new()),
         });
         let watched = subscriber.clone();
-        let watch = Self::watch(move |change| match change {
-            Change::Added(sensor) => attach(&watched, &sensor),
-            Change::Removed(sensor) => {
+        let watch = Self::watch(move |sensor, event| match event {
+            Event::DeviceAdded => attach(&watched, sensor),
+            Event::DeviceRemoved => {
                 watched.devices.lock().retain(|device| device.id() != sensor.id());
-                detach(&watched, &sensor);
+                detach(&watched, sensor);
             }
+            _ => {}
         });
         Subscription { subscriber, watch: Some(watch) }
     }
