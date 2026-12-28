@@ -250,6 +250,11 @@ impl Session {
         &self.device
     }
 
+    /// Whether the medium was removed, also if it is back.
+    pub fn is_removed(&self) -> bool {
+        !self.medium().is(self.generation)
+    }
+
     /// Reads blocks from `lba` on into all of `out`. `InvalidArgument` if that
     /// is not whole blocks of the medium, or starts at no multiple of
     /// `IoBuffer::ALIGN`. After another error, `out` may have changed.

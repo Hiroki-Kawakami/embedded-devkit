@@ -120,6 +120,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 | [`devkit_boot`](crates/boot/README.md) | the part of bootloaders that is the same for all SoCs |
 | [`devkit_nvs`](crates/nvs/README.md) | keys and values kept in a partition of the flash |
 | [`devkit_net`](crates/net/README.md) | an IPv4 network stack over the network interfaces of the devices, with sockets, DHCP and DNS |
+| [`devkit_fs`](crates/fs/README.md) | files on file systems that are mounted, with FAT and exFAT on block devices, to read |
 | [`devkit_gfx`](crates/gfx/README.md) | 2D rendering into memory: shapes, text and images |
 | [`devkit_compression`](crates/compression/README.md) | streaming decompressors: DEFLATE and LZW |
 | [`devkit_image`](crates/image/README.md) | pictures decoded, resized, recolored and encoded a row at a time |

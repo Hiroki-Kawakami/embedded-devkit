@@ -140,8 +140,10 @@ fn a_medium_is_open_once_until_it_is_removed() {
     assert_eq!(bench.device.open().err(), Some(Error::InUse));
     drop(session);
     let session = bench.device.open().unwrap();
+    assert!(!session.is_removed());
 
     bench.step(Step::Remove);
+    assert!(session.is_removed());
     assert_eq!(bench.device.media(), None);
     assert_eq!(bench.device.open().err(), Some(Error::NoMedia));
     bench.step(Step::Insert(MEDIA));

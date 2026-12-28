@@ -385,8 +385,8 @@ session.write(8, buffer.slice(..512)).await?;
 returns `NoMedia` without one, and `InUse` while another has it open: only one
 at a time, usually a file system. The `Session` is of the medium that is there.
 Once that is taken out, its operations return `Removed`, also after the same one
-is back, since it may have been changed elsewhere; `open` opens the next one,
-even if the old session is still there.
+is back, since it may have been changed elsewhere, and `is_removed` is true;
+`open` opens the next one, even if the old session is still there.
 
 `info` of the session has the size of the blocks, how many there are and whether
 the medium is read-only, when `write` is `Unsupported`. `read` and `write` take
