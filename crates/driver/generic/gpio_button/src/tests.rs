@@ -67,7 +67,7 @@ fn subscribe(page: u16) -> (Subscription, Log) {
 
 fn started() {
     static START: Once = Once::new();
-    START.call_once(|| device::start(device::Config::default()).unwrap());
+    START.call_once(|| device::start().unwrap());
 }
 
 /// A press of 100 ms and one of 5 ms, which is a bounce.

@@ -51,7 +51,9 @@ Of `Cyw43` itself, through `downcast_ref`:
 
 ## Thread
 
-A thread of priority 20 owns the bus. It sends ioctls, one at a time, and
+A thread owns the bus. The setting `cyw43.thread` is its
+[stack, priority and core](../../../../docs/configuration.md#threads), by default
+8192 bytes and priority 20. It sends ioctls, one at a time, and
 frames as the chip gives credit for them, and otherwise waits for the
 interrupt, then reads every packet that the status after each transaction
 tells of: answers to the ioctl, events, and frames, which go up copied into

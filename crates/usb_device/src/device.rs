@@ -22,7 +22,7 @@ use crate::descriptors::{
     DESC_CONFIG, DESC_DEVICE, DESC_DEVICE_QUALIFIER, DESC_OTHER_SPEED_CONFIG, DESC_STRING, Descriptors,
     EP0_MAX_PACKET, EndpointInfo, has_alternate,
 };
-use crate::{Config, DeviceController, DeviceInfo, Function, Setup, Speed};
+use crate::{DeviceController, DeviceInfo, Function, Setup, Speed};
 
 const MIN_CONTROL_BYTES: usize = 1024;
 /// Long enough for the host to see the device gone, so that it enumerates
@@ -87,7 +87,7 @@ impl<C: DeviceController> Device<C> {
     }
 
     /// Starts the thread that runs the device, and connects it.
-    pub fn start(self, config: &Config) -> Result<Running, thread::SpawnError> {
+    pub fn start(self) -> Result<Running, thread::SpawnError> {
         let control_bytes = self.descriptors.largest().max(MIN_CONTROL_BYTES);
         let shared = Arc::new(Shared {
             configuration: AtomicU8::new(0),
@@ -107,9 +107,7 @@ impl<C: DeviceController> Device<C> {
         };
         let thread = thread::Builder::new()
             .name("usb")
-            .priority(config.priority)
-            .stack_size(config.stack_size)
-            .core(config.core)
+            .config(devkit_config::usb_device::THREAD)
             .spawn(move || executor::block_on(state.run()))?;
         Ok(Running { shared, thread })
     }

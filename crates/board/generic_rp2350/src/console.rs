@@ -50,6 +50,6 @@ pub(crate) fn start() {
         let mut device = crate::usb::device().expect("the console's USB controller is in use");
         crate::usb::add_console(&mut device).unwrap();
         // It runs for good.
-        let _ = device.start(&usb_device::Config::default()).unwrap();
+        let _ = device.start().unwrap();
     }
 }

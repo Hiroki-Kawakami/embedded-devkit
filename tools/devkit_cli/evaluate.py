@@ -4,9 +4,15 @@
 from dataclasses import dataclass
 
 from . import nickel
-from .error import Error
+from .error import Error, check_keys
 
 MAX_ROUNDS = 20
+# What a setting of a thread has, besides its core.
+THREAD = {
+    "stack_size": {"kind": "int", "range": [1024, 1048576]},
+    "priority": {"kind": "int", "range": [0, 31]},
+}
+ANY_CORE = "any"
 
 
 @dataclass
@@ -76,8 +82,23 @@ def evaluate(index, work, root, target, kind="targets", program=None):
     return evaluation
 
 
+def check_thread(where, value):
+    if type(value) is not dict:
+        raise Error(f"config `{where}` is `{value}`; expected a record of stack_size, priority and core")
+    keys = {*THREAD, "core"}
+    check_keys(f"config `{where}`", value, keys, keys)
+    for key, option in THREAD.items():
+        check_value(f"{where}.{key}", option, value[key])
+    core = value["core"]
+    if core != ANY_CORE and (type(core) is not int or core < 0):
+        raise Error(f'config `{where}.core` is `{core}`; expected the number of a core or "{ANY_CORE}"')
+
+
 def check_value(where, option, value):
     kind = option["kind"]
+    if kind == "thread":
+        check_thread(where, value)
+        return
     if kind == "bool":
         ok = type(value) is bool
         expected = "true or false"

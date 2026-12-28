@@ -97,7 +97,7 @@ mod tests {
 
     fn started() {
         static START: Once = Once::new();
-        START.call_once(|| device::start(device::Config::default()).unwrap());
+        START.call_once(|| device::start().unwrap());
     }
 
     fn check(register: impl Fn(Pin, bool) -> Led) {

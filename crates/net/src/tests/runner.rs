@@ -105,7 +105,9 @@ impl netif::Receiver for Nobody {
 #[test]
 fn a_device_is_listed_enabled_leased_disabled_and_removed() {
     in_task(|| {
-        devkit::device::start(devkit::device::Config::default()).unwrap();
+        devkit::device::start().unwrap();
+        let named = |hostname: &str| Config { hostname: Some(hostname.into()), ..Config::default() };
+        crate::configure(named("first"));
         let netif = Netif::register(FakeNetif { frames: OnceLock::new(), out: Mutex::new(VecDeque::new()) });
         let (peer, stop) = peer_for(netif.clone());
 
@@ -114,9 +116,7 @@ fn a_device_is_listed_enabled_leased_disabled_and_removed() {
         assert_eq!(sta.device_id(), Ok(Some(netif.id())));
         assert_eq!(sta.ipv4_mode(), Ok(Ipv4Mode::Dhcp));
         assert!(!sta.is_enabled() && !netif.is_open());
-        assert_eq!(TcpStream::connect(SocketAddr::V4(SocketAddrV4::new(IP_B, 7))).err(), Some(Error::NotStarted));
-        crate::start(Config::default()).unwrap();
-        assert_eq!(crate::start(Config::default()), Err(Error::AlreadyStarted));
+        assert_eq!(TcpStream::connect(SocketAddr::V4(SocketAddrV4::new(IP_B, 7))).err(), Some(Error::NoRoute));
 
         let other = netif.open(Arc::new(Nobody)).unwrap();
         assert_eq!(sta.enable(), Err(Error::InUse));
@@ -165,9 +165,13 @@ fn a_device_is_listed_enabled_leased_disabled_and_removed() {
         assert!(eventually(Duration::from_secs(1), || seen.lock().unwrap().iter().any(|m| m.kind == RELEASE)));
         let other = netif.open(Arc::new(Nobody)).unwrap();
         drop(other);
+        let before = seen.lock().unwrap().len();
+        assert!(seen.lock().unwrap().iter().all(|m| m.hostname == b"first"));
 
+        crate::configure(named("second"));
         sta.enable().unwrap();
         assert_eq!(sta.wait_ipv4_timeout(Duration::from_secs(3)).map(|c| c.address), Ok(LEASED));
+        assert!(seen.lock().unwrap()[before..].iter().all(|m| m.hostname == b"second"));
         netif.remove();
         assert!(eventually(Duration::from_secs(1), || crate::interfaces().is_empty()));
         assert_eq!(sta.enable(), Err(Error::Removed));

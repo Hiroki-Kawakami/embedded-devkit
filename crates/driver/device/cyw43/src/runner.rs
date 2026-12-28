@@ -31,8 +31,6 @@ use crate::bus::{FUNC_BUS, Gspi, REG_BUS_INTERRUPT};
 use crate::chip::{self, IRQ_COMMAND_ERROR, IRQ_DATA_ERROR, IRQ_DATA_UNAVAILABLE, IRQ_F1_OVERFLOW};
 use crate::wire::{self, Bss};
 
-const PRIORITY: u32 = 20;
-const STACK_SIZE: usize = 8192;
 const TX_QUEUE: usize = 8;
 const PACKET_MAX: usize = 2048;
 const IOCTL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -194,8 +192,7 @@ where
 {
     thread::Builder::new()
         .name("cyw43")
-        .priority(PRIORITY)
-        .stack_size(STACK_SIZE)
+        .config(devkit_config::cyw43::THREAD)
         .spawn(move || {
             let mut runner = Runner {
                 bus,

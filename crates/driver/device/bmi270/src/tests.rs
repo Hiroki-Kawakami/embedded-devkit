@@ -107,7 +107,7 @@ fn rates_and_ranges_reach_what_is_asked_for() {
 #[test]
 fn it_loads_once_measures_and_rests() {
     static START: Once = Once::new();
-    START.call_once(|| devkit::device::start(devkit::device::Config::default()).unwrap());
+    START.call_once(|| devkit::device::start().unwrap());
     let (driver, state) = chip(ID);
     let sensor = Sensor::register(driver.unwrap()).unwrap();
     let sample = |state: &StdMutex<Chip>| {

@@ -4,6 +4,7 @@
  */
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::future::{Future, pending, poll_fn};
@@ -29,7 +30,7 @@ use crate::{Error, Result};
 const RX_QUEUE: usize = 64;
 const TX_RETRY: Duration = Duration::from_millis(1);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Config {
     /// Receive buffer of a UDP socket that sets none of its own.
     pub udp_rx_buffer: usize,
@@ -38,7 +39,7 @@ pub struct Config {
     /// Where socket buffers are allocated unless a socket says otherwise.
     pub caps: Caps,
     /// Sent to DHCP servers.
-    pub hostname: Option<&'static str>,
+    pub hostname: Option<String>,
 }
 
 impl Default for Config {
@@ -156,8 +157,7 @@ impl Inner {
 
 /// A stack with its links, shared by the tasks that use it.
 pub(crate) struct Net {
-    config: OnceLock<Config>,
-    started: AtomicBool,
+    config: Mutex<Config>,
     spawner: OnceLock<Spawner>,
     inner: Mutex<Inner>,
     kick: &'static Signal<()>,
@@ -172,17 +172,19 @@ pub(crate) struct Net {
 
 static GLOBAL: LazyLock<Net> = LazyLock::new(Net::new);
 
-/// The stack, started or not. The first call starts following the network
-/// interfaces of `devkit::device`.
+/// The stack, whether its thread runs or not. The first call starts following
+/// the network interfaces of `devkit::device`.
 pub(crate) fn registry() -> &'static Net {
     let net = &*GLOBAL;
     net.devices.get_or_init(|| Netif::watch(move |change| net.device_changed(change)));
     net
 }
 
+/// The stack, with its thread running.
 pub(crate) fn global() -> Result<&'static Net> {
     let net = registry();
-    if net.started.load(Ordering::Acquire) { Ok(net) } else { Err(Error::NotStarted) }
+    net.spawner()?;
+    Ok(net)
 }
 
 pub(crate) fn now() -> Instant {
@@ -283,9 +285,6 @@ struct Sink {
 
 impl RxSink for Sink {
     fn deliver(&self, frame: Frame) -> bool {
-        if !self.net.started.load(Ordering::Acquire) {
-            return false;
-        }
         let queued = self.net.rx.try_send((self.id, frame)).is_ok();
         if !queued {
             self.events.overflow.fetch_add(1, Ordering::Relaxed);
@@ -337,8 +336,7 @@ impl Net {
             link_waiting,
         };
         Self {
-            config: OnceLock::new(),
-            started: AtomicBool::new(false),
+            config: Mutex::new(Config::default()),
             spawner: OnceLock::new(),
             inner: Mutex::new(inner),
             kick,
@@ -352,12 +350,12 @@ impl Net {
         }
     }
 
-    /// A stack that sockets can use without `start`, driven by the caller.
+    /// A stack without a thread, driven by the caller.
     #[cfg(test)]
     pub fn with_config(config: Config) -> Self {
         crate::harness::heap();
         let net = Self::new();
-        let _ = net.config.set(config);
+        net.configure(config);
         net
     }
 
@@ -366,8 +364,12 @@ impl Net {
         let _ = self.spawner.set(spawner);
     }
 
-    pub fn config(&self) -> Config {
-        self.config.get().copied().unwrap_or_default()
+    pub fn configure(&self, config: Config) {
+        *self.config.lock() = config;
+    }
+
+    pub fn config(&self) -> MutexGuard<'_, Config> {
+        self.config.lock()
     }
 
     pub fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -461,23 +463,20 @@ impl Net {
         next
     }
 
-    pub fn start(&'static self, config: Config) -> Result<()> {
-        self.config.set(config).map_err(|_| Error::AlreadyStarted)?;
-        let spawner = Builder::new()
-            .name("net")
-            .stack_size(devkit_config::net::STACK_SIZE as usize)
-            .spawn_local_executor(move |local| {
-                local.spawn_local(run(self));
-            })
-            .map_err(|_| Error::NoMemory)?;
-        let _ = self.spawner.set(spawner);
-        self.started.store(true, Ordering::Release);
-        Ok(())
-    }
-
-    /// The stack's own executor; `None` until started.
-    pub fn spawner(&self) -> Option<&Spawner> {
-        self.spawner.get()
+    /// That of the stack's thread, which the first call starts.
+    pub fn spawner(&'static self) -> Result<&'static Spawner> {
+        self.spawner.get_or_try_init(|| {
+            Builder::new()
+                .name("net")
+                .config(devkit_config::net::THREAD)
+                .spawn_local_executor(move |local| {
+                    local.spawn_local(run(self));
+                })
+                .map_err(|error| {
+                    devkit::error!("net: the thread did not start: {error:?}");
+                    Error::NoMemory
+                })
+        })
     }
 
     /// Takes in what the links reported.

@@ -11,27 +11,11 @@ use crate::thread::{self, SpawnError};
 
 static SPAWNER: OnceLock<Spawner> = OnceLock::new();
 
-/// Of the thread that runs the drivers, and the callbacks of subscriptions.
-#[derive(Clone, Copy, Debug)]
-pub struct Config {
-    pub priority: u32,
-    pub stack_size: usize,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self { priority: 5, stack_size: devkit_config::device::STACK_SIZE as usize }
-    }
-}
-
-/// Starts the thread that runs the drivers. Boards call it once, before they
-/// register devices.
-pub fn start(config: Config) -> Result<(), SpawnError> {
-    let spawner = thread::Builder::new()
-        .name("device")
-        .priority(config.priority)
-        .stack_size(config.stack_size)
-        .spawn_local_executor(|_| {})?;
+/// Starts the thread that runs the drivers, and the callbacks of
+/// subscriptions. Called once, before devices are registered.
+pub fn start() -> Result<(), SpawnError> {
+    let spawner =
+        thread::Builder::new().name("device").config(devkit_config::device::THREAD).spawn_local_executor(|_| {})?;
     assert!(SPAWNER.set(spawner).is_ok(), "the device thread was started twice");
     Ok(())
 }

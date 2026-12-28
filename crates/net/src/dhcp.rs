@@ -3,6 +3,7 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
 use core::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
@@ -285,7 +286,7 @@ struct Client {
     iface: IfaceId,
     mac: Mac,
     socket: UdpSocket,
-    hostname: Option<&'static str>,
+    hostname: Option<String>,
     /// When the current exchange began, for `secs`.
     started: Cell<Instant>,
     /// Address and server of the lease in use.
@@ -324,7 +325,7 @@ impl Client {
             flags: BROADCAST_FLAG,
             chaddr: self.mac,
             kind,
-            hostname: self.hostname.map_or(Vec::new(), |h| h.as_bytes().to_vec()),
+            hostname: self.hostname.as_ref().map_or(Vec::new(), |h| h.as_bytes().to_vec()),
             max_size: Some(MAX_MESSAGE),
             ..Message::default()
         }
@@ -624,7 +625,7 @@ pub(crate) async fn run(net: &'static Net, iface: IfaceId, control: alloc::sync:
         control.stop.wait_async().await;
         return;
     };
-    let hostname = net.config().hostname;
+    let hostname = net.config().hostname.clone();
     let client =
         Client { net, iface, mac, socket, hostname, started: Cell::new(Instant::now()), bound: Cell::new(None) };
     let stop = match first(control.stop.wait_async(), client.serve(&control)).await {

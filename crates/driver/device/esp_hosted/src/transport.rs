@@ -35,8 +35,6 @@ const CONTROL_BUF_NUM: usize = 4;
 const CONTROL_TOKENS: u32 = 2;
 const RX_STREAM_MAX: usize = 32 * 1024;
 const RX_BUF_NUM: usize = 4;
-const PRIORITY: u32 = 20;
-const STACK_SIZE: usize = 8192;
 /// The coprocessor raises no interrupt when it frees receive buffers, so the
 /// sender polls for them.
 const TOKEN_POLL: Duration = Duration::from_micros(300);
@@ -214,8 +212,7 @@ impl<H: Host, P: OutputPin> Transport<H, P> {
         let this = self.clone();
         thread::Builder::new()
             .name(name)
-            .priority(PRIORITY)
-            .stack_size(STACK_SIZE)
+            .config(devkit_config::esp_hosted::THREAD)
             .spawn(move || f(this))
             .map(|_| ())
             .map_err(|_| no_memory())

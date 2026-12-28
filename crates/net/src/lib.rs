@@ -35,7 +35,7 @@ mod wire;
 
 pub use addr::ToSocketAddrs;
 pub use error::{Error, Result};
-pub use iface::{Interface, add_link, interfaces, start};
+pub use iface::{Interface, add_link, configure, interfaces};
 pub use link::{Frame, Link, LinkInfo, LinkRx, Medium, TxError};
 pub use net::{Config, Ipv4Mode};
 pub use stack::{IfaceId, IfaceStats, Ipv4Config, Stack};

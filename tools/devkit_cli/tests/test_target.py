@@ -235,6 +235,19 @@ class Programs(unittest.TestCase):
         self.assertRegex(lines, r"pub mod ram \{[^}]*BOOT: Range<usize> = 0x80800..0x80c00;")
         self.assertRegex(lines, r"pub mod programs \{\s+pub mod app \{\s+pub const MAIN_STACK_SIZE: u32 = 1024;")
 
+    def test_the_code_knows_the_threads(self):
+        def config(core):
+            thread = {"stack_size": 4096, "priority": 5, "core": core}
+            evaluation = SimpleNamespace(crates={"x": {"options": {"x": {"thread": {"kind": "thread"}}}}},
+                                         config={"x": {"thread": thread}})
+            return generate.devkit_config(evaluation, ["x"], target(max_cores=2, cores=2))
+
+        value = r"THREAD: crate::Thread = crate::Thread \{ stack_size: 4096, priority: 5, core: %s \};"
+        self.assertRegex(config("any"), value % "None")
+        self.assertRegex(config(1), value % r"Some\(1\)")
+        with self.assertRaisesRegex(Error, "config `x.thread.core` is `2`; expected a core of the target, from 0 to 1"):
+            config(2)
+
 
 if __name__ == "__main__":
     unittest.main()

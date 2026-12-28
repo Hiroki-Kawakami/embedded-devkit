@@ -145,6 +145,25 @@ is that field, not the library. Such a namespace is declared with the full path,
 refers to itself. `default` and `priority` are keywords of Nickel, and cannot
 name arguments or bindings.
 
+### Threads
+
+A crate that starts a thread of its own declares it as a setting, with the
+defaults:
+
+```nickel
+options.net.thread = devkit.thread { stack_size = 8192, priority = 5 },
+```
+
+| field | |
+|---|---|
+| `stack_size` | in bytes, from 1024 to 1048576 |
+| `priority` | from 0 to 31; higher ones run first |
+| `core` | the only core to run on, or `"any"`, the default |
+
+Others set only what differs, as `config.net.thread.priority = 8`. The functions
+that start threads for the application, such as those that decode an image, take
+the same as arguments instead.
+
 ## The target
 
 The fields of the target are those that the CLI uses. The SoC, its board and the
@@ -355,9 +374,11 @@ gets:
 | `devkit_config::<namespace>::<SETTING>` | each setting of the build: `devkit_config::soc::XOSC_HZ` |
 | `devkit_config::target` | `ARCH`, `SOC`, `BOARD`, `BOOT_MODE`, `CORES`; `FLASH`, `XIP` and `RAM`, which are address ranges; `memory`, with the range of each memory under its name: `target::memory::SRAM`; `layout`, with those of `layout`: `target::layout::flash::PARTITION_TABLE`, `target::layout::ram::BOOTLOADER`; `partition_kinds`, with the kinds of [types of the project's own](partitions.md#in-code); and `programs::app`, with `MAIN_STACK_SIZE` and `INTERRUPT_STACK_SIZE` |
 
-Settings are `bool`, `u32` or `&str`. Tests on the host have no target, so no
-values of the target in `devkit_config::target`. Settings in the namespace
-`target` are there too, and cannot have the name of one of those values.
+Settings are `bool`, `u32`, `&str` or, for a [thread](#threads),
+`devkit_config::Thread`, which `thread::Builder::config` takes. Tests on the host
+have no target, so no values of the target in `devkit_config::target`. Settings
+in the namespace `target` are there too, and cannot have the name of one of those
+values.
 
 ## Generated files
 

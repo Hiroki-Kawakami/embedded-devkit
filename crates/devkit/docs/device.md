@@ -42,9 +42,10 @@ watch devices, nor drop a `Watch`; once the `Watch` is dropped, it is not
 called any more. A removed device leaves the list and its driver's `run`
 stops; its handles stay, and their calls that return errors return `Removed`.
 
-`start(Config)` starts a thread for the drivers, with priority 5 and the stack
-of the setting `device.stack_size`, 4096 bytes by default; on the host, too. `devkit::entry!` calls it with the defaults
-before the board registers devices, and panics if it fails. A
+`start()` starts a thread for the drivers, on the host, too. The setting
+`device.thread` is its [stack, priority and core](../../../docs/configuration.md#threads),
+by default 4096 bytes and priority 5. `devkit::entry!` calls it before the board
+registers devices, and panics if it fails. A
 driver's `run`, if it has one, runs there for as long as the device is
 registered: the device owns what the driver does in the background. `spawn`
 runs other futures there.

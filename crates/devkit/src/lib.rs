@@ -51,7 +51,7 @@ macro_rules! entry {
             ::board::init_early();
             ::soc::init();
             $crate::platform::start();
-            if let Err(error) = $crate::device::start($crate::device::Config::default()) {
+            if let Err(error) = $crate::device::start() {
                 panic!("the device thread did not start: {error:?}");
             }
             $crate::executor::block_on(::board::init());

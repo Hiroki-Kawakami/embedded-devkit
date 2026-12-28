@@ -20,7 +20,7 @@ use devkit::device::wireless::wifi::{StationConfig, Wifi};
 use devkit::executor::{block_on, sleep, timeout};
 use devkit::time::{Duration, Instant};
 use devkit::{error, info};
-use devkit_net::{Config, Interface, TcpListener, TcpStream, UdpSocket, dns};
+use devkit_net::{Interface, TcpListener, TcpStream, UdpSocket, dns};
 
 devkit::entry!(main);
 
@@ -43,10 +43,6 @@ async fn run() {
         error!("built without WIFI_SSID");
         return;
     };
-    if let Err(e) = devkit_net::start(Config::default()) {
-        error!("start: {e}");
-        return;
-    }
     let Some(wifi) = Wifi::first() else {
         error!("no Wi-Fi");
         return;

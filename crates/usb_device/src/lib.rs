@@ -51,20 +51,6 @@ impl Default for DeviceInfo {
     }
 }
 
-/// Of the thread that runs the device.
-#[derive(Clone, Copy, Debug)]
-pub struct Config {
-    pub priority: u32,
-    pub stack_size: usize,
-    pub core: Option<u32>,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self { priority: 6, stack_size: devkit_config::usb_device::STACK_SIZE as usize, core: None }
-    }
-}
-
 pub type Task = Pin<Box<dyn Future<Output = ()>>>;
 
 /// A part of the device with interfaces of its own. Everything but `describe`

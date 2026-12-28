@@ -28,7 +28,9 @@ Of `EspHosted` itself, through `downcast_ref`:
 
 ## Link
 
-Two threads of priority 20 run the link. One sends what is queued, control
+Two threads run the link. The setting `esp_hosted.thread` is the
+[stack, priority and core](../../../../docs/configuration.md#threads) of each, by
+default 8192 bytes and priority 20. One sends what is queued, control
 packets (RPCs and the link's own events) first, each lane with buffers of its
 own in internal memory: 4 for control and 8 for data. It sends only while the
 coprocessor has buffers to receive them, which it polls for every 300 µs, and

@@ -44,7 +44,6 @@ const BEACON_LOSS: Duration = Duration::from_secs(10);
 const WATCH: Duration = Duration::from_secs(1);
 const QUEUE: usize = 16;
 const REQUESTS: usize = 4;
-const THREAD_STACK: usize = devkit_config::ieee80211::STACK_SIZE as usize;
 const TRANSMISSIONS: u8 = 8;
 const TRIES_AT_RATE: u8 = 2;
 const TRIES_LOWER: u8 = 2;
@@ -566,7 +565,8 @@ impl<M: Mac> Inner<M> {
                 let (Some(queue_rx), Some(requests_rx)) = (self.queue_rx.lock().take(), self.requests_rx.lock().take()) else {
                     return Err(wifi::Error::Hardware(devkit::hal::Error::Unsupported));
                 };
-                let spawned = thread::Builder::new().name("wifi").stack_size(THREAD_STACK).spawn_local_executor(|_| {});
+                let builder = thread::Builder::new().name("wifi").config(devkit_config::ieee80211::THREAD);
+                let spawned = builder.spawn_local_executor(|_| {});
                 let Ok(worker) = spawned else {
                     devkit::error!("wifi: no memory for the thread");
                     return Err(wifi::Error::Hardware(devkit::hal::Error::Unsupported));

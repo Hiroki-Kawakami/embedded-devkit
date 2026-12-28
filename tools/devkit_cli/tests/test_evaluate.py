@@ -176,6 +176,32 @@ class Evaluate(unittest.TestCase):
             with mock.patch.object(Crate, "file", property(lambda c: Path(dir) / c.name / "devkit.ncl")):
                 return devkit_cli.evaluate.evaluate(Index(crates), Path(dir), root, "t", program=program)
 
+    def thread(self, setting, target=""):
+        driver = DRIVER.replace("rustc.cfg", f"options.d.thread = devkit.thread {setting}, rustc.cfg")
+        return self.from_files({**FILES, "driver_d": driver, "app": app(f't = {{ board = "b", {target} }}')})
+
+    def test_a_thread_is_set_field_by_field(self):
+        setting = "{ stack_size = 4096, priority = 5 }"
+        default = {"stack_size": 4096, "priority": 5, "core": "any"}
+        self.assertEqual(self.thread(setting).config["d"]["thread"], default)
+        found = self.thread(setting, "config.d.thread = { priority = 8, core = 1 }").config["d"]["thread"]
+        self.assertEqual(found, {**default, "priority": 8, "core": 1})
+        self.assertEqual(self.thread("{ stack_size = 4096, priority = 5, core = 0 }").config["d"]["thread"]["core"], 0)
+
+    def test_a_thread_has_what_it_needs(self):
+        setting = "{ stack_size = 4096, priority = 5 }"
+        for target, error in [
+            ("config.d.thread.stack_size = 100", "config `d.thread.stack_size` is `100`"),
+            ("config.d.thread.priority = 32", "config `d.thread.priority` is `32`"),
+            ("config.d.thread.core = -1", "config `d.thread.core` is `-1`"),
+            ("config.d.thread.name = 1", "config `d.thread`: unknown key `name`"),
+            ("config.d.thread = 4096", "config `d.thread` is `4096`"),
+        ]:
+            with self.subTest(target), self.assertRaisesRegex(Error, error):
+                self.thread(setting, target)
+        with self.assertRaisesRegex(Error, "config `d.thread`: missing key `priority`"):
+            self.thread("{ stack_size = 4096 }")
+
     def partitions(self, main, project="", target=""):
         files = {**FILES, "main": f'fun devkit => devkit.app {{ name = "main", {main} }}',
                  "devkit.project": f'fun devkit => devkit.project {{ programs.app.crate = "main", {project} '

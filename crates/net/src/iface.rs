@@ -17,9 +17,9 @@ use crate::stack::{IfaceId, IfaceStats, Ipv4Config, SocketId};
 use crate::tcp_socket::{blocking, blocking_timeout};
 use crate::{Error, Result};
 
-/// Starts the stack's task, once.
-pub fn start(config: Config) -> Result<()> {
-    net::registry().start(config)
+/// At any time, for the sockets and DHCP clients that start after it.
+pub fn configure(config: Config) {
+    net::registry().configure(config);
 }
 
 /// Adds an interface that is not a device. It starts disabled, in
@@ -80,7 +80,7 @@ impl Interface {
     /// Opens the network interface, which no one else can then: `InUse`
     /// while something else has it.
     pub fn enable(&self) -> Result<()> {
-        net::registry().enable(self.id)
+        net::global()?.enable(self.id)
     }
 
     /// Returns once the interface is closed, after a DHCP lease, if any, was

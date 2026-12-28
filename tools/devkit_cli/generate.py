@@ -4,12 +4,23 @@ import json
 import re
 
 from .error import Error
+from .evaluate import ANY_CORE
 from .partitions import custom_kinds
 from .target import APP, PARTITION_TABLE, section_group
 
 # What the kernel needs besides the interrupt stacks of the other cores, and
 # some for the application.
 MIN_HEAP = 0x1000
+
+THREAD = """/// A setting of a thread.
+#[derive(Clone, Copy, Debug)]
+pub struct Thread {
+    pub stack_size: usize,
+    pub priority: u32,
+    /// The only one to run on, or `None` for any.
+    pub core: Option<u32>,
+}
+"""
 
 
 def program_memory(resolved, program):
@@ -103,6 +114,10 @@ def constant(name, value):
         return f"pub const {name}: bool = {'true' if value else 'false'};"
     if type(value) is int:
         return f"pub const {name}: u32 = {value};"
+    if type(value) is dict:
+        core = "None" if value["core"] == ANY_CORE else f"Some({value['core']})"
+        return (f"pub const {name}: crate::Thread = crate::Thread {{ stack_size: {value['stack_size']}, "
+                f"priority: {value['priority']}, core: {core} }};")
     # A JSON string is a valid Rust string literal for these values.
     return f"pub const {name}: &str = {json.dumps(str(value))};"
 
@@ -181,6 +196,15 @@ def target_module(resolved, settings):
     ]
 
 
+def check_cores(spaces, cores):
+    """That the threads of the settings run on cores that the target has."""
+    for space, values in spaces.items():
+        for key, value in values.items():
+            if type(value) is dict and value["core"] != ANY_CORE and value["core"] >= cores:
+                raise Error(f"config `{space}.{key}.core` is `{value['core']}`; expected a core of the target, "
+                            f'from 0 to {cores - 1}, or "{ANY_CORE}"')
+
+
 def devkit_config(evaluation, crates, resolved):
     """The constants of the settings of `crates`, and of the target if there
     is one (`resolved`)."""
@@ -188,8 +212,9 @@ def devkit_config(evaluation, crates, resolved):
     for crate in crates:
         for space, options in evaluation.crates[crate]["options"].items():
             spaces.setdefault(space, {}).update({k: evaluation.config[space][k] for k in options})
-    lines = ["#![no_std]", ""]
+    lines = ["#![no_std]", "", THREAD]
     if resolved is not None:
+        check_cores(spaces, resolved.cores)
         lines += target_module(resolved, spaces.pop("target", {}))
     for space, values in sorted(spaces.items()):
         lines += [f"pub mod {space} {{", *(f"    {constant(k, v)}" for k, v in sorted(values.items())), "}", ""]

@@ -68,6 +68,13 @@ pub(crate) fn wake_locker(id: ThreadId) {
     notify(id, LOCK);
 }
 
+impl Builder {
+    /// The stack size, priority and core of a setting.
+    pub fn config(self, thread: devkit_config::Thread) -> Self {
+        self.stack_size(thread.stack_size).priority(thread.priority).core(thread.core)
+    }
+}
+
 #[derive(Clone, Copy)]
 #[cfg_attr(all(not(target_os = "none"), not(test)), allow(dead_code))]
 struct Name {

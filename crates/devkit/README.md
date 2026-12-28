@@ -28,13 +28,13 @@ the devices that applications use.
 | `#[code]` | [code placement](../../docs/code-placement.md), from [`devkit_macros`](../macros/README.md) |
 
 The setting `devkit.sched_stats` adds `thread::stats()`. Without it, nothing is
-counted. `device.stack_size` is the stack of the thread of the
-[devices](docs/device.md). On a target with an OS, such as the host of unit tests, `devkit` has a
-platform of its own instead of the kernel: its threads are those of the OS,
-without interrupts or priorities that preempt. `thread::Builder` spawns them
-with the name and priority it is given, and leaves the stack and the core to
-the OS. `devkit test <crate>` runs the tests of a crate on it for each of its
-`test_targets` without a board.
+counted. `device.thread` is the [thread](../../docs/configuration.md#threads) of
+the [devices](docs/device.md). On a target with an OS, such as the host of unit
+tests, `devkit` has a platform of its own instead of the kernel: its threads are
+those of the OS, without interrupts or priorities that preempt.
+`thread::Builder` spawns them with the name and priority it is given, and leaves
+the stack and the core to the OS. `devkit test <crate>` runs the tests of a crate
+on it for each of its `test_targets` without a board.
 
 ## Where it may be used
 
@@ -66,6 +66,7 @@ such as `soc::init()`, must not wait.
 | `stack_size` | 4096 | in bytes, of which up to 56 cannot be used |
 | `stack_caps` | `INTERNAL` | which memory the stack is in |
 | `name` | `thread` | up to 16 bytes are kept |
+| `config` | | the stack size, priority and core of a [setting](../../docs/configuration.md#threads) |
 
 Threads of the same priority take turns, every 10 ms. There can be up to 255.
 

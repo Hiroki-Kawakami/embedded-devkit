@@ -8,7 +8,6 @@ devices. How each protocol behaves is in
 [`docs/protocols.md`](docs/protocols.md).
 
 ```rust
-devkit_net::start(devkit_net::Config::default())?;
 let wifi = Wifi::first().unwrap();
 let iface = Interface::of(&wifi.station().unwrap()).unwrap();
 iface.enable()?;
@@ -22,7 +21,7 @@ stream.write_all(b"hello")?;
 
 | module | |
 |---|---|
-| `iface` | `start`, `interfaces`, `add_link` and `Interface`: enabling, the link, IPv4 mode and address, DNS servers, priority, statistics |
+| `iface` | `configure`, `interfaces`, `add_link` and `Interface`: enabling, the link, IPv4 mode and address, DNS servers, priority, statistics |
 | `dns` | `lookup`: host names to addresses |
 | `addr` | `ToSocketAddrs`, what `connect` takes |
 | `udp_socket`, `tcp_socket` | `UdpSocket`, `TcpListener`, `TcpStream` and its split halves, with their builders |
@@ -60,13 +59,18 @@ released disables the interface before it leaves the network.
 An interface of `lo` holds 127.0.0.1/8. A packet to one of the stack's own
 addresses also goes through it.
 
-## Starting
+## Configuration
 
-`start(config)` spawns the stack's thread once, with the stack of the setting
-`net.stack_size`, 8192 bytes by default. `Config` holds the default socket
-buffer sizes and heap caps, and the hostname sent to DHCP servers, one for all
-interfaces. Interfaces are listed, enabled and set up before it too; frames
-that arrive before it are dropped.
+`configure` takes a `Config`: the default socket buffer sizes and heap caps, and
+the hostname sent to DHCP servers, one for all interfaces and none by default.
+It may be called at any time. Sockets take from it what they are made with, and
+a DHCP client takes the hostname as it starts: once its interface is enabled
+and the link is up.
+
+The stack's thread starts with what needs it first: enabling an interface, a
+socket or a lookup, which fail with `NoMemory` if it cannot. The setting
+`net.thread` is its [stack, priority and core](../../docs/configuration.md#threads),
+by default 8192 bytes and priority 5.
 
 ## Sockets
 

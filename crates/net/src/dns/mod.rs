@@ -130,7 +130,7 @@ fn join(net: &'static Net, inner: &mut net::Inner, name: Name) -> Result<Slot> {
     if let Some((_, slot)) = inner.dns.pending.iter().find(|(n, _)| *n == name) {
         return Ok(slot.clone());
     }
-    let spawner = net.spawner().ok_or(Error::NotStarted)?;
+    let spawner = net.spawner()?;
     let slot: Slot = Arc::new(Watch::new(None));
     inner.dns.pending.push((name.clone(), slot.clone()));
     let done = slot.clone();

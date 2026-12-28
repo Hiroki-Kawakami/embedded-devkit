@@ -96,7 +96,7 @@ let drop = fun keys record =>
   |> std.array.fold_left (fun acc k => std.record.insert k record."%{k}" acc) {}
 in
 
-let option_kind = fun decl => if has OPTION decl then decl."%{OPTION}" else std.fail_with "an option has to be made by devkit.bool, devkit.int or devkit.choice" in
+let option_kind = fun decl => if has OPTION decl then decl."%{OPTION}" else std.fail_with "an option has to be made by devkit.bool, devkit.int, devkit.choice or devkit.thread" in
 
 let library = {
   crate = fun b => { "%{LAYER}" = "crate", body = b },
@@ -108,6 +108,10 @@ let library = {
   bool = fun s => { "%{OPTION}" = "bool", spec = s },
   int = fun s => { "%{OPTION}" = "int", spec = s },
   choice = fun vs s => { "%{OPTION}" = "choice", values = vs, spec = s },
+  thread = fun s => {
+    "%{OPTION}" = "thread",
+    spec.default = if std.record.has_field "core" s then s else std.record.insert "core" "any" s,
+  },
 
   fixed = fun value => { "%{FIXED}" = value },
   replace = fun value => { "%{REPLACE}" = value },

@@ -54,7 +54,7 @@ let mut device = board::usb::device()?;
 device.info_mut().product = String::from("Thing");
 board::usb::add_console(&mut device)?;
 device.add(MyFunction::new())?;
-let running = device.start(&usb_device::Config::default())?;
+let running = device.start()?;
 ```
 
 `usb::device()` is a [`usb_device`](../../usb_device/README.md) device on the

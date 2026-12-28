@@ -55,6 +55,6 @@ mod tests {
     /// The tests share the devices.
     pub fn start_devices() {
         static START: Once = Once::new();
-        START.call_once(|| device::start(device::Config::default()).unwrap());
+        START.call_once(|| device::start().unwrap());
     }
 }
