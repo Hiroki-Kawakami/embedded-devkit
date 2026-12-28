@@ -1,0 +1,209 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * What goes over the socket for the screen, in both directions: a line of text
+ * for each. The cockpit compiles this file too, so it depends on nothing.
+ */
+
+use std::fmt;
+use std::str::FromStr;
+
+/// From who shows the screen.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Request {
+    /// A finger, in the coordinates of the touch panel.
+    Down { id: u8, x: u32, y: u32 },
+    Move { id: u8, x: u32, y: u32 },
+    Up { id: u8 },
+    Power(bool),
+    /// Start the program of the file as it is now.
+    Load,
+    /// Whether to `Load` whenever the file changes.
+    Follow(bool),
+    /// Do not `Load` for a change until `Load` or `Hold(false)`, as the file is
+    /// about to be made and loaded.
+    Hold(bool),
+    /// How the board is held: clockwise, in degrees.
+    Turn(f32),
+    Lay(Lies),
+    Shake,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Lies {
+    #[default]
+    Upright,
+    FaceUp,
+    FaceDown,
+}
+
+/// From the simulator. At first and whenever it changes, but for `Loaded` and
+/// `Failed`.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Event {
+    /// The program has a display of this size, whose frames are in a flow of
+    /// this domain.
+    Screen { width: u32, height: u32, flow: String, domain: String },
+    /// From 0 to 100. The frames are as they are at 100.
+    Brightness(u32),
+    /// The program has set up a touch panel, or an IMU.
+    Touch(bool),
+    Imu(bool),
+    Power(bool),
+    Follow(bool),
+    /// Whether the file has another program than the one that was started.
+    Newer(bool),
+    /// The file changed, and was loaded for it.
+    Loaded,
+    Failed(String),
+}
+
+const LIES: [(Lies, &str); 3] = [(Lies::Upright, "upright"), (Lies::FaceUp, "face-up"), (Lies::FaceDown, "face-down")];
+
+fn on(is_on: bool) -> &'static str {
+    if is_on { "on" } else { "off" }
+}
+
+fn is_on(word: &str) -> Option<bool> {
+    match word {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// `text` at the first space.
+fn split(text: &str) -> (&str, &str) {
+    text.split_once(' ').unwrap_or((text, ""))
+}
+
+impl fmt::Display for Request {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Down { id, x, y } => write!(f, "down {id} {x} {y}"),
+            Self::Move { id, x, y } => write!(f, "move {id} {x} {y}"),
+            Self::Up { id } => write!(f, "up {id}"),
+            Self::Power(power) => write!(f, "power {}", on(*power)),
+            Self::Load => write!(f, "load"),
+            Self::Follow(follow) => write!(f, "follow {}", on(*follow)),
+            Self::Hold(hold) => write!(f, "hold {}", on(*hold)),
+            Self::Turn(degrees) => write!(f, "turn {degrees}"),
+            Self::Lay(lies) => write!(f, "lay {}", LIES.iter().find(|(l, _)| l == lies).map_or("", |(_, name)| name)),
+            Self::Shake => write!(f, "shake"),
+        }
+    }
+}
+
+impl FromStr for Request {
+    type Err = String;
+
+    fn from_str(line: &str) -> Result<Self, String> {
+        let parse = || {
+            let (name, rest) = split(line);
+            let finger = || {
+                let (id, place) = split(rest);
+                let (x, y) = split(place);
+                Some((id.parse().ok()?, x.parse().ok()?, y.parse().ok()?))
+            };
+            Some(match name {
+                "down" => finger().map(|(id, x, y)| Self::Down { id, x, y })?,
+                "move" => finger().map(|(id, x, y)| Self::Move { id, x, y })?,
+                "up" => Self::Up { id: rest.parse().ok()? },
+                "power" => Self::Power(is_on(rest)?),
+                "load" => Self::Load,
+                "follow" => Self::Follow(is_on(rest)?),
+                "hold" => Self::Hold(is_on(rest)?),
+                "turn" => Self::Turn(rest.parse().ok().filter(|degrees: &f32| degrees.is_finite())?),
+                "lay" => Self::Lay(LIES.iter().find(|(_, name)| *name == rest)?.0),
+                "shake" => Self::Shake,
+                _ => return None,
+            })
+        };
+        parse().ok_or_else(|| format!("cannot read `{line}`"))
+    }
+}
+
+impl fmt::Display for Event {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Screen { width, height, flow, domain } => write!(f, "screen {width} {height} {flow} {domain}"),
+            Self::Brightness(brightness) => write!(f, "brightness {brightness}"),
+            Self::Touch(is_used) => write!(f, "touch {}", on(*is_used)),
+            Self::Imu(is_used) => write!(f, "imu {}", on(*is_used)),
+            Self::Power(power) => write!(f, "power {}", on(*power)),
+            Self::Follow(follow) => write!(f, "follow {}", on(*follow)),
+            Self::Newer(newer) => write!(f, "newer {}", on(*newer)),
+            Self::Loaded => write!(f, "loaded"),
+            Self::Failed(why) => write!(f, "failed {}", why.replace('\n', " ")),
+        }
+    }
+}
+
+impl FromStr for Event {
+    type Err = String;
+
+    fn from_str(line: &str) -> Result<Self, String> {
+        let parse = || {
+            let (name, rest) = split(line);
+            Some(match name {
+                "screen" => {
+                    let (width, rest) = split(rest);
+                    let (height, rest) = split(rest);
+                    let (flow, domain) = split(rest);
+                    let (width, height) = (width.parse().ok()?, height.parse().ok()?);
+                    Self::Screen { width, height, flow: flow.into(), domain: domain.into() }
+                }
+                "brightness" => Self::Brightness(rest.parse().ok()?),
+                "touch" => Self::Touch(is_on(rest)?),
+                "imu" => Self::Imu(is_on(rest)?),
+                "power" => Self::Power(is_on(rest)?),
+                "follow" => Self::Follow(is_on(rest)?),
+                "newer" => Self::Newer(is_on(rest)?),
+                "loaded" => Self::Loaded,
+                "failed" => Self::Failed(rest.into()),
+                _ => return None,
+            })
+        };
+        parse().ok_or_else(|| format!("cannot read `{line}`"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_are_read_as_they_are_written() {
+        let mut requests = vec![
+            Request::Down { id: 0, x: 1, y: 2 },
+            Request::Move { id: 9, x: 719, y: 1279 },
+            Request::Up { id: 9 },
+            Request::Load,
+            Request::Turn(-90.0),
+            Request::Shake,
+        ];
+        requests.extend(LIES.map(|(lies, _)| Request::Lay(lies)));
+        for on in [true, false] {
+            requests.extend([Request::Power(on), Request::Follow(on), Request::Hold(on)]);
+        }
+        for request in requests {
+            assert_eq!(request.to_string().parse(), Ok(request));
+        }
+        let mut events = vec![
+            Event::Screen { width: 720, height: 1280, flow: "a-b".into(), domain: "/a dir/b".into() },
+            Event::Brightness(80),
+            Event::Loaded,
+            Event::Failed("no file".into()),
+        ];
+        for on in [true, false] {
+            events.extend([Event::Touch(on), Event::Imu(on), Event::Power(on), Event::Follow(on), Event::Newer(on)]);
+        }
+        for event in events {
+            assert_eq!(event.to_string().parse(), Ok(event));
+        }
+        for line in ["", "down 1", "down 256 1 1", "turn NaN", "power", "lay down", "jump"] {
+            assert!(line.parse::<Request>().is_err(), "{line}");
+        }
+    }
+}

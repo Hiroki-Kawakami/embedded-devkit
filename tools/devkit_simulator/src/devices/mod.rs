@@ -18,6 +18,9 @@ mod display;
 #[path = "../../../../crates/driver/sim/display/src/protocol.rs"]
 pub mod display_protocol;
 mod flash;
+mod imu;
+#[path = "../../../../crates/driver/sim/imu/src/protocol.rs"]
+pub mod imu_protocol;
 mod random;
 mod touch;
 #[path = "../../../../crates/driver/sim/touch/src/protocol.rs"]
@@ -27,6 +30,7 @@ pub use blitter::Blitter;
 pub use console::{Console, Output};
 pub use display::{Display, Screen};
 pub use flash::Flash;
+pub use imu::{Imu, Lies};
 pub use random::Random;
 pub use touch::Touch;
 
@@ -36,6 +40,7 @@ pub struct Devices {
     pub flash: Arc<Flash>,
     pub display: Arc<Display>,
     pub touch: Arc<Touch>,
+    pub imu: Arc<Imu>,
     slots: Vec<Slot>,
 }
 
@@ -45,6 +50,7 @@ impl Devices {
         let flash = Arc::new(Flash::new(flash));
         let display = Arc::new(Display::default());
         let touch = Arc::new(Touch::default());
+        let imu = Arc::new(Imu::default());
         let slot = |address, interrupt, part: Arc<dyn Part>| Slot { address, interrupt, part };
         let slots = vec![
             slot(CONSOLE, Some(CONSOLE_INTERRUPT), console.clone()),
@@ -53,8 +59,9 @@ impl Devices {
             slot(BLITTER, Some(BLITTER_INTERRUPT), Arc::new(Blitter)),
             slot(display_protocol::ADDRESS, Some(display_protocol::INTERRUPT), display.clone()),
             slot(touch_protocol::ADDRESS, Some(touch_protocol::INTERRUPT), touch.clone()),
+            slot(imu_protocol::ADDRESS, None, imu.clone()),
         ];
-        Ok(Self { console, flash, display, touch, slots })
+        Ok(Self { console, flash, display, touch, imu, slots })
     }
 
     pub fn slots(&self) -> &[Slot] {

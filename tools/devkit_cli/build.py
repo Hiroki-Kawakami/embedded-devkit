@@ -465,8 +465,8 @@ def run(steps, prints, jobs, progress):
             return succeeded
 
     def execute(step):
-        if step.verb and (terminal.verbose or not err.live):
-            err.write(style(f"{step.verb:>12} {step.name}{' (host)' if step.host else ''}", "dim"))
+        if step.verb:
+            terminal.trace(style(f"{step.verb:>12} {step.name}{' (host)' if step.host else ''}", "dim"))
         # What this leaves if it is interrupted is not what the fingerprint is
         # of.
         step.stamp.unlink(missing_ok=True)

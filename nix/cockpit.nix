@@ -11,6 +11,7 @@ pkgs.rustPlatform.buildRustPackage {
       ../tools/devkit_cockpit/Cargo.lock
       ../tools/devkit_cockpit/src
       ../tools/devkit_console/protocol
+      ../tools/devkit_simulator/src/view/protocol.rs
       ../crates/devkit/src/console/protocol.rs
     ];
   };
@@ -19,7 +20,7 @@ pkgs.rustPlatform.buildRustPackage {
   cargoLock = {
     lockFile = ../tools/devkit_cockpit/Cargo.lock;
     # Of one source, which all crates of Lorius come from.
-    outputHashes."lorius-0.1.0" = "sha256-ndwSRE6lhoBzd227+9ae0c+kIi4tHw3oqEZ4L0Sv1OU=";
+    outputHashes."lorius-0.1.0" = "sha256-ZA8V1W4+bBJMto31VrJtUEOYCWSaT93AynZF8ARM0Lw=";
   };
-  buildInputs = [ pkgs.apple-sdk_26 ];
+  buildInputs = [ pkgs.apple-sdk_27 ];
 }

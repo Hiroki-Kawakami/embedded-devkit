@@ -44,6 +44,15 @@ impl Touch {
         self.panel()?.up(id)
     }
 
+    pub fn is_down(&self, id: u8) -> bool {
+        self.panel().is_ok_and(|panel| panel.state.lock().unwrap().fingers.iter().any(|finger| finger.id == id))
+    }
+
+    /// Whether the last program that started has set it up.
+    pub fn is_used(&self) -> bool {
+        self.panel().is_ok_and(|panel| panel.state.lock().unwrap().width != 0)
+    }
+
     fn panel(&self) -> Result<Arc<Panel>, String> {
         self.panel.lock().unwrap().clone().ok_or_else(|| "there is no program".into())
     }

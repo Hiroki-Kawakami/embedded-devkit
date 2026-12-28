@@ -109,6 +109,42 @@ class Said(unittest.TestCase):
             error = str(e)
         return file.read_text(), err.getvalue(), error
 
+    def test_a_listener_hears_all(self):
+        self.streams(io.StringIO)
+        listener = mock.Mock()
+        terminal.listen(listener)
+        self.addCleanup(terminal.listen, None)
+        terminal.say("Built", "ui", "green")
+        with terminal.Progress("Making", "all") as progress, progress.step("one"):
+            pass
+        self.assertEqual([call[0] for call in listener.method_calls], ["say", "progress"])
+        self.assertIn("Built", listener.say.call_args[0][0])
+        self.assertEqual(listener.progress.call_args[0][2], "one")
+
+    def test_a_screen_shows_what_is_drawn(self):
+        for drawn, lines in [("a\r\nb\r\n", ["a", "b", ""]), ("10%\r20%\r", ["20%"]), ("10%\r\x1b[2K5%", ["5%"]),
+                             ("a\r\nb\r\n\x1b[1A\x1b[2K\x1b[1A\x1b[2Kc\r\n", ["c", "", ""]),
+                             ("\x1b[?25l\x1b[31mred\x1b[0m", ["\x1b[31mred\x1b[0m"])]:
+            for step in (1, len(drawn)):
+                screen = terminal.Screen()
+                for i in range(0, len(drawn), step):
+                    screen.feed(drawn[i:i + step])
+                self.assertEqual(screen.lines, lines)
+        self.assertEqual(terminal.cut("ab\x1b[31mcd\x1b[0m", 3), "ab\x1b[31mc\x1b[0m")
+
+    def test_a_tool_is_drawn_below_the_progress(self):
+        draw = "import sys, time; print(sys.stdout.isatty()); print('10%', end='\\r'); print('20%'); " \
+               "time.sleep(0.3); sys.exit({})"
+        terminal.listen(mock.Mock())
+        self.addCleanup(terminal.listen, None)
+        for code in (0, 3):
+            _, err = self.streams(Terminal)
+            with self.assertRaises(Error) if code else contextlib.nullcontext():
+                with terminal.task("Writing", "Wrote", "the flash", shows_progress=True):
+                    process.run([sys.executable, "-c", draw.format(code)], shows_progress=True)
+            self.assertIn("\n    True\x1b[0m\x1b[K\n    20%\x1b[0m\x1b[K\x1b[J\x1b[2A", err.getvalue())
+            self.assertEqual("True\n20%\n" in err.getvalue(), code != 0)
+
     def test_a_tool_that_waits(self):
         wait = "print('MARK')\ndone.write('went on' if sys.stdin.readline() else 'given up')\n"
         self.assertEqual(self.pause(wait), ("went on", "", None))

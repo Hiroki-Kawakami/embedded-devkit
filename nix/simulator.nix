@@ -19,7 +19,10 @@ pkgs.rustPlatform.buildRustPackage ({
   };
   cargoRoot = "tools/devkit_simulator";
   buildAndTestSubdir = "tools/devkit_simulator";
-  cargoLock.lockFile = ../tools/devkit_simulator/Cargo.lock;
+  cargoLock = {
+    lockFile = ../tools/devkit_simulator/Cargo.lock;
+    outputHashes."lorius-media-interposer-0.1.0" = "sha256-ZA8V1W4+bBJMto31VrJtUEOYCWSaT93AynZF8ARM0Lw=";
+  };
 } // pkgs.lib.optionalAttrs riscvTests {
   DEVKIT_RISCV_TESTS = "${import ./riscv-tests.nix { inherit pkgs; }}";
 })

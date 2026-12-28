@@ -2,16 +2,19 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * M5Stack Tab5 in the simulator: its memories, its display and its touch panel.
+ * M5Stack Tab5 in the simulator: its memories, its display, its touch
+ * panel and its IMU.
  */
 
 #![no_std]
 
 pub use board_generic_sim::init_early;
 use devkit::device::display::{Display, Size};
+use devkit::device::sensor::Sensor;
 use devkit::device::touch::{Axis, ChipAxis, Mapping, Touch};
 use devkit::device::{self, Direction, Mount};
 use driver_sim_display::SimDisplay;
+use driver_sim_imu::SimImu;
 use driver_sim_touch::SimTouch;
 
 const SCREEN: Size = Size::new(720, 1280);
@@ -24,6 +27,14 @@ pub async fn init() {
     if let Err(error) = display_and_touch() {
         devkit::error!("display and touch: {error:?}");
     }
+    if let Err(error) = imu() {
+        devkit::error!("IMU: {error:?}");
+    }
+}
+
+fn imu() -> device::Result<()> {
+    Sensor::register(SimImu::new()?)?;
+    Ok(())
 }
 
 fn display_and_touch() -> device::Result<()> {

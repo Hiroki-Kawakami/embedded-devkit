@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import process, usb
+from . import devices, process, usb
 from .error import Error
 
 MODULE = "devkit_console"
@@ -181,6 +181,14 @@ def socket_path(target_dir):
     return socket_dir() / f"{socket_prefix(target_dir)}{os.getpid()}.sock"
 
 
+def view_path(target_dir):
+    """The socket for the screen of that simulator."""
+    path = socket_path(target_dir).with_suffix(".view")
+    # One that had the id before may have been killed.
+    path.unlink(missing_ok=True)
+    return path
+
+
 def is_alive(pid):
     try:
         os.kill(pid, 0)
@@ -212,6 +220,7 @@ def instances(target_dir):
             found[id] = path
         else:
             path.unlink(missing_ok=True)
+            path.with_suffix(".view").unlink(missing_ok=True)
     return dict(sorted(found.items()))
 
 
@@ -231,6 +240,15 @@ class Board:
 
     def connect(self):
         return connect(wait_for(self.wanted, 0))
+
+    def describe(self):
+        """What to call the board of the console, and what tells it from others,
+        (name, value)."""
+        port = choose(self.wanted) or Port(self.wanted.name or "")
+        names = devices.names_of(port.serial, port.path)
+        facts = [("Name", ", ".join(names)), ("Port", port.path), ("Serial number", port.serial)]
+        short = Path(port.path).name.removeprefix("cu.") or None
+        return names[0] if names else short, [fact for fact in facts if fact[1]]
 
     def same_port(self, flash):
         """Whether `flash` is the port of the console too."""

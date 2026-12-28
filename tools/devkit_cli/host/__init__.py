@@ -3,6 +3,7 @@
 # host.py in the directories of the crates of the SoC and of the boards, and of
 # the project. See docs/cli.md.
 import importlib.util
+import json
 import os
 import shutil
 from dataclasses import dataclass, replace
@@ -90,8 +91,9 @@ def runner(name, default=False, takes_args=False, selects_by=None):
     """Marks a function that starts a `Build` as `devkit run --runner <name>`. It
     is a generator that writes what has to be written, yields once while the
     program does not run, so that the console is connected, and starts it. With
-    `takes_args`, it gets what followed `--` as `args`, and in `scripted` whether
-    a script follows. `selects_by` is what it needs to reach the board: "path",
+    `takes_args`, it gets what followed `--` as `args`, in `scripted` whether a
+    script follows, and as `view` the socket that it makes for the screen, or
+    None. `selects_by` is what it needs to reach the board: "path",
     that of its serial port, as `port`, which nobody else has open meanwhile;
     "serial", its serial number, as `serial`, or None if it has none; or
     "debugger", the `Debugger` it is connected to, as `debugger`."""
@@ -114,12 +116,13 @@ def flasher(name, selects_by=None):
     return mark
 
 
-def resetter(name, selects_by=None):
+def resetter(name, selects_by=None, tool=None):
     """Marks a function that resets the board of a `Build` that the runner `name`
     started, whatever its program does. Without one, only the program can do it.
-    For `selects_by`, see `runner`."""
+    `tool` is what the user is told does it. For `selects_by`, see `runner`."""
     def mark(function):
         function.resetter = name
+        function.tool = tool or name
         function.selects_by = selects_by
         return function
     return mark
@@ -139,6 +142,11 @@ def check_options(name, function, flash_port, debugger):
 def marked(module, kind):
     """The functions marked with `kind`, "runner", "flasher" or "resetter"."""
     return [f for f in vars(module).values() if callable(f) and hasattr(f, kind)]
+
+
+def made_file(dir, work):
+    """Where to keep what the images in `dir` are, for `last_build`."""
+    return work / dir.name / "images.json"
 
 
 class Host:
@@ -288,6 +296,19 @@ class Host:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content.data)
         self.find("write_release")(build)
+        made = {"programs": {name: str(path) for name, path in build.programs.items()},
+                "contents": [[c.name, c.offset, c.room, c.programs] for c in build.contents]}
+        made_file(build.dir, build.work).write_text(json.dumps(made))
+
+    def last_build(self, resolved, dir, work):
+        """What `make_images` made last there."""
+        try:
+            made = json.loads(made_file(dir, work).read_text())
+            contents = tuple(Content(name, offset, (dir / f"{name}.bin").read_bytes(), room, tuple(programs))
+                             for name, offset, room, programs in made["contents"])
+        except FileNotFoundError:
+            raise Error("there is no build of the target; make one with `devkit build`")
+        return Build(resolved, {name: Path(path) for name, path in made["programs"].items()}, contents, dir, work)
 
     def selection(self, function, build, connection, port, debugger):
         """The argument of `function` for the board. `debugger` is the one to
@@ -311,6 +332,15 @@ class Host:
         function = self.flashers[name]
         self.lend(function, build, connection, debugger)
 
+    def start(self, name, build, connection, debugger):
+        """Starts `build` with the runner `name`, for viewers that are connected
+        already."""
+        def launch(build, **selection):
+            for _ in self.runners[name](build, **selection):
+                pass
+        launch.selects_by = self.runners[name].selects_by
+        self.lend(launch, build, connection, debugger)
+
     def lend(self, function, build, connection, debugger):
         connection.lend(lambda port: function(build, **self.selection(function, build, connection, port, debugger)),
                         function.selects_by == "path")
@@ -327,7 +357,9 @@ class Host:
         function = self.runners[name]
         if args and not function.takes_args:
             raise Error(f"runner `{name}` takes no arguments")
-        options = {"args": args, "scripted": isinstance(viewer, monitor.Script)} if function.takes_args else {}
+        options = {}
+        if function.takes_args:
+            options = {"args": args, "scripted": isinstance(viewer, monitor.Script), "view": viewer.view}
 
         def launch(port):
             return function(build, **self.selection(function, build, connection, port, debugger), **options)

@@ -5,6 +5,7 @@
  * The session for other processes, through a hub. See docs/simulator.md.
  */
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -19,6 +20,8 @@ pub struct Remote {
     session: Arc<Session>,
     /// That of the script that runs.
     script: Mutex<Option<Operator>>,
+    /// Told without waiting for a command that runs.
+    scripted: AtomicBool,
     start: Mutex<Start>,
     changed: Condvar,
 }
@@ -32,7 +35,13 @@ enum Start {
 
 impl Remote {
     pub fn new(session: Arc<Session>) -> Self {
-        Self { session, script: Mutex::default(), start: Mutex::new(Start::Waiting), changed: Condvar::new() }
+        Self {
+            session,
+            script: Mutex::default(),
+            scripted: AtomicBool::new(false),
+            start: Mutex::new(Start::Waiting),
+            changed: Condvar::new(),
+        }
     }
 
     /// Waits until a client wants the program to start, or the session is over.
@@ -47,6 +56,11 @@ impl Remote {
     pub fn set_started(&self) {
         *self.start.lock().unwrap() = Start::Done;
         self.changed.notify_all();
+    }
+
+    /// Whether a client runs a script.
+    pub fn is_scripted(&self) -> bool {
+        self.scripted.load(Ordering::Relaxed)
     }
 
     fn want_start(&self) -> MutexGuard<'_, Start> {
@@ -73,18 +87,17 @@ impl Machine for Remote {
 
     /// A program that hangs would not end the command before it.
     fn execute_meanwhile(&self, call: &Call) -> Option<Result<Answer, String>> {
-        (call.name == "reset").then(|| {
-            self.session.reset();
-            Ok(Answer::default())
-        })
+        (call.name == "reset").then(|| self.session.execute_reset().map(|()| Answer::default()))
     }
 
     fn begin_script(&self) {
+        self.scripted.store(true, Ordering::Relaxed);
         *self.script.lock().unwrap() = Some(Operator::new(&self.session));
     }
 
     fn end_script(&self) {
         *self.script.lock().unwrap() = None;
+        self.scripted.store(false, Ordering::Relaxed);
     }
 
     fn begin_flash(&self, _: bool) -> Result<(), String> {

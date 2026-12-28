@@ -106,7 +106,7 @@ saves nothing.
 ## Options
 
 The runner passes on what follows `--`, and sets `--flash`, `--socket` and
-`--attached`, and `--skip-idle` for a script.
+`--attached`, `--view` for a window, and `--skip-idle` for a script.
 
 | option | |
 |---|---|
@@ -114,6 +114,7 @@ The runner passes on what follows `--`, and sets `--flash`, `--socket` and
 | `--script PATH` | carries out the [commands](#commands) in this file, and stops; implies `--skip-idle` |
 | `--socket PATH` | makes a Unix socket there, over which it [shares the program](#sharing-the-program) |
 | `--attached` | starts the program once a client of the socket asks for it, prints nothing, and stops once the last client is gone |
+| `--view PATH` | makes a Unix socket there for a [window](cockpit.md#the-board-in-the-simulator), and loads the file again whenever it is another one; only with `--attached` and on macOS |
 | `--timeout SECONDS` | stops after this time, with exit status 124 |
 | `--skip-idle` | skips the time in which [nothing happens](#skipping-idle-time) |
 | `--gdb PORT` | halts at the first instruction, and waits for [GDB](#gdb) at this TCP port |
@@ -250,6 +251,7 @@ machine, across resets and other files, on a thread of its own.
 |---|---|
 | `load(file)` | ends the program and starts that of the file; if the file cannot be read, the program goes on |
 | `reset()` | starts the program again as it was loaded, also one that is over |
+| `turn_off()`, `turn_on()` | ends the program as if the power was gone, and starts it again; commands fail in between |
 | `quit()` | ends the session |
 | `state()`, `wait(timeout)` | whether the program runs, or how it ended |
 | `execute(line)` | carries out a [command](#commands), and writes the file after a `>` |
@@ -286,6 +288,16 @@ registers. A board has those that it registers drivers for:
 |---|---|
 | a display of one layer, in RGB565 or BGR888, at 60 frames a second | [`driver_sim_display`](../crates/driver/sim/display/README.md) |
 | a touch panel of up to 10 fingers | [`driver_sim_touch`](../crates/driver/sim/touch/README.md) |
+| an IMU, for acceleration and angular rate | [`driver_sim_imu`](../crates/driver/sim/imu/README.md) |
+
+### The screen in a window
+
+The socket of `--view` is for one [window](cockpit.md) of the same version. Over it
+go touches, the power, how the board is turned, and what there is to know of the
+devices, in lines of text, which `src/view/protocol.rs` has. The pictures go
+through [Lorius](https://github.com/Hiroki-Kawakami/Lorius)'s `lorius-media-interposer`
+as a flow, whose name is in one of the lines. While a script runs, touches are
+errors.
 
 ## Tests
 

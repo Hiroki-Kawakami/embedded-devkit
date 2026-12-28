@@ -2,271 +2,347 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * What the window shows: what the program sends at the left, and how it is and
- * what can be done to it at the right.
+ * What the window shows: what can be done to the program at the top, one of the
+ * tools below that, and the board of a simulator at the right.
  */
 
+use std::cell::OnceCell;
 use std::rc::Rc;
 
-use devkit_console_protocol::reader::Filter;
-use lorius::kit::{Theme, badge, button, icons, split, theme};
+use devkit_console_protocol::reader::{Filter, Item, Notice};
+use lorius::gfx::Size;
+use lorius::kit::{self, divider, split, theme};
 use lorius::*;
 
-use crate::connection::{self, Connection, Resets, Update};
+use crate::bar::{Bar, Card};
+use crate::builds::{Builds, BuildsView};
+use crate::cli::{Cli, Said};
+use crate::commands::{Console, ConsoleView};
+use crate::connection::{self, Commands, Connection, Update};
+use crate::device::{Case, Device, DeviceView};
+use crate::journal::Content;
 use crate::log::{Log, LogView};
-use crate::settings::Settings;
+use crate::rail::Rail;
+use crate::settings::{Action, Settings};
+use crate::simulator::{Event, Request, Simulator};
+
+actions![Reset, Download, Run];
+
+pub fn keys() -> Keymap {
+    keymap().bind("mod-r", Run, "").bind("mod-d", Download, "").bind("mod-shift-r", Reset, "")
+}
+
+/// What the window is told about the program.
+#[derive(Default)]
+pub struct About {
+    pub title: String,
+    pub subtitle: String,
+    /// What the board is called. None for a simulator.
+    pub device: Option<String>,
+    /// What there is to say about it, each with its name.
+    pub facts: Vec<(String, String)>,
+    /// Whether the CLI resets the board, rather than a command.
+    pub asks_reset: bool,
+    pub case: Option<Case>,
+}
 
 pub struct App {
-    pub title: String,
+    pub about: Rc<About>,
     pub connection: Rc<Connection>,
+    pub cli: Rc<Cli>,
+    pub simulator: Option<Rc<Simulator>>,
     pub settings: Settings,
     /// What the log shows at first.
     pub filter: Filter,
 }
 
-pub struct AppState {
-    program: State<connection::State>,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tool {
+    Log,
+    Commands,
+    Build,
+}
+
+/// Of a window. Clones are the same one.
+#[derive(Clone)]
+pub struct Model {
+    pub about: Rc<About>,
+    pub program: State<connection::State>,
+    /// What was asked for and is not done.
+    pub job: State<Option<Action>>,
+    pub action: State<Action>,
+    pub tool: State<Tool>,
+    pub has_log_below: State<bool>,
+    pub builds: Builds,
+    pub console: Console,
+    pub device: Option<Device>,
+    /// Whether the pointer is over the state of the program, and over the card.
+    pub is_asked: State<(bool, bool)>,
     log: Log,
-    resets: Resets,
-    is_resetting: State<bool>,
-    panes: State<Vec<PaneState>>,
+    cli: Rc<Cli>,
+    commands: Commands,
+    size: State<Size>,
+    /// The tool above the log.
+    regions: State<Vec<PaneState>>,
+    /// The tools beside the device.
+    columns: State<Vec<PaneState>>,
+}
+
+impl Model {
+    pub fn has_power(&self, cx: &mut ViewCx) -> bool {
+        self.device.as_ref().is_none_or(|device| cx.read(&device.has_power))
+    }
+
+    fn is_off(&self) -> bool {
+        self.device.as_ref().is_some_and(|device| !device.has_power.get())
+    }
+
+    pub fn start(&self, action: Action) {
+        if self.job.get().is_some() || action == Action::Reset && self.is_off() {
+            return;
+        }
+        match (action, &self.device) {
+            (Action::Reset, _) => {
+                self.job.set(Some(action));
+                if self.about.asks_reset { self.cli.ask("reset") } else { self.commands.reset() }
+            }
+            (Action::Download, Some(device)) => device.send(Request::Load),
+            (Action::Download, None) => {
+                self.job.set(Some(action));
+                self.builds.clear();
+                self.cli.ask("download");
+            }
+            (Action::Run, device) => {
+                if let Some(device) = device {
+                    device.send(Request::Hold(true));
+                }
+                self.job.set(Some(action));
+                self.builds.clear();
+                self.cli.ask("run");
+            }
+        }
+    }
+
+    pub fn show(&self, tool: Tool) {
+        self.tool.set(tool);
+        if tool == Tool::Commands {
+            self.console.refresh();
+        }
+    }
+
+    fn notice(&self, text: impl Into<String>) {
+        self.log.put(Content::Notice(text.into()));
+    }
+
+    fn end_reset(&self, result: Result<(), String>) {
+        self.job.set(None);
+        if let Err(error) = result {
+            self.notice(format!("no reset: {error}"));
+        }
+    }
+
+    fn hear_program(&self, update: Update) {
+        match update {
+            Update::State(state) => {
+                if state == connection::State::Running {
+                    self.console.expect_other_commands();
+                    if self.tool.get() == Tool::Commands {
+                        self.console.refresh();
+                    }
+                }
+                self.program.set(state);
+            }
+            Update::Items(items) => self.log.change(|journal| {
+                // That the board has no power is told already, and the tool is ours
+                // while there is a job.
+                let is_told = |item: &Item| match item {
+                    Item::Notice(Notice::Ended { .. }) => self.is_off(),
+                    Item::Notice(Notice::Flashing) => self.job.get().is_some(),
+                    _ => false,
+                };
+                items.into_iter().filter(|item| !is_told(item)).for_each(|item| journal.add(item));
+            }),
+            Update::Error(error) => self.notice(error),
+            Update::Reset(result) => self.end_reset(result),
+            update => {
+                if let Some(error) = self.console.hear(update) {
+                    self.notice(error);
+                }
+            }
+        }
+    }
+
+    fn hear_cli(&self, said: Said) {
+        self.builds.hear(&said);
+        let result = match said {
+            Said::Done(_) => Ok(()),
+            Said::Failed(why) => Err(why),
+            _ => return,
+        };
+        match self.job.get() {
+            Some(Action::Reset) => self.end_reset(result),
+            Some(Action::Run | Action::Download) => {
+                self.job.set(None);
+                if let Some(device) = &self.device {
+                    device.send(if result.is_ok() { Request::Load } else { Request::Hold(false) });
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn hear_simulator(&self, event: Event) {
+        let Some(device) = &self.device else { return };
+        let was_off = self.is_off();
+        device.hear(&event);
+        match event {
+            Event::Power(false) if !was_off => self.log.put(Content::Break("Powered off".into())),
+            Event::Loaded => self.log.put(Content::Break("A new build was loaded".into())),
+            Event::Failed(why) => self.notice(why),
+            _ => {}
+        }
+    }
+
+    pub fn save(&self) {
+        let Size { width, height } = self.size.get();
+        let mut settings = Settings {
+            width,
+            height,
+            device: self.columns.get()[1].size,
+            log: self.regions.get()[1].size,
+            has_log_below: self.has_log_below.get(),
+            action: self.action.get(),
+            ..Settings::load()
+        };
+        if let Some(device) = &self.device {
+            settings.controls = device.regions.get()[1].size;
+            settings.shows_case = device.shows_case.get();
+            settings.shows_touches = device.shows_touches.get();
+        }
+        settings.save();
+    }
 }
 
 impl Component for App {
-    type State = AppState;
+    type State = Model;
 
-    fn init(&self, cx: &mut InitCx) -> AppState {
-        let (program, log) = (state(connection::State::Waiting), Log::new(cx, self.filter.clone()));
-        let is_resetting = state(false);
-        let updates = cx.inbox({
-            let (program, log, is_resetting) = (program.clone(), log.clone(), is_resetting.clone());
-            move |update| match update {
-                Update::State(state) => program.set(state),
-                Update::Items(items) => log.change(|journal| items.into_iter().for_each(|item| journal.add(item))),
-                Update::Error(error) => log.change(|journal| journal.remark(&error)),
-                Update::Reset(result) => {
-                    is_resetting.set(false);
-                    if let Err(error) = result {
-                        log.change(|journal| journal.remark(&format!("no reset: {error}")));
-                    }
-                }
+    fn init(&self, cx: &mut InitCx) -> Model {
+        // The model needs what the updates come through first.
+        let model: Rc<OnceCell<Model>> = Rc::default();
+        let heard = model.clone();
+        let updates = cx.inbox(move |update| {
+            if let Some(model) = heard.get() {
+                model.hear_program(update);
             }
         });
-        let resets = self.connection.start(move |update| updates.send(update));
-        let panes = state(vec![PaneState::new(600.0), PaneState::new(self.settings.controls)]);
-        AppState { program, log, resets, is_resetting, panes }
+        let commands = self.connection.start(move |update| updates.send(update));
+        let settings = &self.settings;
+        let new_device = |simulator: &Rc<Simulator>| Device::new(simulator.clone(), self.about.case.clone(), settings);
+        let device = self.simulator.as_ref().map(new_device);
+        let made = Model {
+            about: self.about.clone(),
+            program: state(connection::State::Waiting),
+            job: state(None),
+            action: state(settings.action),
+            tool: state(Tool::Log),
+            has_log_below: state(settings.has_log_below),
+            builds: Builds::new(),
+            console: Console::new(commands.clone()),
+            device,
+            is_asked: state((false, false)),
+            log: Log::new(cx, self.filter.clone()),
+            cli: self.cli.clone(),
+            commands,
+            size: cx.window().size,
+            regions: state(vec![PaneState::new(400.0), PaneState::new(settings.log)]),
+            columns: state(vec![PaneState::new(700.0), PaneState::new(settings.device)]),
+        };
+        let heard = made.clone();
+        let said = cx.inbox(move |said| heard.hear_cli(said));
+        self.cli.start(move |line| said.send(line));
+        if let Some(simulator) = &self.simulator {
+            let heard = made.clone();
+            let events = cx.inbox(move |event| heard.hear_simulator(event));
+            simulator.start(move |event| events.send(event));
+        }
+        let _ = model.set(made.clone());
+        made
     }
 
-    fn view(&self, s: &AppState, cx: &mut ViewCx) -> Element {
+    fn view(&self, model: &Model, cx: &mut ViewCx) -> Element {
         let theme = theme(cx);
-        let log = component(LogView { log: s.log.clone(), connection: self.connection.clone() });
-        let controls = self.controls(s, &theme, cx);
-        let (panes, last) = (s.panes.clone(), s.panes.clone());
-        split(
-            Direction::Row,
-            cx.read(&s.panes),
-            [pane(log).min(440.0), pane(controls).min(180.0).max(480.0).grow(0.0).shrink(0.0).reset_to(240.0)],
-        )
-        .on_change(move |to, _| panes.set(to.to_vec()))
-        // `run` does not return where the system ends the process.
-        .on_close_request(move |_, _| {
-            Settings { controls: last.get()[1].size }.save();
-            true
-        })
-        .text_style(theme.text)
-        .background(theme.colors.surface)
-        .foreground(theme.colors.ink)
-        .selection(theme.colors.selection())
+        let body = row([component(Rail(model.clone())), divider(), self.regions(model, cx).grow(1.0)]).grow(1.0);
+        let by_key = |action| {
+            let model = model.clone();
+            move || model.start(action)
+        };
+        let (reset, download, run) = (by_key(Action::Reset), by_key(Action::Download), by_key(Action::Run));
+        let last = model.clone();
+        let bar = component(Bar(model.clone()));
+        column([bar, divider(), body, component(Card(model.clone()))])
+            .on_action(move |_: &Reset, _| reset())
+            .on_action(move |_: &Download, _| download())
+            .on_action(move |_: &Run, _| run())
+            .opens(&model.console.is_saving, model.console.save_screenshot())
+            // `run` does not return where the system ends the process.
+            .on_close_request(move |_, _| {
+                last.save();
+                true
+            })
+            .text_style(theme.text)
+            .background(theme.colors.surface)
+            .foreground(theme.colors.ink)
+            .selection(theme.colors.selection())
     }
 }
 
 impl App {
-    fn controls(&self, s: &AppState, theme: &Theme, cx: &mut ViewCx) -> Element {
-        use connection::State::*;
-        let program = cx.read(&s.program);
-        let is_resetting = cx.read(&s.is_resetting);
-        let (mark, more) = match &program {
-            _ if is_resetting => (badge("Resetting"), ""),
-            Waiting => (badge("Waiting"), "Nothing came from a program yet."),
-            Running => (badge("Running").ok(), ""),
-            Crashed => (badge("Crashed").danger(), "It stopped with a panic or a fault."),
-            PortGone => (badge("Disconnected").warn(), "The port is gone. This goes on once it is back."),
-            Flashing => (badge("Busy").warn(), "Another tool writes the flash or resets the board."),
-            Ended(text) => (badge("Ended"), &text[..]),
-            Closed => (badge("Closed").danger(), "The connection has ended."),
+    /// All panes are always there, so that what is in them stays as it is.
+    fn regions(&self, model: &Model, cx: &mut ViewCx) -> Rc<kit::Split> {
+        let tool = cx.read(&model.tool);
+        let shown: Element = match tool {
+            Tool::Log => empty(),
+            Tool::Commands => {
+                component(ConsoleView { console: model.console.clone(), is_simulated: self.simulator.is_some() })
+            }
+            Tool::Build => component(BuildsView(model.builds.clone())),
         };
-        let (resets, resetting) = (s.resets.clone(), s.is_resetting.clone());
-        let more: Element = if more.is_empty() {
-            empty()
-        } else {
-            text(more).foreground(theme.colors.ink_secondary).selectable()
+        let has_log = tool == Tool::Log || cx.read(&model.has_log_below);
+        let below = model.has_log_below.clone();
+        let on_close = (tool != Tool::Log).then(|| Rc::new(move || below.set(false)) as Rc<dyn Fn()>);
+        let log = component(LogView { log: model.log.clone(), connection: self.connection.clone(), on_close });
+        let mut states = cx.read(&model.regions);
+        (states[0].closed, states[1].closed) = (tool == Tool::Log, !has_log);
+        let upper = pane(shown.key(tool as u8)).min(120.0).when_collapsed(empty());
+        let mut lower = pane(log).min(110.0).when_collapsed(empty());
+        if tool != Tool::Log {
+            lower = lower.grow(0.0).shrink(0.0).reset_to(Settings::default().log);
+        }
+        let changed = model.regions.clone();
+        let tools = split(Direction::Column, states, [upper, lower])
+            .on_change(move |to, _| changed.set(opened(to, &changed.get())));
+
+        let has_device = model.device.as_ref().is_some_and(|device| device.has_screen(cx));
+        let device: Element = match &model.device {
+            Some(device) => component(DeviceView(device.clone())),
+            None => empty(),
         };
-        column([
-            text(&self.title).selectable(),
-            row([mark]),
-            more,
-            button("Reset")
-                .icon(icons::REFRESH)
-                .disabled(is_resetting || matches!(program, PortGone | Flashing | Closed))
-                .on_press(move |_| {
-                    resetting.set(true);
-                    resets.start();
-                }),
-        ])
-        .gap(theme.gap)
-        .padding(theme.gap * 2.0)
+        let mut states = cx.read(&model.columns);
+        states[1].closed = !has_device;
+        let device = pane(device).min(240.0).grow(0.0).shrink(0.0).reset_to(Settings::default().device);
+        let changed = model.columns.clone();
+        split(Direction::Row, states, [pane(tools).min(420.0), device.when_collapsed(empty())])
+            .on_change(move |to, _| changed.set(opened(to, &changed.get())))
     }
+}
+
+/// The states after a drag, which closes nothing here.
+fn opened(to: &[PaneState], before: &[PaneState]) -> Vec<PaneState> {
+    if to.iter().zip(before).any(|(to, before)| to.closed != before.closed && to.closed) {
+        return before.to_vec();
+    }
+    to.iter().map(|state| PaneState { closed: false, ..*state }).collect()
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, Mutex};
-    use std::thread;
-    use std::time::Duration;
-
-    use devkit_console_protocol::call::Call;
-    use devkit_console_protocol::hub::{Hub, Machine, Socket};
-    use devkit_console_protocol::packet;
-    use devkit_console_protocol::reader::Reader;
-    use devkit_console_protocol::wire::{Answer, Event};
-    use lorius::automation::{self, TestApp};
-
-    use super::*;
-
-    #[derive(Default)]
-    struct Program(Mutex<Vec<String>>);
-
-    impl Program {
-        fn note(&self, note: String) {
-            self.0.lock().unwrap().push(note);
-        }
-    }
-
-    impl Machine for Program {
-        fn input(&self, bytes: &[u8]) -> Result<(), String> {
-            self.note(format!("input {}", String::from_utf8_lossy(bytes)));
-            Ok(())
-        }
-
-        fn execute(&self, call: &Call) -> Result<Answer, String> {
-            self.note(call.name.clone());
-            Err("it does not reset".into())
-        }
-
-        fn begin_flash(&self, _: bool) -> Result<(), String> {
-            Ok(())
-        }
-
-        fn end_flash(&self) {}
-
-        fn quit(&self) {}
-    }
-
-    struct Test {
-        app: TestApp,
-        hub: Arc<Hub>,
-        program: Arc<Program>,
-        _socket: Socket,
-    }
-
-    impl Test {
-        fn new() -> Self {
-            Self::with_filter(Filter::default())
-        }
-
-        fn with_filter(filter: Filter) -> Self {
-            static NEXT: AtomicU32 = AtomicU32::new(0);
-            let name = format!("devkit-cockpit-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-            let path = std::env::temp_dir().join(name);
-            let (hub, program) = (Hub::new("a test", false), Arc::<Program>::default());
-            let socket = hub.serve(Socket::listen(&path).unwrap(), program.clone()).unwrap();
-            let connection = Rc::new(Connection::open(&path, Reader::default(), false).unwrap());
-            let content = App { title: "app: board".into(), connection, settings: Settings::default(), filter };
-            let app = automation::open(content, 1000.0, 600.0);
-            Self { app, hub, program, _socket: socket }
-        }
-
-        fn wait_for(&mut self, what: &str) {
-            for _ in 0..500 {
-                self.app.advance(Duration::from_millis(16));
-                if self.app.outline().contains(what) {
-                    return;
-                }
-                thread::sleep(Duration::from_millis(2));
-            }
-            panic!("no {what} in\n{}", self.app.outline());
-        }
-
-        fn output(&self, text: &str) {
-            self.hub.publish(&Event::Packet { kind: packet::STDIO, content: text.into() });
-        }
-    }
-
-    #[test]
-    fn the_newest_line_is_followed() {
-        let mut test = Test::new();
-        (0..200).for_each(|i| test.output(&format!("line {i}\n")));
-        test.wait_for("text \"line 199\"");
-        assert!(!test.app.outline().contains("\"line 0\""));
-        test.app.find("button 'Follow'").click();
-        test.output("line 200\nlast\n");
-        (0..100).for_each(|i| test.output(&format!("more {i}\n")));
-        test.app.find("text-input 'Search'").click();
-        test.app.type_text("last");
-        test.wait_for("text \"last\"");
-        assert!(!test.app.outline().contains("\"line 199\""));
-    }
-
-    #[test]
-    fn the_log_starts_with_a_filter() {
-        let mut test = Test::with_filter(Filter { hides_output: true, ..Filter::default() });
-        test.output("hidden\n");
-        test.hub.publish(&Event::Raw(b"shown\n".to_vec()));
-        test.wait_for("text \"shown\"");
-        assert!(!test.app.outline().contains("hidden"));
-        test.app.find("checkbox 'Output'").click();
-        test.wait_for("text \"hidden\"");
-    }
-
-    #[test]
-    fn what_is_typed_goes_to_the_program() {
-        let mut test = Test::new();
-        test.app.find("text-input 'Standard input'").click();
-        test.app.type_text("hello");
-        test.app.key("enter");
-        test.wait_for("text \"> hello\"");
-        for _ in 0..500 {
-            if !test.program.0.lock().unwrap().is_empty() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(2));
-        }
-        assert_eq!(*test.program.0.lock().unwrap(), ["input hello\n"]);
-    }
-
-    #[test]
-    fn the_state_is_that_of_the_program() {
-        let mut test = Test::new();
-        test.wait_for("text \"Waiting\"");
-        test.hub.publish(&Event::Packet { kind: packet::STATUS, content: vec![packet::STARTING, 0] });
-        test.wait_for("text \"Running\"");
-        test.app.find("button 'Reset'").click();
-        test.wait_for("text \"no reset: it does not reset\"");
-        assert!(!test.app.outline().contains("Resetting"));
-        assert_eq!(*test.program.0.lock().unwrap(), ["reset"]);
-        test.hub.publish(&Event::Ended { status: 3, text: "it ended with 3".into() });
-        test.wait_for("text \"Ended\"");
-        test.hub.end();
-        test.wait_for("text \"Closed\"");
-        assert!(test.app.find("button 'Reset'").is("disabled"));
-    }
-
-    #[test]
-    fn the_width_of_the_controls_can_be_changed() {
-        let mut test = Test::new();
-        let before = test.app.find("button 'Reset'").frame().width;
-        test.app.find("splitter").drag(-60.0, 0.0);
-        assert_eq!(test.app.find("button 'Reset'").frame().width, before + 60.0);
-    }
-}
+mod tests;

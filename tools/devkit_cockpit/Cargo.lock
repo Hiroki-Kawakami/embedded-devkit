@@ -238,6 +238,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "getrandom"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "r-efi",
+]
+
+[[package]]
 name = "gif"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -309,17 +320,32 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "lorius"
 version = "0.1.0"
-source = "git+https://github.com/Hiroki-Kawakami/Lorius?rev=19e66c08037ff7b3747218fa08e060c19610ea28#19e66c08037ff7b3747218fa08e060c19610ea28"
+source = "git+https://github.com/Hiroki-Kawakami/Lorius?rev=3791040aa79eff1e6331bd90d39a9107f60a2853#3791040aa79eff1e6331bd90d39a9107f60a2853"
 dependencies = [
+ "lorius-audio",
  "lorius-gfx",
  "lorius-kit",
+ "lorius-media-interposer",
  "lorius-ui",
+]
+
+[[package]]
+name = "lorius-audio"
+version = "0.1.0"
+source = "git+https://github.com/Hiroki-Kawakami/Lorius?rev=3791040aa79eff1e6331bd90d39a9107f60a2853#3791040aa79eff1e6331bd90d39a9107f60a2853"
+dependencies = [
+ "lorius-media-interposer",
+ "objc2-audio-toolbox",
+ "objc2-core-audio",
+ "objc2-core-foundation",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]
 name = "lorius-gfx"
 version = "0.1.0"
-source = "git+https://github.com/Hiroki-Kawakami/Lorius?rev=19e66c08037ff7b3747218fa08e060c19610ea28#19e66c08037ff7b3747218fa08e060c19610ea28"
+source = "git+https://github.com/Hiroki-Kawakami/Lorius?rev=3791040aa79eff1e6331bd90d39a9107f60a2853#3791040aa79eff1e6331bd90d39a9107f60a2853"
 dependencies = [
  "block2",
  "objc2",
@@ -332,20 +358,34 @@ dependencies = [
 [[package]]
 name = "lorius-kit"
 version = "0.1.0"
-source = "git+https://github.com/Hiroki-Kawakami/Lorius?rev=19e66c08037ff7b3747218fa08e060c19610ea28#19e66c08037ff7b3747218fa08e060c19610ea28"
+source = "git+https://github.com/Hiroki-Kawakami/Lorius?rev=3791040aa79eff1e6331bd90d39a9107f60a2853#3791040aa79eff1e6331bd90d39a9107f60a2853"
 dependencies = [
  "lorius-gfx",
  "lorius-ui",
 ]
 
 [[package]]
+name = "lorius-media-interposer"
+version = "0.1.0"
+source = "git+https://github.com/Hiroki-Kawakami/Lorius?rev=3791040aa79eff1e6331bd90d39a9107f60a2853#3791040aa79eff1e6331bd90d39a9107f60a2853"
+dependencies = [
+ "getrandom",
+ "objc2-core-foundation",
+ "objc2-io-surface",
+ "serde",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "lorius-ui"
 version = "0.1.0"
-source = "git+https://github.com/Hiroki-Kawakami/Lorius?rev=19e66c08037ff7b3747218fa08e060c19610ea28#19e66c08037ff7b3747218fa08e060c19610ea28"
+source = "git+https://github.com/Hiroki-Kawakami/Lorius?rev=3791040aa79eff1e6331bd90d39a9107f60a2853#3791040aa79eff1e6331bd90d39a9107f60a2853"
 dependencies = [
  "block2",
  "image-webp",
  "lorius-gfx",
+ "lorius-media-interposer",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
@@ -439,6 +479,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-audio-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6948501a91121d6399b79abaa33a8aa4ea7857fe019f341b8c23ad6e81b79b08"
+dependencies = [
+ "bitflags",
+ "block2",
+ "dispatch2",
+ "libc",
+ "objc2",
+ "objc2-core-audio",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-cloud-kit"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -447,6 +504,31 @@ dependencies = [
  "bitflags",
  "objc2",
  "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-core-audio"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1eebcea8b0dbff5f7c8504f3107c68fc061a3eb44932051c8cf8a68d969c3b2"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "libc",
+ "objc2",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-core-audio-types"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a89f2ec274a0cf4a32642b2991e8b351a404d290da87bb6a9a9d8632490bd1c"
+dependencies = [
+ "bitflags",
+ "objc2",
 ]
 
 [[package]]
@@ -670,6 +752,12 @@ checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
 ]
+
+[[package]]
+name = "r-efi"
+version = "7.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "read-fonts"

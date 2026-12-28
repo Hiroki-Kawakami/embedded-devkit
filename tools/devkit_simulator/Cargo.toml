@@ -7,6 +7,9 @@ publish = false
 [dependencies]
 devkit-console-protocol = { path = "../devkit_console/protocol" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+lorius-media-interposer = { git = "https://github.com/Hiroki-Kawakami/Lorius", rev = "3791040aa79eff1e6331bd90d39a9107f60a2853" }
+
 [profile.dev]
 opt-level = 1
 

@@ -146,6 +146,6 @@ def flash_swd(build, debugger):
     rp2.flash_swd(build, chip(build), debugger)
 
 
-@resetter("swd", selects_by="debugger")
+@resetter("swd", selects_by="debugger", tool="OpenOCD")
 def reset_swd(build, debugger):
     rp2.reset_swd(chip(build), debugger)

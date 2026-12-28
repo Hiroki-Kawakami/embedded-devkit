@@ -66,7 +66,9 @@ class Build(unittest.TestCase):
                            "partition_table": Memory("flash", 0x4000, 0x1000)}, {}, {"bootloader": "bootloader"}),
             memory={"flash": Memory("flash", 0x1000, 0x10000)}, partitions=placed,
             images={"bootloader": boot}, app="app")
-        return example.make_images(resolved, programs, self.dir / profile, self.dir)
+        self.example, self.resolved = example, resolved
+        (self.dir / "work" / profile).mkdir(parents=True, exist_ok=True)
+        return example.make_images(resolved, programs, self.dir / profile, self.dir / "work")
 
     def files(self, profile="release"):
         dir = self.dir / profile
@@ -101,6 +103,14 @@ class Build(unittest.TestCase):
         self.build(self.FILES)
         self.build()
         self.assertNotIn("data/files.bin", self.files())
+
+    def test_the_last_build_is_what_was_made(self):
+        made = self.build(self.FILES)
+        last = self.example.last_build(self.resolved, self.dir / "release", self.dir / "work")
+        self.assertEqual(last.contents, made.contents)
+        self.assertEqual(last.programs, {name: Path(path) for name, path in made.programs.items()})
+        with self.assertRaisesRegex(Error, "there is no build of the target"):
+            self.example.last_build(self.resolved, self.dir / "debug", self.dir / "work")
 
     def test_profiles_are_apart(self):
         self.build(self.FILES, profile="debug")

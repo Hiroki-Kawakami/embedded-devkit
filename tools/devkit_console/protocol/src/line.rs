@@ -108,6 +108,12 @@ impl Line {
         &self.call
     }
 
+    /// The media type of the data that the command answers, if it does. Known
+    /// once there is no `question`.
+    pub fn data(&self) -> Option<&str> {
+        self.schema.as_ref().filter(|_| !self.is_about)?.data.as_deref()
+    }
+
     /// Writes the file, if there is one in the line.
     pub fn save(&self, answer: &Answer) -> Result<(), String> {
         let Some(path) = &self.file else { return Ok(()) };

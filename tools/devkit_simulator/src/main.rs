@@ -25,6 +25,8 @@ use devkit_simulator::image::Image;
 use devkit_simulator::operator::Operator;
 use devkit_simulator::remote::Remote;
 use devkit_simulator::session::{Session, State};
+#[cfg(target_os = "macos")]
+use devkit_simulator::view::View;
 
 const USAGE: &str = "\
 usage: devkit-simulator [options] <file>
@@ -34,6 +36,8 @@ usage: devkit-simulator [options] <file>
   --socket PATH      a Unix socket to make, for `devkit monitor` and others
   --attached         start the program once a client of the socket asks for it,
                      print nothing, and stop once the last client is gone
+  --view PATH        with --attached, a Unix socket to make for the screen, and
+                     load the file again as it changes; only on macOS
   --script PATH      carry out the commands in this file, and stop; implies
                      --skip-idle
   --timeout SECONDS  stop after this time, with exit status 124
@@ -49,6 +53,7 @@ struct Options {
     file: PathBuf,
     flash: Option<PathBuf>,
     socket: Option<PathBuf>,
+    view: Option<PathBuf>,
     attached: bool,
     timeout: Option<Duration>,
     skip_idle: bool,
@@ -78,6 +83,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         match arg.as_str() {
             "--flash" => options.flash = Some(value.into()),
             "--socket" => options.socket = Some(value.into()),
+            "--view" => options.view = Some(value.into()),
             "--script" => options.script = Some(value.into()),
             "--gdb" => {
                 options.gdb = Some(value.parse().map_err(|_| format!("--gdb: `{value}` is not a port"))?);
@@ -91,6 +97,9 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     }
     if options.attached && (options.socket.is_none() || options.script.is_some()) {
         return Err("--attached needs --socket, and takes no --script".into());
+    }
+    if options.view.is_some() && !(options.attached && cfg!(target_os = "macos")) {
+        return Err("--view needs --attached, and is only there on macOS".into());
     }
     options.file = file.ok_or("which file?")?.into();
     Ok(options)
@@ -145,7 +154,7 @@ fn run_attached(options: &Options, session: &Arc<Session>, remote: &Remote, hub:
                 tell(0, "the simulator ended".into());
                 break;
             }
-            State::Starting | State::Running => {}
+            State::Starting | State::Running | State::Off => {}
         }
         state = session.wait_change(&state);
     }
@@ -177,6 +186,12 @@ fn run(options: &Options) -> Result<ExitCode, String> {
             let remote = Arc::new(Remote::new(session.clone()));
             let socket = hub.serve(socket, remote.clone())?;
             if options.attached {
+                #[cfg(target_os = "macos")]
+                let _view = options
+                    .view
+                    .as_deref()
+                    .map(|path| View::serve(session.clone(), remote.clone(), &options.file, path))
+                    .transpose()?;
                 return run_attached(options, &session, &remote, hub, &file).map_err(error).map(|()| ExitCode::SUCCESS);
             }
             Some(socket)
@@ -202,7 +217,7 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     match session.wait(options.timeout) {
         State::Ended(Exit::Fault(what)) => Err(what),
         State::Ended(Exit::Status(status)) => Ok(ExitCode::from(status as u8)),
-        State::Ended(Exit::Reset | Exit::Interrupted) | State::Quit => Ok(ExitCode::SUCCESS),
+        State::Ended(Exit::Reset | Exit::Interrupted) | State::Off | State::Quit => Ok(ExitCode::SUCCESS),
         State::Starting | State::Running => Ok(time_out(&session)),
     }
 }

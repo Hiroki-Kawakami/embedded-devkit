@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import cockpit, devices, monitor, rustproject, summary, terminal, test
+from . import cockpit, console, devices, monitor, rustproject, summary, terminal, test
 from .args import arg, command, overview, parse
 from .context import Target
 from .error import Error
@@ -84,13 +84,36 @@ def choose_runner(args, target, host, functions):
     return name
 
 
-def choose_viewer(args, target, build, reset):
-    """For `run`: the window where there is one."""
-    if args.script:
-        return monitor.Script(build.elf, args.script, **shown(args))
-    if args.headless or not cockpit.is_there():
-        return monitor.Monitor(build.elf, **shown(args))
-    return cockpit.Cockpit(build.elf, target, profile(args), reset, **shown(args))
+def make_cockpit(args, target, runner, build, connection, selected, talk):
+    """The window for `build` on the board that the `connection` is to, or in the
+    simulator that `runner` starts."""
+    host, debugger, simulated = target.host, selected.debugger, target.resolved.console == "socket"
+    args.target = target.name
+
+    def run(phase):
+        phase("building")
+        # The devkit.ncl files may have changed.
+        fresh, fresh_host = named_target(args)
+        made = build_target(args, fresh, fresh_host)
+        # The simulator loads it for the window.
+        if not simulated:
+            phase("writing")
+            fresh_host.start(runner, made, connection, debugger)
+
+    def download():
+        host.start(runner, host.last_build(target.resolved, build.dir, build.work), connection, debugger)
+
+    if simulated:
+        return cockpit.Cockpit(build.elf, target, profile(args), cockpit.Actions(run), talk,
+                               facts=[("Process", os.getpid())], view=console.view_path(target.dir), case=target.case(),
+                               **shown(args))
+    actions = cockpit.Actions(run, host.reset(runner, build, connection, debugger), download)
+    device, facts = connection.describe()
+    resetter = host.resetters.get(runner)
+    facts.append(("Resets by", resetter.tool if resetter else "the command `reset`"))
+    if debugger and host.runners[runner].selects_by == "debugger":
+        facts.append(("Debugger", debugger))
+    return cockpit.Cockpit(build.elf, target, profile(args), actions, talk, device, facts, **shown(args))
 
 
 def build_target(args, target, host):
@@ -129,8 +152,19 @@ def run(args):
     selected = host.select(target, args.port, args.console_port, args.flash_port, args.debugger)
     runner = choose_runner(args, target, host, host.runners)
     connection = (host.console if needs_console else host.connection)(target, selected)
+    talk = None
+    if not (args.script or args.headless) and needs_console and cockpit.is_there():
+        talk = cockpit.Talk()
+        terminal.listen(talk)
+        talk.phase("building")
     made = build_target(args, target, host)
-    viewer = choose_viewer(args, target, made, host.reset(runner, made, connection, selected.debugger))
+    if talk:
+        talk.phase("writing")
+        viewer = make_cockpit(args, target, runner, made, connection, selected, talk)
+    elif args.script:
+        viewer = monitor.Script(made.elf, args.script, **shown(args))
+    else:
+        viewer = monitor.Monitor(made.elf, **shown(args))
     return host.run(runner, made, connection, selected.debugger, args.rest, viewer)
 
 
@@ -166,8 +200,9 @@ def open_cockpit(args):
     connection = host.console(target, selected)
     elf = target.elf(profile(args))
     build = Build(target.resolved, {target.resolved.app: elf}, (), target.image_dir / profile(args), target.dir)
-    reset = host.reset(runner, build, connection, selected.debugger)
-    viewer = cockpit.Cockpit(elf, target, profile(args), reset, **shown(args))
+    talk = cockpit.Talk()
+    terminal.listen(talk)
+    viewer = make_cockpit(args, target, runner, build, connection, selected, talk)
     if target.resolved.console != "socket":
         if args.rest:
             raise Error("only a simulator takes arguments")

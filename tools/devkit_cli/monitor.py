@@ -20,6 +20,9 @@ class Viewer:
     """Prints what the program sends. `elf` is its ELF file, and `shown` what to
     show of it, as the options of `Printer`."""
 
+    # The socket for the screen of a simulator, for a viewer that shows it.
+    view = None
+
     def __init__(self, elf, **shown):
         self.elf = elf
         self.shown = shown

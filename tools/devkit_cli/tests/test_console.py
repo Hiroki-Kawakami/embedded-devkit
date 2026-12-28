@@ -4,6 +4,7 @@
 import contextlib
 import io
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -225,25 +226,54 @@ class Viewers(unittest.TestCase):
             yield
 
         with mock.patch.object(process, "tool", lambda name, how=None: tool):
-            window = cockpit.Cockpit("elf", target, "release", None, level="warn", output=False)
+            window = cockpit.Cockpit("elf", target, "release", cockpit.Actions(None), cockpit.Talk(), "board",
+                                     [("Port", "p")], "view", level="warn", output=False)
             self.assertEqual(self.connection.run(launch, False, window), 4)
             tool.write_text("#!/bin/sh\n")
             with self.assertRaisesRegex(Error, "the cockpit did not start"):
                 self.connection.run(launch, False, window)
         self.assertEqual((self.dir / "args").read_text(),
                          f"--socket {console.socket_path(self.dir)} --elf elf --symbolizer {tool} "
-                         f"--title app (t, release) {os.getpid()} --level warn --no-output\n")
+                         f"--title app --subtitle t, release --device board --fact Port=p --view view "
+                         f"--level warn --no-output\n")
         self.assertEqual([kind for kind, _ in self.hub.requests], [START])
 
-    def test_the_window_asks_for_resets(self):
+    def test_nothing_is_left_to_tell_a_closed_window(self):
+        reading, writing = os.pipe()
+        os.close(reading)
+        talk = cockpit.Talk()
+        talk.attach(stream := os.fdopen(writing, "w"))
+        talk.say("a")
+        talk.say("b")
+        self.assertTrue(stream.closed)
+
+    def test_the_window_asks_for_what_is_to_be_done(self):
         tool = self.dir / "cockpit"
-        tool.write_text(f"#!/bin/sh\necho ready\nfor i in 1 2; do echo reset; read a; echo \"<$a>\" >> {self.dir}/said; done\n")
+        tool.write_text(f"""#!/bin/sh
+echo ready
+heard() {{ while read a; do echo "$a" >> {self.dir}/said; case "$a" in done*|failed*) break; esac; done; }}
+heard
+for ask in reset reset download run; do echo $ask; heard; done
+""")
         tool.chmod(0o700)
         target = SimpleNamespace(app_crate="app", name="t", resolved=SimpleNamespace(console="usb"))
         with mock.patch.object(process, "tool", lambda name, how=None: tool):
+            talk = cockpit.Talk()
+            talk.say("before\n")
+
+            def run(phase):
+                phase("building")
+                talk.progress(1, 2, "app")
+                raise Error("it does not build")
+
             reset = mock.Mock(side_effect=[None, Error("it is\nbusy")])
-            self.assertEqual(monitor.show(self.connection, cockpit.Cockpit("elf", target, "release", reset)), 0)
-        self.assertEqual((self.dir / "said").read_text(), "<>\n<it is busy>\n")
+            actions = cockpit.Actions(run, reset, lambda: talk.say("  a\nb\n"))
+            with contextlib.redirect_stderr(io.StringIO()):
+                window = cockpit.Cockpit("elf", target, "release", actions, talk)
+                self.assertEqual(monitor.show(self.connection, window), 0)
+        said = re.sub(r"[\d.]+$", "S", (self.dir / "said").read_text(), flags=re.M).splitlines()
+        self.assertEqual(said, ["say before", "done S", "done S", "failed it is busy", "phase writing", "say   a",
+                                "say b", "done S", "phase building", "progress 1 2 app", "failed it does not build"])
 
     def test_no_simulator(self):
         with self.assertRaisesRegex(Error, "the simulator does not run"):

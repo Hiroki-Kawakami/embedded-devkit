@@ -24,8 +24,8 @@ pkgs.stdenv.mkDerivation {
   };
   sourceRoot = ".";
 
-  nativeBuildInputs = [ pkgs.unzip ] ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.autoPatchelfHook ];
-  buildInputs = lib.optionals pkgs.stdenv.isLinux [ pkgs.libusb1 pkgs.hidapi pkgs.libftdi1 ];
+  nativeBuildInputs = [ pkgs.unzip ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.autoPatchelfHook ];
+  buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.libusb1 pkgs.hidapi pkgs.libftdi1 ];
 
   dontConfigure = true;
   dontBuild = true;
@@ -35,7 +35,7 @@ pkgs.stdenv.mkDerivation {
     runHook preInstall
     mkdir -p $out/libexec/openocd
     cp -R openocd scripts $out/libexec/openocd/
-    ${lib.optionalString pkgs.stdenv.isDarwin "cp *.dylib $out/libexec/openocd/"}
+    ${lib.optionalString pkgs.stdenv.hostPlatform.isDarwin "cp *.dylib $out/libexec/openocd/"}
     runHook postInstall
   '';
 }

@@ -21,6 +21,8 @@ pub mod pixels;
 pub mod remote;
 pub mod riscv;
 pub mod session;
+#[cfg(target_os = "macos")]
+pub mod view;
 
 // Shared with the firmware side, which uses parts the simulator does not.
 #[allow(dead_code)]

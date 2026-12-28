@@ -93,6 +93,7 @@ warnings of crates that it does not compile again. What OpenOCD and other tools
 say is shown if they fail.
 
 On a terminal, a line shows the progress, and esptool and picotool show theirs.
+With a [window](cockpit.md), it is the last lines of theirs, until they are done.
 Anywhere else, each crate has a line of its own, and there are no colors.
 `NO_COLOR` turns them off on a terminal too. `-v`, for `build`, `run`, `flash`,
 `clippy` and `test`, shows each crate and all that the tools say.
@@ -227,7 +228,7 @@ def flash_usb(build, port):
     for content in build.contents:
         ...  # build.file(content) to content.offset
 
-@resetter("usb", selects_by="path")
+@resetter("usb", selects_by="path", tool="esptool")
 def reset_usb(build, port):
     ...  # start what the flash has, whatever the program does
 ```
@@ -249,11 +250,12 @@ The images are made before a runner is called. What differs between boot modes i
 part of the function, which has `build.boot`, the parameters of the mode, rather
 than a runner of its own. A runner without a `@flasher` of the same name cannot be
 used with `flash`. One marked with `takes_args=True` gets what followed `--` as
-`args`, which is an error for the others, and `scripted`, whether a script
-follows.
+`args`, which is an error for the others, `scripted`, whether a script follows, and
+`view`, the socket for [the screen](simulator.md#options) that a window shows, or None.
 
 The [cockpit](cockpit.md#reset) resets the board with the `@resetter` of the name of
-the runner. Without one, it gives the program the `reset` command.
+the runner, and says that `tool` does it. Without one, it gives the program the
+`reset` command. Its Download and Run call the runner again.
 
 A runner, flasher or resetter is marked with what it selects the board by, and gets that:
 
@@ -298,7 +300,7 @@ these modules. For all of them, there are:
 | `image.Elf` | the entry point and segments of an ELF file |
 | `host.loading` | what `load` of a boot mode says: the programs to load into RAM, and what is still to be stored |
 | `openocd.OpenOcd` | runs OpenOCD commands, with the OpenOCD of a host tool and a `debugger`; with `paused`, some before and some after a `with` |
-| `process.run` | runs a command, and turns a failure into an error message, after what the command said; one that `shows_progress` has the terminal |
+| `process.run` | runs a command, and turns a failure into an error message, after what the command said; one that `shows_progress` has the terminal, or one of its own below the line of the task |
 | `terminal.task` | within `with`, says what is being done, and at the end how long it took |
 | `process.tool(name)` | the path of a host tool |
 

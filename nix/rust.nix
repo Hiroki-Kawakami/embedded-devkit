@@ -48,8 +48,8 @@ pkgs.stdenv.mkDerivation {
     ++ [ (fetch "rust-src" "*") ];
   sourceRoot = ".";
 
-  nativeBuildInputs = lib.optionals pkgs.stdenv.isLinux [ pkgs.autoPatchelfHook ];
-  buildInputs = lib.optionals pkgs.stdenv.isLinux [ pkgs.stdenv.cc.cc.lib pkgs.zlib ];
+  nativeBuildInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.autoPatchelfHook ];
+  buildInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.stdenv.cc.cc.lib pkgs.zlib ];
 
   dontConfigure = true;
   dontBuild = true;
@@ -61,7 +61,7 @@ pkgs.stdenv.mkDerivation {
       patchShebangs $component/install.sh
       $component/install.sh --prefix=$out --disable-ldconfig
     done
-    ${lib.optionalString pkgs.stdenv.isLinux "autoPatchelf $out"}
+    ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux "autoPatchelf $out"}
 
     export PATH=$out/bin:$PATH
     mkdir -p sysroot/src

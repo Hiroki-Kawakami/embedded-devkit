@@ -46,11 +46,11 @@ def make_images(build):
 
 
 @runner("simulator", default=True, takes_args=True)
-def run_simulator(build, args, scripted):
+def run_simulator(build, args, scripted, view):
     """The simulator waits for a client to start the program."""
     if not app(build).is_file():
         raise Error("there is no build of the target; make one with `devkit build`")
-    options = ["--skip-idle"] if scripted else []
+    options = [*(["--skip-idle"] if scripted else []), *(["--view", view] if view else [])]
     # In a group of its own, as a Ctrl-C would end it before its client.
     child = process.popen([process.tool("devkit-simulator"), "--flash", build.work / "flash.bin",
                            "--socket", console.socket_path(build.work), "--attached", *options, *args, app(build)],

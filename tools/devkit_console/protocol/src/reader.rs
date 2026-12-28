@@ -90,6 +90,19 @@ impl Filter {
     }
 }
 
+/// What a tool that had the port did to the program. The port may be closed
+/// while the program says that it starts, so anything from it tells the same.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Tool {
+    #[default]
+    None,
+    HasPort,
+    /// Nothing came from the program since then.
+    IsDone,
+    /// It was told that the program started, which may still say so.
+    Told,
+}
+
 #[derive(Default)]
 pub struct Reader {
     decoder: Decoder,
@@ -102,6 +115,7 @@ pub struct Reader {
     has_started: bool,
     /// Whether it was told what the port is.
     has_port: bool,
+    tool: Tool,
 }
 
 impl Reader {
@@ -128,10 +142,18 @@ impl Reader {
         if !matches!(event, Event::Raw(_)) {
             self.end_report(&mut items);
         }
+        if matches!(event, Event::Packet { .. } | Event::Raw(_)) && self.tool == Tool::IsDone {
+            items.push(Item::Notice(Notice::Restarted));
+            self.tool = Tool::Told;
+            self.has_started = true;
+        }
         let notice = match event {
             Event::Packet { kind, content } => {
                 if let Some(message) = self.decoder.decode(*kind, content) {
                     self.message(message, &mut items);
+                }
+                if self.tool == Tool::Told {
+                    self.tool = Tool::None;
                 }
                 None
             }
@@ -143,6 +165,11 @@ impl Reader {
             Event::Lost(count) => Some(Notice::EventsLost(*count)),
             Event::Port(port) => {
                 let is_first = !replace(&mut self.has_port, true);
+                self.tool = match (port, self.tool) {
+                    (Port::Flashing, _) if !is_first => Tool::HasPort,
+                    (Port::Open, Tool::HasPort) => Tool::IsDone,
+                    (_, tool) => tool,
+                };
                 match port {
                     Port::Open => None,
                     Port::Gone => Some(Notice::PortGone),
@@ -165,8 +192,12 @@ impl Reader {
             Message::Dropped(count) => Notice::LogsDropped(count),
             Message::Damaged => Notice::DamagedLog,
             Message::Status { is_start, matches } => {
-                if is_start && replace(&mut self.has_started, true) {
-                    items.push(Item::Notice(Notice::Restarted));
+                if is_start {
+                    let is_again = replace(&mut self.has_started, true) || self.tool == Tool::HasPort;
+                    if is_again && self.tool != Tool::Told {
+                        items.push(Item::Notice(Notice::Restarted));
+                    }
+                    self.tool = Tool::None;
                 }
                 if matches {
                     return;
@@ -282,6 +313,27 @@ mod tests {
         let [Item::Calls(_), held, Item::Notice(Notice::EventsLost(3))] = &items[..] else { panic!("{items:?}") };
         assert_eq!(*held, text(&stack[39..50]));
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_program_starts_again_once_after_a_tool() {
+        let status = |state| Event::Packet { kind: packet::STATUS, content: vec![state, 0] };
+        let (starts, runs) = (status(packet::STARTING), status(packet::RUNNING));
+        let (lent, open, gone) = (Event::Port(Port::Flashing), Event::Port(Port::Open), Event::Port(Port::Gone));
+        let raw = Event::Raw(b"rom\n".to_vec());
+        let restarts = |events: &[&Event]| {
+            let mut reader = Reader::default();
+            let again = Item::Notice(Notice::Restarted);
+            let count = |event: &&Event| reader.event(event).iter().filter(|item| **item == again).count();
+            events.iter().map(count).collect::<Vec<_>>()
+        };
+        // The port was closed while it started.
+        assert_eq!(restarts(&[&open, &runs, &lent, &gone, &open, &runs, &starts]), [0, 0, 0, 0, 0, 1, 1]);
+        assert_eq!(restarts(&[&open, &runs, &lent, &open, &raw, &starts, &starts]), [0, 0, 0, 0, 1, 0, 1]);
+        // It was open all the time.
+        assert_eq!(restarts(&[&open, &runs, &lent, &raw, &starts, &open, &runs]), [0, 0, 0, 0, 1, 0, 0]);
+        // By whoever started this.
+        assert_eq!(restarts(&[&lent, &open, &starts, &runs, &starts]), [0, 0, 0, 0, 1]);
     }
 
     #[test]

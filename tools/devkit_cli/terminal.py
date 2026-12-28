@@ -8,11 +8,15 @@ import threading
 import time
 
 STYLES = {"bold": 1, "dim": 2, "red": 31, "green": 32, "yellow": 33, "cyan": 36}
-ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+DRAWN = re.compile(ESCAPE.pattern + r"|[\r\n]|[^\x1b\r\n]+")
+CUT_ESCAPE = re.compile(r"(\x1b(\[[0-9;?]*)?)?\Z")
 BAR_WIDTH = 20
 # From how many columns on the progress has a bar of that width.
 WIDE = 100
-FALLBACK_WIDTH = 80
+FALLBACK_SIZE = (80, 24)
+SCREEN_LINES = 6
+SCREEN_INDENT = "    "
 REDRAW_SECONDS = 0.1
 
 # Whether to show what tools say while nothing is wrong, and each crate.
@@ -20,6 +24,14 @@ verbose = False
 
 _lock = threading.RLock()
 _progress = None
+# Gets what is said here too, in styles, with `say(text)`, and each step of a
+# progress, with `progress(done, total, name)`.
+_listener = None
+
+
+def listen(listener):
+    global _listener
+    _listener = listener
 
 
 class Stream:
@@ -52,6 +64,8 @@ class Stream:
             self.file.flush()
             if _progress:
                 _progress.draw()
+            if _listener:
+                _listener.say(text)
 
 
 out = Stream("stdout")
@@ -73,12 +87,108 @@ def bar(part, *names, width=BAR_WIDTH):
     return style("━" * filled, *names) + style("─" * (width - filled), "dim")
 
 
+def trace(text):
+    """Writes to `err` what the progress shows on a terminal."""
+    if verbose or not err.live:
+        err.write(text)
+    elif _listener:
+        _listener.say(text)
+
+
+def shows_tools(shows_progress=False):
+    """Whether tools have the terminal, which their output cannot be told to a
+    listener from."""
+    return verbose or shows_progress and out.live and not _listener
+
+
 def seconds(since):
     return f"{time.monotonic() - since:.1f}s"
 
 
 def say(verb, text, *names, stream=err):
     stream.write(f"  {style(verb, 'bold', *names)} {text}")
+
+
+def cut(text, width):
+    """The first `width` characters of `text`, and all of its styles."""
+    parts = []
+    end = 0
+    for escape in [*ESCAPE.finditer(text), None]:
+        shown = text[end:escape.start() if escape else None][:width]
+        width -= len(shown)
+        parts += [shown, escape.group() if escape else ""]
+        end = escape.end() if escape else end
+    return "".join(parts)
+
+
+class Screen:
+    """The lines that a tool draws on a terminal of its own, as far as tools draw
+    over what they show: whole lines."""
+
+    def __init__(self):
+        self.lines = [""]
+        self.row = 0
+        self.returned = False
+        self.rest = ""
+
+    def feed(self, text):
+        with _lock:
+            self.take(self.rest + text)
+
+    def take(self, text):
+        # The start of an escape sequence, whose end is still to come.
+        self.rest = CUT_ESCAPE.search(text).group()
+        for part in DRAWN.findall(text.removesuffix(self.rest)):
+            if part == "\n":
+                self.row += 1
+                self.lines += [""] * (self.row + 1 - len(self.lines))
+                self.returned = False
+            elif part == "\r":
+                self.returned = True
+            elif part.startswith("\x1b") and part[-1] == "A":
+                self.row = max(0, self.row - int(part[2:-1] or 1))
+            elif part.startswith("\x1b") and part[-1] == "K":
+                self.lines[self.row] = ""
+            elif not part.startswith("\x1b") or part[-1] == "m":
+                if self.returned:
+                    self.lines[self.row] = ""
+                    self.returned = False
+                self.lines[self.row] += part
+
+    def size(self):
+        """Rows and columns, as much as is shown of them."""
+        width, height = size()
+        return height, max(1, width - 1 - len(SCREEN_INDENT))
+
+    def last(self, count):
+        shown = [line for line in self.lines if plain(line).strip()]
+        return shown[-count:] if count > 0 else []
+
+
+@contextlib.contextmanager
+def screen():
+    """Shows below the progress, within `with`, what is fed to the screen. None
+    if there is no progress to be seen."""
+    progress = _progress
+    if not progress:
+        yield None
+        return
+    progress.screen = Screen()
+    try:
+        yield progress.screen
+    finally:
+        with _lock:
+            progress.clear()
+            progress.screen = None
+            progress.draw()
+
+
+def size():
+    try:
+        size = os.get_terminal_size(err.file.fileno())
+        return size.columns or FALLBACK_SIZE[0], size.lines or FALLBACK_SIZE[1]
+    except OSError:
+        return FALLBACK_SIZE
 
 
 class Progress:
@@ -94,6 +204,7 @@ class Progress:
         self.began = time.monotonic()
         self.ended = threading.Event()
         self.thread = None
+        self.screen = None
 
     def __enter__(self):
         global _progress
@@ -125,6 +236,8 @@ class Progress:
         """Names a step while it runs."""
         with _lock:
             self.names.append(name)
+            if _listener:
+                _listener.progress(self.done, self.total, name)
         try:
             yield
         finally:
@@ -147,17 +260,22 @@ class Progress:
         return line + style(names, "dim")
 
     def draw(self):
-        try:
-            width = os.get_terminal_size(err.file.fileno()).columns or FALLBACK_WIDTH
-        except OSError:
-            width = FALLBACK_WIDTH
+        width, height = size()
         # A character in the last column would make some terminals wrap.
         line = self.line(width - 1)
-        err.file.write(f"\r{line if err.styled else plain(line)}\x1b[K")
+        drawn = f"\r{line if err.styled else plain(line)}\x1b[K"
+        if self.screen:
+            below = self.screen.last(min(SCREEN_LINES, height - 2))
+            for line in below:
+                line = SCREEN_INDENT + cut(line, width - 1 - len(SCREEN_INDENT))
+                drawn += f"\n{line}\x1b[0m\x1b[K" if err.styled else f"\n{plain(line)}\x1b[K"
+            # The cursor stays in the line of the progress, for `clear`.
+            drawn += "\x1b[J" + (f"\x1b[{len(below)}A" if below else "")
+        err.file.write(drawn)
         err.file.flush()
 
     def clear(self):
-        err.file.write("\r\x1b[K")
+        err.file.write("\r\x1b[J" if self.screen else "\r\x1b[K")
 
 
 @contextlib.contextmanager
@@ -165,7 +283,7 @@ def task(doing, did, what, shows_progress=False):
     """Says that `what` is being done, and then that it was. The tools within
     `with` have the terminal if they show their own progress."""
     began = time.monotonic()
-    if err.live and not (verbose or shows_progress and out.live):
+    if err.live and not shows_tools(shows_progress):
         with Progress(doing, what):
             yield
     else:

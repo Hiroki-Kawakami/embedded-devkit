@@ -29,13 +29,19 @@ pub enum State {
     /// The program is over, or could not start: `Exit::Status` or
     /// `Exit::Fault`. It can be reset.
     Ended(Exit),
+    /// The board has no power, after `turn_off`.
+    Off,
     /// For good, after `quit`.
     Quit,
 }
 
+pub(crate) const NO_POWER: &str = "the board has no power";
+
 enum Request {
     Load(Image),
     Reset,
+    TurnOff,
+    TurnOn,
     Quit,
 }
 
@@ -101,9 +107,29 @@ impl Session {
         Ok(())
     }
 
-    /// Starts the program again, as it was loaded.
+    /// Starts the program again, as it was loaded. Nothing while the board has no
+    /// power.
     pub fn reset(&self) {
         self.request(Request::Reset);
+    }
+
+    /// `reset` as a command.
+    pub(crate) fn execute_reset(&self) -> Result<(), String> {
+        if self.state() == State::Off {
+            return Err(NO_POWER.into());
+        }
+        self.reset();
+        Ok(())
+    }
+
+    /// Ends the program, and shows nothing. `turn_on` and `load` start one again.
+    pub fn turn_off(&self) {
+        self.request(Request::TurnOff);
+    }
+
+    /// Nothing if the board has power.
+    pub fn turn_on(&self) {
+        self.request(Request::TurnOn);
     }
 
     /// Returns at once, unlike the others, which wait for the start.
@@ -175,6 +201,11 @@ impl Session {
         if shared.state == State::Quit || matches!(shared.request, Some(Request::Quit)) {
             return;
         }
+        match request {
+            Request::Reset if shared.state == State::Off => return,
+            Request::TurnOn if shared.state != State::Off => return,
+            _ => {}
+        }
         let waits = !matches!(request, Request::Quit);
         // A reset adds nothing to what already waits to be done.
         if !matches!(request, Request::Reset) || shared.request.is_none() {
@@ -193,7 +224,7 @@ impl Session {
     fn set(&self, mut shared: MutexGuard<Shared>, state: State) {
         match &state {
             State::Ended(exit) => self.debugger.end(exit.clone()),
-            State::Quit => self.debugger.end(Exit::Interrupted),
+            State::Off | State::Quit => self.debugger.end(Exit::Interrupted),
             State::Starting | State::Running => {}
         }
         shared.state = state;
@@ -213,12 +244,20 @@ impl Session {
             drop(shared);
             let machine = match request {
                 Some(Request::Quit) => return self.set(self.shared.lock().unwrap(), State::Quit),
+                Some(Request::TurnOff) => {
+                    let shared = self.shared.lock().unwrap();
+                    if shared.request.is_none() {
+                        self.devices.display.turn_off();
+                        self.set(shared, State::Off);
+                    }
+                    continue;
+                }
                 Some(Request::Load(new)) => {
                     let applied = self.devices.flash.load(new.flash.as_ref());
                     let new = image.insert(new);
                     applied.and_then(|()| self.machine(new))
                 }
-                Some(Request::Reset) | None => match &image {
+                Some(Request::Reset | Request::TurnOn) | None => match &image {
                     Some(image) => self.machine(image),
                     None => Err("there is no program".into()),
                 },
@@ -369,6 +408,27 @@ pub(crate) mod tests {
         session.load(&file(&write(SYSTEM, SYSTEM_EXIT, 3), b"")).unwrap();
         assert_eq!(session.wait(LONG), State::Ended(Exit::Status(3)));
         session.quit();
+    }
+
+    #[test]
+    fn without_power_there_is_no_program() {
+        let (session, _) = session();
+        session.load(&file(&[FOREVER], b"")).unwrap();
+        session.turn_on();
+        assert_eq!(session.state(), State::Running);
+        session.turn_off();
+        session.reset();
+        assert_eq!(session.state(), State::Off);
+        assert_eq!(session.execute("reset"), Err("the board has no power".into()));
+        assert_eq!(session.execute("wait 1"), Err("the board has no power".into()));
+        session.turn_on();
+        assert_eq!(session.state(), State::Running);
+        session.turn_off();
+        session.load(&file(&write(SYSTEM, SYSTEM_EXIT, 3), b"")).unwrap();
+        assert_eq!(session.wait(LONG), State::Ended(Exit::Status(3)));
+        session.turn_off();
+        session.quit();
+        while session.wait(LONG) != State::Quit {}
     }
 
     #[test]

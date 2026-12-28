@@ -14,7 +14,7 @@ use devkit_console_protocol::schema::{self, HELP};
 use crate::clock::Waiter;
 use crate::devices::Console;
 use crate::part::{Answer, Call, Command, Part, Value};
-use crate::session::{Session, State};
+use crate::session::{NO_POWER, Session, State};
 
 /// Times are in microseconds.
 const TAP: u64 = 80_000;
@@ -109,7 +109,7 @@ impl Operator {
                 self.call(&Call::new("up", id.to_vec()))?;
             }
             ("wait", &[Value::Unsigned(time)]) => self.wait(time.saturating_mul(1000))?,
-            ("reset", _) => session.reset(),
+            ("reset", _) => session.execute_reset()?,
             ("quit", _) => session.quit(),
             ("help", []) => return Ok(self.help()),
             ("help", [Value::Str(name)]) => {
@@ -201,6 +201,7 @@ impl Operator {
     fn waiter(&self) -> Result<Arc<Waiter>, String> {
         self.session.waiter(self.id).map_err(|state| match state {
             State::Ended(exit) => exit.to_string(),
+            State::Off => NO_POWER.into(),
             _ => "the simulator ends".into(),
         })
     }

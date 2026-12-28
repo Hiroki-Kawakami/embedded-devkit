@@ -5,7 +5,8 @@
  * The display of driver_sim_display, which shows frames from memory.
  */
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use super::display_protocol as protocol;
 use crate::bus::{Device, Line};
@@ -83,20 +84,67 @@ struct State {
 pub struct Display {
     /// That of the last machine, which goes on to show what it did.
     panel: Mutex<Option<Arc<Panel>>>,
+    changes: Arc<Changes>,
+}
+
+/// Of what the screen shows, across machines.
+#[derive(Default)]
+struct Changes {
+    count: Mutex<u64>,
+    changed: Condvar,
+}
+
+impl Changes {
+    fn tell(&self) {
+        *self.count.lock().unwrap() += 1;
+        self.changed.notify_all();
+    }
 }
 
 impl Display {
+    /// Waits until a frame starts or the screen goes off after the change
+    /// `last`, for `timeout` at most. Returns the last change there was.
+    pub fn wait_change(&self, last: u64, timeout: Duration) -> u64 {
+        let count = self.changes.count.lock().unwrap();
+        *self.changes.changed.wait_timeout_while(count, timeout, |count| *count == last).unwrap().0
+    }
+
+    /// As the program set it up, also while it is off. `None` before that.
+    pub fn size(&self) -> Option<(u32, u32)> {
+        let panel = self.panel.lock().unwrap().clone()?;
+        let state = panel.state.lock().unwrap();
+        state.next.map(|frame| (frame.width, frame.height))
+    }
+
+    pub fn brightness(&self) -> u32 {
+        self.panel.lock().unwrap().as_ref().map_or(0, |panel| panel.state.lock().unwrap().brightness)
+    }
+
+    /// Turns the screen off, as the board has no power any more.
+    pub fn turn_off(&self) {
+        self.panel.lock().unwrap().take();
+        self.changes.tell();
+    }
+
     /// `None` while it is off. No frame starts meanwhile, so that a program that
     /// draws only in buffers that are not shown does not change it.
     pub fn screen(&self) -> Option<Screen> {
         let panel = self.panel.lock().unwrap().clone();
         panel?.screen()
     }
+
+    /// The pixels of the `screen` as words of ARGB8888, with its width and height.
+    pub fn picture(&self) -> Option<(u32, u32, Vec<u32>)> {
+        let panel = self.panel.lock().unwrap().clone()?;
+        let state = panel.state.lock().unwrap();
+        let frame = state.shown?;
+        Some((frame.width, frame.height, panel.words(&frame)?))
+    }
 }
 
 impl Part for Display {
     fn start(&self, board: Board) -> Result<Arc<dyn Device>, String> {
-        let panel = Arc::new(Panel::new(board));
+        let panel = Arc::new(Panel::new(board, self.changes.clone()));
         *self.panel.lock().unwrap() = Some(panel.clone());
         Ok(panel)
     }
@@ -130,17 +178,25 @@ struct Panel {
     line: Box<dyn Line>,
     state: Mutex<State>,
     waiter: Waiter,
+    changes: Arc<Changes>,
 }
 
 impl Panel {
-    fn new(board: Board) -> Self {
+    fn new(board: Board, changes: Arc<Changes>) -> Self {
         let Board { memory, clock, line } = board;
-        Self { waiter: Waiter::new(clock.clone()), memory, clock, line, state: Mutex::default() }
+        Self { waiter: Waiter::new(clock.clone()), memory, clock, line, state: Mutex::default(), changes }
     }
 
     fn screen(&self) -> Option<Screen> {
         let state = self.state.lock().unwrap();
         let frame = state.shown?;
+        let words = self.words(&frame)?;
+        let mut pixels = vec![0; words.len() * 3];
+        Format::Rgb888.encode(&words, &mut pixels);
+        Some(Screen { width: frame.width, height: frame.height, brightness: state.brightness, pixels })
+    }
+
+    fn words(&self, frame: &Frame) -> Option<Vec<u32>> {
         let mut words = Vec::with_capacity(frame.width as usize * frame.height as usize);
         for y in 0..frame.height {
             let (start, len) = frame.row(y)?;
@@ -148,9 +204,7 @@ impl Panel {
             self.memory.read(start, &mut row)?;
             frame.format.decode(&row, false, &mut words);
         }
-        let mut pixels = vec![0; words.len() * 3];
-        Format::Rgb888.encode(&words, &mut pixels);
-        Some(Screen { width: frame.width, height: frame.height, brightness: state.brightness, pixels })
+        Some(words)
     }
 
     fn start_frame(&self, state: &mut State, now: u64) {
@@ -160,6 +214,7 @@ impl Panel {
         let due = state.due + protocol::FRAME_MICROSECONDS;
         state.due = if due > now { due } else { now + protocol::FRAME_MICROSECONDS };
         self.line.set(true);
+        self.changes.tell();
     }
 
     fn set_buffer(&self, state: &mut State, buffer: u32) -> Option<()> {
@@ -195,6 +250,7 @@ impl Device for Panel {
             CONTROL if value == 0 => {
                 state.shown = None;
                 self.line.set(false);
+                self.changes.tell();
             }
             CONTROL => {
                 state.next?;
@@ -251,7 +307,8 @@ mod tests {
     }
 
     fn panel(memory: Memory, sender: Sender<bool>) -> Panel {
-        Panel::new(Board { memory: Arc::new(memory), clock: Arc::default(), line: Box::new(TestLine(sender)) })
+        let board = Board { memory: Arc::new(memory), clock: Arc::default(), line: Box::new(TestLine(sender)) };
+        Panel::new(board, Arc::default())
     }
 
     #[test]
@@ -296,7 +353,7 @@ mod tests {
         let panel = panel(memory, channel().0);
         let registers = [(WIDTH, 2), (HEIGHT, 1), (PITCH, 4), (BRIGHTNESS, 40), (BUFFER, RAM), (CONTROL, 1)];
         registers.into_iter().for_each(|(register, value)| panel.write(register, value).unwrap());
-        let display = Display { panel: Mutex::new(Some(Arc::new(panel))) };
+        let display = Display { panel: Mutex::new(Some(Arc::new(panel))), ..Display::default() };
         let capture = |display: &Display| display.execute(&Call::new("capture", vec![]));
 
         let picture = capture(&display).unwrap();

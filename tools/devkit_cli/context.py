@@ -14,6 +14,9 @@ from .summary import title
 from .target import resolve
 
 
+CASE = "case.svg"
+
+
 def toolchain(name):
     path = os.environ.get("DEVKIT_TOOLCHAINS")
     if not path:
@@ -138,6 +141,14 @@ class Target:
     def elf(self, profile):
         """Where `build` leaves the application."""
         return self.dir / profile / self.app_crate
+
+    def case(self):
+        """The picture of what the screen of the board is in, or None. That of a
+        board replaces those of the boards that it extends."""
+        layers = self.evaluation.layers
+        boards = sorted((n for n in layers if layers[n]["layer"] == "board"), key=lambda n: -layers[n]["rank"])
+        paths = [self.project.index.get(name).dir / CASE for name in boards]
+        return next((path for path in paths if path.is_file()), None)
 
     def title(self, profile):
         return title(self.app_crate, self.name, profile)

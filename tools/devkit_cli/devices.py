@@ -79,6 +79,11 @@ def remove_name(name):
     write(names_file(), names)
 
 
+def names_of(serial, path):
+    """The names of the device with this serial number or path of a port."""
+    return sorted(name for name, id in read(names_file()).items() if id in (serial, path) and id)
+
+
 def table():
     """The lines that list the connected devices."""
     names = read(names_file())

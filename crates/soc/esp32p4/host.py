@@ -39,6 +39,6 @@ def flash_usb(build, port):
     espressif.flash(build, chip(build.resolved), port)
 
 
-@resetter("usb", selects_by="path")
+@resetter("usb", selects_by="path", tool="esptool")
 def reset_usb(build, port):
     espressif.reset(chip(build.resolved), port)

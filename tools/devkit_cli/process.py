@@ -1,6 +1,8 @@
+import codecs
 import contextlib
 import os
 import subprocess
+import termios
 import tomllib
 from pathlib import Path
 
@@ -12,14 +14,40 @@ def run(args, cwd=None, env=None, shows_progress=False):
     """Runs a command that has to succeed; `env` is added to the environment.
     What it says is only shown if it fails, or on a terminal if it
     `shows_progress`."""
-    shown = terminal.verbose or shows_progress and terminal.out.live
+    shown = terminal.shows_tools(shows_progress)
     output = {} if shown else {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT}
-    try:
-        done = subprocess.run(args, cwd=cwd, env={**os.environ, **(env or {})}, **output)
-    except FileNotFoundError:
-        raise Error(f"{args[0]} is not in this devShell")
-    if done.returncode != 0:
-        fail(args, done.returncode, (done.stdout or b"").decode(errors="replace"))
+    env = {**os.environ, **(env or {})}
+    with terminal.screen() if shows_progress and not shown else contextlib.nullcontext() as screen:
+        if screen:
+            status = draw(args, screen, cwd=cwd, env=env)
+            said = "\n".join(screen.lines)
+        else:
+            try:
+                done = subprocess.run(args, cwd=cwd, env=env, **output)
+            except FileNotFoundError:
+                raise Error(f"{args[0]} is not in this devShell")
+            status, said = done.returncode, (done.stdout or b"").decode(errors="replace")
+    if status != 0:
+        fail(args, status, said)
+
+
+def draw(args, screen, **options):
+    """Runs a command on a terminal of its own, which `screen` shows, and
+    returns its status. Tools only draw their progress on a terminal."""
+    ours, theirs = os.openpty()
+    with open(ours, "rb", buffering=0) as output:
+        try:
+            termios.tcsetwinsize(theirs, screen.size())
+            child = popen(args, stdout=theirs, stderr=theirs, **options)
+        finally:
+            os.close(theirs)
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        with child:
+            # Linux has an error for the end, once nobody has the other side.
+            with contextlib.suppress(OSError):
+                while data := output.read(4096):
+                    screen.feed(decoder.decode(data))
+    return child.returncode
 
 
 def fail(args, status, said):

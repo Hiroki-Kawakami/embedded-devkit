@@ -291,6 +291,18 @@ class Kept(unittest.TestCase):
         for path in ["/dev/a", "/dev/b", "/dev/d1"]:
             self.assertEqual(devices.set_name("n", path), path)
 
+    def test_a_console_tells_its_board(self):
+        def describe(port):
+            connection = SimpleNamespace(wanted=Wanted(None))
+            with mock.patch.object(console, "choose", lambda wanted: port):
+                return console.Board.describe(connection)
+
+        port = console.Port("/dev/cu.a", serial="A")
+        self.assertEqual(describe(port), ("a", [("Port", "/dev/cu.a"), ("Serial number", "A")]))
+        devices.set_name("desk", "A")
+        self.assertEqual(describe(port), ("desk", [("Name", "desk"), ("Port", "/dev/cu.a"), ("Serial number", "A")]))
+        self.assertEqual(describe(None), (None, []))
+
     def test_use(self):
         self.use(port="/dev/a", debugger="P")
         self.assertEqual(self.select(), devices.Devices("A", "A", "P"))
