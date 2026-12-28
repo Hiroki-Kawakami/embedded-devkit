@@ -11,7 +11,7 @@ bootloader and the runners are those of [`soc_rp2`](../rp2/README.md).
 | Both cores, threads | yes | `cores` selects 1 or 2 |
 | Time | yes | `Instant`; there is no API for the alarms that the kernel does not use |
 | Interrupts | yes | `interrupt::Interrupt` |
-| Hardware dividers | yes | for all divisions of integers; see [Division](#division) |
+| Hardware dividers | yes | for all divisions of integers and `f32`; see [Division](#division) |
 | GPIO | yes | see [GPIO](#gpio); no synchronous input or groups of pins yet |
 | I2C | partly | see [I2C](#i2c); controller only, without DMA |
 | UART | partly | see [UART](#uart); no DMA, flow control or other formats than 8N1 |
@@ -59,7 +59,8 @@ a whole number of MHz, and at least 5 MHz for the PLL.
 
 | `code` | default | |
 |---|---|---|
-| `division` | `ram` | [divisions of integers](#division) |
+| `division` | `ram` | [divisions of integers and `f32`](#division) |
+| `float` | `ram` | [additions, subtractions and multiplications of `f32`](../../arch/armv6m/README.md#floating-point) |
 | `kernel` | `ram` | see [code placement](../../../docs/code-placement.md) |
 | `uart_isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
 
@@ -122,12 +123,18 @@ a core waits for a critical section, its interrupts stay on if they were.
 ## Division
 
 The Cortex-M0+ has no instruction to divide. For `/` and `%` of integers up to 64
-bits, the compiler calls functions that `divider.rs` defines, with the divider
-that SIO has for each core. 64-bit divisions take several on it.
+bits, and for `/` of `f32`, the compiler calls functions that `divider.rs`
+defines, with the divider that SIO has for each core. 64-bit divisions take
+several on it, and those of `f32` three.
 
 Interrupts are off for each use of the divider, about 20 cycles, so threads and
-interrupt handlers can divide without saving its state. A 64-bit division lets
-them in between.
+interrupt handlers can divide without saving its state. A division that takes
+several lets them in between.
+
+The boot ROM's functions of `f32` and `f64` are not used. They take numbers below
+2^-126 for 0 and do not know NaN, so their results would not be those of the
+other SoCs, and most of those of `f32` are slower than the ones here.
+[Math](../../../docs/math.md#measurements) has the times.
 
 ## Interrupts
 
@@ -397,7 +404,8 @@ RAM, so each takes 12 more to get there than with `lrun`.
 | `u64` by more than 2^32 | 367 | 379 |
 | `i64` by 1,000,000 | 318 | 330 |
 
-All of `division` is about 0.9 KB.
+All of `division` is about 1.6 KB, 0.7 KB of which are for `f32`, and all of
+`float` 0.4 KB. Only what a program uses is linked.
 
 ### Flash
 

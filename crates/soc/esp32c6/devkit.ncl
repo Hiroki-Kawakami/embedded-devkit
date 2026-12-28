@@ -2,8 +2,8 @@ fun devkit => devkit.soc {
   name = "soc_esp32c6",
   dependencies = ["driver_espressif", "soc_esp"],
   rustc = {
-    link_search = ["phy_blob"],
-    link_args = ["-Tphy.x", "-Tesp32c6.rom.phy.ld", "-lphy"],
+    link_search = [".", "phy_blob"],
+    link_args = ["-Trom_float.x", "-Tphy.x", "-Tesp32c6.rom.phy.ld", "-lphy"],
   },
 
   archs = ["rv32imac"],

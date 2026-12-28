@@ -7,7 +7,10 @@
  */
 
 #![no_std]
+#![cfg_attr(not(target_feature = "f"), feature(linkage))]
 
+#[cfg(not(target_feature = "f"))]
+mod float;
 pub mod interrupt;
 pub mod thread;
 

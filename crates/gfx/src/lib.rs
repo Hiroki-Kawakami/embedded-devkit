@@ -6,7 +6,6 @@
  */
 
 #![cfg_attr(not(test), no_std)]
-#![feature(core_float_math)]
 #![feature(vec_repeat)]
 
 extern crate alloc;

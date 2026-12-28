@@ -10,6 +10,7 @@
 
 mod atomic;
 mod builtins;
+mod float;
 pub mod interrupt;
 pub mod thread;
 

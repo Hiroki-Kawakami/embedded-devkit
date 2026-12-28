@@ -45,6 +45,8 @@ The crates use these unstable features:
 | | |
 |---|---|
 | `allocator_ext` | memory with certain properties: `Vec::new_in(Caps::DMA)` |
+| `core_float_math` | the FPU's instructions for square roots, rounding and `mul_add` in [`devkit::math`](math.md) |
+| `linkage` | weak symbols, for functions of [`devkit::math`](math.md) and of the compiler that arch and SoC crates can replace |
 | `-Zunstable-options` | custom targets. The CLI passes it |
 
 ## Custom targets

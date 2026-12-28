@@ -53,9 +53,13 @@ fun devkit => devkit.soc {
       ledc = devkit.fixed "v2",
     },
   },
-  rustc.cfg = {
-    esp32p4_revision = devkit.options.soc.revision,
-    esp32p4_psram_type = devkit.options.soc.psram_type,
-    esp32p4_sets_up_flash = std.record.has_field "load" devkit.target.boot_modes."%{devkit.target.boot_mode}",
+  rustc = {
+    cfg = {
+      esp32p4_revision = devkit.options.soc.revision,
+      esp32p4_psram_type = devkit.options.soc.psram_type,
+      esp32p4_sets_up_flash = std.record.has_field "load" devkit.target.boot_modes."%{devkit.target.boot_mode}",
+    },
+    link_search = ["."],
+    link_args = ["-Trom_float.x"],
   },
 }

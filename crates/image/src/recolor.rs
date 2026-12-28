@@ -3,7 +3,8 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use crate::math::{powf, round};
+use devkit::math::{powf, round_to_i32};
+
 use crate::{Error, ImageFormat, Result};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -85,7 +86,7 @@ impl Recolor {
                 GammaIn::Linear => c,
                 GammaIn::Srgb => srgb_to_linear(c),
             };
-            *entry = round(f64::from(linear.clamp(0.0, 1.0) * 65535.0)) as u16;
+            *entry = round_to_i32(linear.clamp(0.0, 1.0) * 65535.0) as u16;
         }
 
         let mut out_lut = [0; 256];
@@ -105,7 +106,7 @@ impl Recolor {
                 }
                 GammaOut::Srgb => linear_to_srgb(linear),
             };
-            *entry = round(f64::from(gray.clamp(0.0, 1.0) * 255.0)) as u8;
+            *entry = round_to_i32(gray.clamp(0.0, 1.0) * 255.0) as u8;
         }
 
         const REC709: [f32; 3] = [0.2126, 0.7152, 0.0722];
@@ -120,8 +121,8 @@ impl Recolor {
             w = REC709;
             sum = 1.0;
         }
-        let wr = round(f64::from(w[0] / sum * 32768.0)) as u32;
-        let wg = round(f64::from(w[1] / sum * 32768.0)) as u32;
+        let wr = round_to_i32(w[0] / sum * 32768.0) as u32;
+        let wg = round_to_i32(w[1] / sum * 32768.0) as u32;
         let weights = [wr, wg, 32768u32.wrapping_sub(wr).wrapping_sub(wg)];
 
         Self { in_lut, out_lut, weights, linear_downsample: options.linear_downsample, invert: options.invert }

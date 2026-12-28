@@ -2,13 +2,14 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * What the compiler calls to divide integers, with the dividers of SIO (RP2040
- * datasheet, 2.3.1.5).
+ * What the compiler calls to divide, with the dividers of SIO (RP2040 datasheet,
+ * 2.3.1.5).
  */
 
 use core::arch::{asm, global_asm};
 
 use devkit::code;
+use devkit::math::arithmetic;
 
 use crate::regs::SIO;
 
@@ -80,6 +81,106 @@ extern "C" fn __aeabi_uidivmod(n: u32, d: u32) -> u64 {
 extern "C" fn __aeabi_idiv(n: i32, d: i32) -> i32 {
     divide_signed(n, d).0
 }
+
+/// Of `f32`, by their bits.
+#[code(division)]
+extern "C" fn divide_any_floats(a: u32, b: u32) -> u32 {
+    arithmetic::div(a, b, divide)
+}
+
+// Leaves numbers and results that are or may be below 2^-126 or not finite to
+// `divide_any_floats`.
+global_asm!(
+    ".macro digit",
+    "mrs r7, PRIMASK",
+    "cpsid i",
+    "str r0, [r3, #{dividend}]",
+    "str r1, [r3, #{divisor}]",
+    "b 9f",
+    "9: b 9f",
+    "9: b 9f",
+    "9: b 9f",
+    "9:",
+    "ldr r0, [r3, #{remainder}]",
+    "ldr r6, [r3, #{quotient}]",
+    "msr PRIMASK, r7",
+    "lsls r5, #8",
+    "orrs r5, r6",
+    ".endm",
+    ".section .code.division.__aeabi_fdiv, \"ax\"",
+    ".global __aeabi_fdiv",
+    ".type __aeabi_fdiv, %function",
+    ".thumb_func",
+    "__aeabi_fdiv:",
+    "push {{r4-r7}}",
+    "lsls r2, r0, #1",
+    "lsrs r2, #24",
+    "lsls r3, r1, #1",
+    "lsrs r3, #24",
+    "subs r4, r2, #1",
+    "cmp r4, #254",
+    "bhs 2f",
+    "subs r4, r3, #1",
+    "cmp r4, #254",
+    "bhs 2f",
+    "subs r2, r3",
+    "adds r2, #125",
+    "cmp r2, #253",
+    "bhs 2f",
+    "movs r3, r0",
+    "eors r3, r1",
+    "lsrs r3, #31",
+    "lsls r3, #31",
+    "mov r12, r3",
+    // The fractions, of 24 bits.
+    "movs r3, #128",
+    "lsls r3, #16",
+    "lsls r0, #9",
+    "lsrs r0, #9",
+    "orrs r0, r3",
+    "lsls r1, #9",
+    "lsrs r1, #9",
+    "orrs r1, r3",
+    "cmp r0, r1",
+    "blo 1f",
+    "adds r2, #1",
+    "b 3f",
+    "1:",
+    "lsls r0, #1",
+    // 25 bits of the quotient, the first of which is 1.
+    "3:",
+    "subs r0, r1",
+    "movs r5, #1",
+    "ldr r3, ={base}",
+    "lsls r0, #8",
+    "digit",
+    "lsls r0, #8",
+    "digit",
+    "lsls r0, #8",
+    "digit",
+    // The last one rounds it, as a quotient is never in the middle of two
+    // numbers. The first one adds 1 to the exponent.
+    "lsls r2, #23",
+    "lsrs r5, #1",
+    "adcs r5, r2",
+    "mov r0, r12",
+    "orrs r0, r5",
+    "pop {{r4-r7}}",
+    "bx lr",
+    "2:",
+    "pop {{r4-r7}}",
+    "ldr r2, ={any}",
+    "bx r2",
+    ".ltorg",
+    ".size __aeabi_fdiv, . - __aeabi_fdiv",
+    ".purgem digit",
+    base = const BASE,
+    any = sym divide_any_floats,
+    dividend = const SIO.div_udividend().address() - BASE,
+    divisor = const SIO.div_udividend().address() - BASE + 4,
+    remainder = const SIO.div_remainder().address() - BASE,
+    quotient = const SIO.div_quotient().address() - BASE,
+);
 
 /// As `__aeabi_uidivmod`.
 #[code(division)]

@@ -20,7 +20,7 @@ fun devkit => devkit.soc {
     app = {
       main_stack_size = 8192,
       interrupt_stack_size = 2048,
-      code = { division = "ram", kernel = "ram", uart_isr = "normal" },
+      code = { division = "ram", float = "ram", kernel = "ram", uart_isr = "normal" },
     },
   },
   layout = {

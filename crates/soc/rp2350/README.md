@@ -61,6 +61,7 @@ a whole number of MHz, and at least 5 MHz for the PLL.
 
 | `code` | default | |
 |---|---|---|
+| `float` | `normal` | with `rv32imac`, [arithmetic of `f32`](../../arch/riscv/README.md#fpu) |
 | `kernel` | `ram` | see [code placement](../../../docs/code-placement.md) |
 | `uart_isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
 

@@ -3,6 +3,8 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
+use devkit::math::atan2_fast;
+
 use crate::erased::Erased;
 use crate::node::{NONE, NodeIndex};
 use crate::tree::{Contact, Tree};
@@ -108,22 +110,6 @@ fn distance(a: (i16, i16), b: (i16, i16)) -> i32 {
     ((dx * dx + dy * dy) as u32).isqrt() as i32
 }
 
-// Within a tenth of a degree. `core` has no `atan2`, and a call into libm for
-// this would bring in `double` arithmetic.
-fn atan2(y: f32, x: f32) -> f32 {
-    use core::f32::consts::{FRAC_PI_2, PI};
-    let (ax, ay) = (x.abs(), y.abs());
-    if ax == 0.0 && ay == 0.0 {
-        return 0.0;
-    }
-    let a = ax.min(ay) / ax.max(ay);
-    let s = a * a;
-    let r = ((-0.046_496_475 * s + 0.159_314_22) * s - 0.327_622_76) * s * a + a;
-    let r = if ay > ax { FRAC_PI_2 - r } else { r };
-    let r = if x < 0.0 { PI - r } else { r };
-    if y < 0.0 { -r } else { r }
-}
-
 impl Tree {
     fn tracker_of(&self, node: NodeIndex) -> Option<usize> {
         self.trackers.iter().position(|t| t.node == node)
@@ -174,7 +160,7 @@ impl Tree {
         let (from, span) = (tracker.vector, tracker.span);
         let cross = from.0 * vector.1 - from.1 * vector.0;
         let dot = from.0 * vector.0 + from.1 * vector.1;
-        let angle = tracker.angle + atan2(cross as f32, dot as f32);
+        let angle = tracker.angle + atan2_fast(cross as f32, dot as f32);
         let scale = distance(a, b) as f32 / span as f32;
         let gestures = self.gestures_of(node);
         let tracker = &mut self.trackers[index];

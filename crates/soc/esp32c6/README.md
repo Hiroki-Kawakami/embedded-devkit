@@ -142,6 +142,15 @@ It also stores the crystal's frequency where the boot ROM's functions read it.
 since the chip started. Comparator 0 is the kernel's alarm. The SYSTIMER is
 [`driver_espressif`](../../driver/ip/espressif/README.md#systimer)'s.
 
+## Floating point
+
+The core has no FPU. For additions, subtractions and multiplications of `f32` and
+`f64`, and comparisons of `f64`, the compiler calls functions of the boot ROM, whose
+addresses `rom_float.x` gives to the linker. They are faster than those of
+`compiler_builtins` and [`arch_riscv`](../../arch/riscv/README.md#fpu), with the same
+results ([math](../../../docs/math.md#measurements)). The others that the ROM has
+are not.
+
 ## Modem
 
 `modem` has what a driver of the radio needs of the SoC:

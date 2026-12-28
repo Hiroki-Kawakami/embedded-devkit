@@ -18,6 +18,7 @@ use core::slice;
 
 use devkit::executor::JoinHandle;
 use devkit::heap::Caps;
+use devkit::math::{exp_fast, round_to_i32};
 use devkit::sync::OnceLock;
 use devkit::time::Instant;
 use devkit_gfx::{Color, ImageFormat, Rect};
@@ -244,16 +245,6 @@ fn stretch(raw: f32, limit: f32) -> f32 {
 fn unstretch(past: f32, limit: f32) -> f32 {
     let past = past.min(limit * 0.99);
     limit / STRETCH * past / (limit - past)
-}
-
-fn nearest(x: f32) -> i32 {
-    (x + if x < 0.0 { -0.5 } else { 0.5 }) as i32
-}
-
-// `core` has no `exp`, and a call into libm would bring in `double`
-// arithmetic. Close enough for x up to the 0.5 a capped step gives.
-fn exp_neg(x: f32) -> f32 {
-    1.0 / (1.0 + x * (1.0 + x * (0.5 + x * (1.0 / 6.0 + x / 24.0))))
 }
 
 /// Everything below the display: components, nodes, layout and gestures.
@@ -2172,7 +2163,7 @@ impl Tree {
             Some(target) => {
                 let past = position - target;
                 let push = velocity + SPRING_RATE * past;
-                let fade = exp_neg(SPRING_RATE * dt);
+                let fade = exp_fast(-SPRING_RATE * dt);
                 let next = (past + push * dt) * fade;
                 velocity = (velocity - SPRING_RATE * push * dt) * fade;
                 position = target + next;
@@ -2186,7 +2177,7 @@ impl Tree {
             None => {
                 // Integrated over the step, so a long one goes neither too far
                 // nor past where the speed would have died.
-                let fade = exp_neg(FLING_DECAY * dt);
+                let fade = exp_fast(-FLING_DECAY * dt);
                 position += velocity * (1.0 - fade) / FLING_DECAY;
                 velocity *= fade;
                 match bounds.past(position) {
@@ -2200,7 +2191,7 @@ impl Tree {
             }
         };
         self.motions[i].kind = MotionKind::Fling(Fling { position, velocity, anchor });
-        self.set_offset(id, nearest(position));
+        self.set_offset(id, round_to_i32(position));
         rest
     }
 
@@ -2476,7 +2467,7 @@ impl Tree {
             contact.last_ms = now_ms;
         } else if delta != 0 && contact.scroller != NONE {
             contact.position = self.bounds(contact.scroller).drag(contact.position, delta as f32);
-            self.set_offset(contact.scroller, nearest(contact.position));
+            self.set_offset(contact.scroller, round_to_i32(contact.position));
             let dt = now_ms.wrapping_sub(contact.last_ms).max(1) as f32;
             let speed = delta as f32 / dt;
             let weight = if starting { 1.0 } else { dt / (dt + VELOCITY_TAU_MS) };

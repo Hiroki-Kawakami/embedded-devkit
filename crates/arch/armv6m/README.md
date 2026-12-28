@@ -8,7 +8,7 @@ which are optional in ARMv6-M, and up to 32 interrupts.
 | `lib.rs` | the vector table and `Reset` |
 | `interrupt` | PRIMASK and the NVIC |
 | `thread` | switching threads, guarding stacks and reporting faults |
-| `atomic.rs`, `builtins.rs` | functions that the compiler calls |
+| `atomic.rs`, `builtins.rs`, `float.rs` | functions that the compiler calls |
 | `link.x` | the layout of sections, with `memory.x` and `code.x` [of the target](../../../docs/configuration.md#generated-files) |
 | `thumbv6m-devkit-none-eabi.json` | the [custom target](../../../docs/toolchain.md) |
 
@@ -83,3 +83,15 @@ These functions must not use atomics themselves.
 `builtins.rs` replaces `__clzsi2`, which counts leading zeros. The kernel uses it
 to choose threads, but the version of `compiler_builtins` cannot be placed in
 RAM.
+
+## Floating point
+
+`float.rs` has the arithmetic, the comparisons and the conversions of `f32` that the
+compiler calls, but division and `%`. Most are in assembly. They are faster than
+those of `compiler_builtins`, with the same results
+([math](../../../docs/math.md#measurements)).
+
+Additions, subtractions and multiplications are in the
+[code group](../../../docs/code-placement.md) `float`. The others are with the rest
+of the code, as they are so short that a call to other memory takes longer than
+what they gain there.

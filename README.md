@@ -176,6 +176,8 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 - [Resources](docs/resources.md) — fonts, icons and images made at build time.
 - [Code placement](docs/code-placement.md) — running functions from RAM with
   `#[code]`.
+- [Math](docs/math.md) — the functions of `f32`, how precise and how fast they
+  are, and how to replace them for a CPU.
 - [Console](docs/console.md) — logs, input and commands over the serial port, and
   the monitor.
 - [Cockpit](docs/cockpit.md) — the window of a program on a board or in the

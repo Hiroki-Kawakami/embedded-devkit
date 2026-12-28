@@ -204,6 +204,14 @@ SYSTIMER is [`driver_espressif`](../../driver/ip/espressif/README.md#systimer)'s
 `soc::init()` makes the random number generator of the LP system the source of
 `devkit::random`.
 
+## Floating point
+
+The FPU is for `f32`. For additions, subtractions and multiplications of `f64`,
+the compiler calls functions of the boot ROM, whose addresses `rom_float.x` gives
+to the linker. They are faster than those of `compiler_builtins`, with the same
+results ([math](../../../docs/math.md#measurements)). The others that the ROM has
+are not. The addresses are for `revision` `v1`.
+
 ## Interrupts
 
 Each core has an interrupt matrix and a CLIC. The matrix of a core routes every

@@ -7,7 +7,6 @@
 
 #![cfg_attr(not(test), no_std)]
 #![feature(allocator_ext)]
-#![feature(core_float_math)]
 
 extern crate alloc;
 
@@ -19,7 +18,6 @@ mod gif;
 mod jpeg_code;
 mod jpeg_decode;
 mod jpeg_encode;
-mod math;
 mod mem;
 pub mod pipeline;
 mod pixel;

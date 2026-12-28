@@ -19,6 +19,7 @@ target's, so that 64-bit cores can use the same code.
 | `lib.rs` | `Reset` |
 | `interrupt` | `mstatus.MIE` |
 | `thread` | traps, switching threads, the FPU's registers and reporting faults |
+| `float.rs` | [arithmetic of `f32`](#fpu) without an FPU |
 | `link.x` | the layout of sections, with `memory.x`, `code.x`, `places.x` and `copy.x` [of the target](../../../docs/configuration.md#generated-files) |
 
 ## What the SoC's crate defines
@@ -91,6 +92,13 @@ bytes. A switch saves them there only if the thread changed them (`FS` is Dirty)
 and restores those of the next thread if it ever used the FPU (`FS` is Clean). A
 thread that never used it costs nothing. The main thread keeps them in a static,
 and the idle loops have none, as they do not use the FPU.
+
+Without it, `float.rs` has the arithmetic, the comparisons and the conversions of
+`f32` that the compiler calls, but `%` and conversions to integers of 64 bits.
+They are in the [code group](../../../docs/code-placement.md) `float`, and most are
+in assembly. They are faster than those of `compiler_builtins`, with the same
+results ([math](../../../docs/math.md#measurements)), and weak symbols, which a SoC
+can replace.
 
 ## Extra registers
 

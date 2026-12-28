@@ -5,7 +5,8 @@
 
 #![cfg_attr(target_os = "none", no_std)]
 #![feature(allocator_ext)]
-#![cfg_attr(target_os = "none", feature(core_intrinsics))]
+#![cfg_attr(any(target_feature = "f", target_feature = "vfp2sp", not(target_os = "none")), feature(core_float_math))]
+#![cfg_attr(target_os = "none", feature(core_intrinsics, linkage))]
 #![cfg_attr(target_os = "none", allow(internal_features))]
 
 extern crate alloc;
@@ -21,6 +22,7 @@ pub mod executor;
 pub mod hal;
 pub mod heap;
 pub mod log;
+pub mod math;
 pub mod partition;
 pub mod platform;
 pub mod random;
