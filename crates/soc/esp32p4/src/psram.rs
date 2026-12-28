@@ -162,7 +162,7 @@ fn change_clock(current: &Timing, to: &Timing) -> usize {
 fn power_on() {
     if !ldo::is_on(LDO) {
         let (dref, mul) = vo2_dref_mul();
-        ldo::enable_with(LDO, dref, mul);
+        ldo::enable_with(LDO, dref, mul, false);
     }
 }
 

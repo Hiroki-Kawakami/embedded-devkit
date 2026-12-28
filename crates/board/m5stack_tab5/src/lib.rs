@@ -12,6 +12,7 @@ extern crate alloc;
 use alloc::sync::Arc;
 
 pub use board_generic_esp32p4::{init_bootloader, init_early};
+use devkit::device::block::BlockDevice;
 use devkit::device::display::{Display, Size};
 use devkit::device::netif::Netif;
 use devkit::device::sensor::Sensor;
@@ -31,13 +32,14 @@ use driver_ili9881c::Ili9881c;
 use driver_mipi_dsi_display::{MipiDsiDisplay, Panel};
 use driver_pi4ioe::{ADDRESS_HIGH, ADDRESS_LOW, MAX_FREQUENCY_HZ, Mode, Pi4ioe};
 use driver_pwm_brightness::{Config as BrightnessConfig, PwmBrightness};
+use driver_sd_card::SdCard;
 use driver_st712x::{St712xTouch, St7121, St7123};
 use soc_esp32p4::gpio::{Input, Output, Pull};
 use soc_esp32p4::i2c::{Config as BusConfig, I2c};
 use soc_esp32p4::ldo::Ldo;
 use soc_esp32p4::ledc::{Config as PwmConfig, Pwm};
 use soc_esp32p4::mipi_dsi::Dsi;
-use soc_esp32p4::sdmmc::{Config as SdmmcConfig, Pins, Sdmmc};
+use soc_esp32p4::sdmmc::{Config as SdmmcConfig, Pins, Sdmmc, Slot0};
 
 type Bus = Arc<SharedBus<I2c>>;
 
@@ -61,6 +63,8 @@ const BACKLIGHT: PwmConfig = PwmConfig { pin: 22, frequency_hz: 5000, bits: 12 }
 // on: below this duty, at 5 kHz, it gets no dimmer.
 const BACKLIGHT_MIN_DUTY: u32 = 1300;
 
+const SD_SLOT: SlotConfig = SlotConfig { slot: 0, width: Width::Four, frequency_hz: 40_000_000 };
+const SD_LDO: usize = 4;
 const C6_PINS: Pins = Pins { clk: 12, cmd: 13, data: [11, 10, 9, 8] };
 const C6_SLOT: SlotConfig = SlotConfig { slot: 1, width: Width::Four, frequency_hz: 40_000_000 };
 const C6_RESET: usize = 15;
@@ -82,8 +86,14 @@ pub async fn init() {
             return;
         }
     };
-    if let Err(error) = wireless() {
-        devkit::error!("wireless: {error:?}");
+    match sd_host() {
+        Ok(host) => {
+            BlockDevice::register(SdCard::new(host.clone(), SD_SLOT));
+            if let Err(error) = wireless(host) {
+                devkit::error!("wireless: {error:?}");
+            }
+        }
+        Err(error) => devkit::error!("SD host: {error:?}"),
     }
     if let Err(error) = imu(&bus).await {
         devkit::error!("IMU: {error:?}");
@@ -182,10 +192,15 @@ async fn touch(bus: &Bus, lcd: Lcd, display: &Display) -> device::Result<()> {
     Ok(())
 }
 
+/// For the SD card and the ESP32-C6.
+fn sd_host() -> hal::Result<Arc<SharedHost<Sdmmc>>> {
+    let slot0 = Slot0 { supply: Some(Ldo::pass(SD_LDO)?) };
+    Ok(SharedHost::new(Sdmmc::new(SdmmcConfig { slot0: Some(slot0), slot1: Some(C6_PINS), pull_up: true })?))
+}
+
 /// The ESP32-C6, powered by the second IO expander, stays in reset until its
 /// Wi-Fi starts.
-fn wireless() -> hal::Result<()> {
-    let host = SharedHost::new(Sdmmc::new(&SdmmcConfig { slot0: false, slot1: Some(C6_PINS), pull_up: true })?);
+fn wireless(host: Arc<SharedHost<Sdmmc>>) -> hal::Result<()> {
     let hosted = EspHosted::new(host, C6_SLOT, Output::new(C6_RESET, false)?);
     let station = Netif::register(hosted.station());
     Wireless::register(hosted.with_station(station.id()));

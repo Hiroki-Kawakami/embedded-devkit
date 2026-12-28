@@ -5,6 +5,7 @@
  * The devices of a board, whatever drives them.
  */
 
+pub mod block;
 pub mod display;
 mod error;
 mod grid;

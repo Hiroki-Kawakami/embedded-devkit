@@ -53,7 +53,8 @@ interrupt, and `abort` stops it. Channels are numbered from 1.
 interrupt of each slot, which its handler, `handler`, wakes. The SoC resets and
 clocks it, sets the divider of each slot's card clock with `set_clock` after the
 clock it gives the controller, and its width with `set_width`. Slot `n` uses
-divider `n`, and its clock stops between commands.
+divider `n`, and its clock stops between commands. `set_data_timeout` is for all
+slots, in cycles of the card's clock, so the SoC sets it before each command.
 
 `command` runs one command, with data in memory that does not share cache lines,
 which it writes back or invalidates. The data goes through descriptors of up to
@@ -62,8 +63,9 @@ without the caches. The DMA stays on between commands, and tells that it is
 done by handing the last descriptor back; IDSTS does not tell it while its
 interrupts are off. `command` polls for the end unless the data asks for the
 interrupt, and reads the time only once every 4096 polls. After an error of a
-command with data, or when the future of one is dropped, it stops the DMA and
-resets the FIFO and the DMA.
+command with data, or when the future of one is dropped, it stops the DMA,
+resets the controller, the FIFO and the DMA, and wakes those that wait for the
+SDIO interrupt, which may have come meanwhile.
 
 `wait_card_interrupt` waits for the edge of an SDIO interrupt after
 `clear_card_interrupt`; a card that already holds DAT1 low makes no edge, which

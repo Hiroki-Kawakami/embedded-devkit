@@ -3,15 +3,12 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use alloc::boxed::Box;
 use alloc::sync::Arc;
-use core::alloc::{AllocError, Allocator, Layout as MemoryLayout};
 use core::future::Future;
-use core::ptr::NonNull;
 
 use super::Result;
-use crate::heap::Caps;
 use crate::sync::{Mutex, MutexGuard};
+use crate::{IoSlice, IoSliceMut};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Width {
@@ -35,6 +32,7 @@ pub enum Response {
     R1,
     /// R1, then busy on DAT0 until the card is done.
     R1b,
+    /// 128 bits, the lowest 32 first.
     R2,
     R3,
     R4,
@@ -50,85 +48,29 @@ pub struct Command {
     pub response: Response,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Direction {
-    Read,
-    Write,
-}
-
-/// The data of a command: the first `len` bytes of `buffer`, in blocks of
-/// `block_size`, which `len` is a multiple of.
-pub struct Data {
-    pub buffer: Buffer,
-    pub len: usize,
+/// The data of a command, in blocks of `block_size`, which its length is a
+/// multiple of.
+pub struct Data<'a> {
+    pub bytes: Bytes<'a>,
     pub block_size: usize,
-    pub direction: Direction,
 }
 
-/// What a host needs of the memory it moves data to and from.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Layout {
-    pub align: usize,
-    pub caps: Caps,
+/// Where data goes, or comes from.
+pub enum Bytes<'a> {
+    Read(IoSliceMut<'a>),
+    Write(IoSlice<'a>),
 }
 
-impl Layout {
-    /// From memory that also has `caps`, such as `Caps::INTERNAL`.
-    pub fn allocate(&self, len: usize, caps: Caps) -> core::result::Result<Buffer, AllocError> {
-        let caps = self.caps | caps | Caps::CACHE_ALIGNED;
-        let layout = MemoryLayout::from_size_align(len, self.align).map_err(|_| AllocError)?;
-        let ptr = caps.allocate_zeroed(layout)?;
-        Ok(Buffer { ptr: ptr.cast(), layout, caps })
-    }
-}
-
-/// Memory that a host moves data to and from past the CPU's caches. It shares
-/// no cache line with other memory.
-pub struct Buffer {
-    ptr: NonNull<u8>,
-    layout: MemoryLayout,
-    caps: Caps,
-}
-
-unsafe impl Send for Buffer {}
-unsafe impl Sync for Buffer {}
-
-impl Buffer {
-    /// Memory allocated elsewhere, if it has what `layout` asks for and was
-    /// allocated with `Caps::CACHE_ALIGNED`. Otherwise it is given back.
-    pub fn from_box(memory: Box<[u8], Caps>, layout: &Layout) -> core::result::Result<Self, Box<[u8], Caps>> {
-        let caps = *Box::allocator(&memory);
-        if !caps.contains(layout.caps | Caps::CACHE_ALIGNED) || memory.as_ptr().addr() % layout.align != 0 {
-            return Err(memory);
-        }
-        let len = memory.len();
-        let (ptr, caps) = Box::into_raw_with_allocator(memory);
-        let ptr = NonNull::new(ptr.cast::<u8>()).unwrap_or(NonNull::dangling());
-        Ok(Self { ptr, layout: MemoryLayout::array::<u8>(len).unwrap_or(MemoryLayout::new::<()>()), caps })
-    }
-
+impl Bytes<'_> {
     pub fn len(&self) -> usize {
-        self.layout.size()
+        match self {
+            Self::Read(slice) => slice.len(),
+            Self::Write(slice) => slice.len(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.layout.size() == 0
-    }
-
-    pub fn bytes(&self) -> &[u8] {
-        unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), self.layout.size()) }
-    }
-
-    pub fn bytes_mut(&mut self) -> &mut [u8] {
-        unsafe { core::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.layout.size()) }
-    }
-}
-
-impl Drop for Buffer {
-    fn drop(&mut self) {
-        if self.layout.size() != 0 {
-            unsafe { self.caps.deallocate(self.ptr, self.layout) };
-        }
+        self.len() == 0
     }
 }
 
@@ -138,21 +80,22 @@ impl Drop for Buffer {
 pub trait Host: Send + 'static {
     type CardInterrupt: CardInterrupt;
 
-    fn layout(&self) -> Layout;
+    /// The most bytes of a transfer.
+    fn max_len(&self) -> usize;
 
     /// The response, in `[0]` unless it is `R2`. `Timeout` if the card does
     /// not respond, `Bus` for a CRC error.
     fn command(&mut self, config: &Config, command: &Command) -> impl Future<Output = Result<[u32; 4]>> + Send;
 
-    /// A command with data, which gives the buffer back however it ends.
-    /// `InvalidArgument` for a buffer that `layout` does not allow, or a `len`
-    /// that is not a multiple of `block_size` or is past the buffer.
+    /// A command with data. `InvalidArgument` for no data, data that is not
+    /// whole blocks, starts at no multiple of `IoBuffer::ALIGN` or is longer
+    /// than `max_len`.
     fn transfer(
         &mut self,
         config: &Config,
         command: &Command,
-        data: Data,
-    ) -> impl Future<Output = (Result<[u32; 4]>, Buffer)> + Send;
+        data: Data<'_>,
+    ) -> impl Future<Output = Result<[u32; 4]>> + Send;
 
     /// Waits for the interrupts of the SDIO card in `slot`.
     fn card_interrupt(&mut self, slot: u8) -> Result<Self::CardInterrupt>;
@@ -167,17 +110,17 @@ pub trait CardInterrupt: Clone + Send + Sync + 'static {
 
 pub struct SharedHost<H> {
     host: Mutex<H>,
-    layout: Layout,
+    max_len: usize,
 }
 
 impl<H: Host> SharedHost<H> {
     pub fn new(host: H) -> Arc<Self> {
-        let layout = host.layout();
-        Arc::new(Self { host: Mutex::new(host), layout })
+        let max_len = host.max_len();
+        Arc::new(Self { host: Mutex::new(host), max_len })
     }
 
-    pub fn layout(&self) -> Layout {
-        self.layout
+    pub fn max_len(&self) -> usize {
+        self.max_len
     }
 
     pub async fn lock(&self) -> MutexGuard<'_, H> {
@@ -216,7 +159,7 @@ impl<H: Host> Slot<H> {
         self.host.lock().await.command(&self.config, command).await
     }
 
-    pub async fn transfer(&self, command: &Command, data: Data) -> (Result<[u32; 4]>, Buffer) {
+    pub async fn transfer(&self, command: &Command, data: Data<'_>) -> Result<[u32; 4]> {
         self.host.lock().await.transfer(&self.config, command, data).await
     }
 

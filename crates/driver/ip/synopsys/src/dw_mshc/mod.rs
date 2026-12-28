@@ -19,7 +19,7 @@ use devkit::time::{Duration, Instant};
 use regs::*;
 
 /// What one descriptor moves at most; its field has 13 bits.
-const DESCRIPTOR_MAX: usize = 4096;
+pub const DESCRIPTOR_MAX: usize = 4096;
 const RESET_TIMEOUT: Duration = Duration::from_millis(100);
 const START_TIMEOUT: Duration = Duration::from_millis(20);
 const COMMAND_ERRORS: u32 = RESPONSE_ERROR | RESPONSE_CRC | RESPONSE_TIMEOUT | HARDWARE_LOCKED;
@@ -69,6 +69,8 @@ pub struct Command {
     pub response: Response,
     /// 80 clocks before it, for a card that starts.
     pub init: bool,
+    /// Ends the data of the command before, without waiting for it.
+    pub stop: bool,
 }
 
 /// Data of a command, at an address that the DMA reaches, and that does not
@@ -138,7 +140,7 @@ impl<const SLOTS: usize> Controller<SLOTS> {
 
     /// Clocks the card of `slot` from the controller's clock divided by
     /// `2 * divider`, or not divided for 0, and lets it stop between commands.
-    pub fn set_clock(&self, slot: usize, divider: u8, data_timeout_cycles: u32) -> Result<()> {
+    pub fn set_clock(&self, slot: usize, divider: u8) -> Result<()> {
         let regs = self.regs;
         regs.clkena().modify(|w| w.set_cclk_enable(w.cclk_enable() & !(1 << slot)));
         self.update_clock(slot)?;
@@ -150,9 +152,13 @@ impl<const SLOTS: usize> Controller<SLOTS> {
             w.set_cclk_enable(w.cclk_enable() | 1 << slot);
             w.set_lp_enable(w.lp_enable() | 1 << slot);
         });
-        self.update_clock(slot)?;
-        regs.tmout().modify(|w| w.set_data_timeout(data_timeout_cycles.min(0xff_ffff)));
-        Ok(())
+        self.update_clock(slot)
+    }
+
+    /// How long the card may take for data, in cycles of its clock. All slots
+    /// share it, so it is set for each command.
+    pub fn set_data_timeout(&self, cycles: u32) {
+        self.regs.tmout().modify(|w| w.set_data_timeout(cycles.min(0xff_ffff)));
     }
 
     pub fn set_width(&self, slot: usize, width: Width) {
@@ -193,9 +199,9 @@ impl<const SLOTS: usize> Controller<SLOTS> {
             if data.len.div_ceil(DESCRIPTOR_MAX) > descriptors.count {
                 return Err(Error::InvalidArgument);
             }
-            if data.write {
-                cache::writeback(data.address as *const u8, data.len);
-            }
+            // Also before a read: a line that the CPU wrote to could be evicted
+            // over what the DMA has written.
+            cache::writeback(data.address as *const u8, data.len);
             unsafe { self.prepare_dma(data, descriptors) };
         }
         let interrupt = data.is_some_and(|data| data.interrupt);
@@ -204,13 +210,14 @@ impl<const SLOTS: usize> Controller<SLOTS> {
             self.wake.try_take();
             critical(|| regs.intmask().modify(|w| w.0 |= TRANSFER_EVENTS));
         }
-        let stop = StopOnDrop(self, data.is_some());
+        let stop = StopOnDrop(self, data.map(|_| slot));
         let mut cmd = Cmd(0);
         cmd.set_cmd_index(u32::from(command.index));
         cmd.set_response_expect(command.response != Response::None);
         cmd.set_response_long(command.response == Response::Long);
         cmd.set_check_response_crc(matches!(command.response, Response::Short { crc: true } | Response::Long));
-        cmd.set_wait_complete(!command.init);
+        cmd.set_wait_complete(!command.init && !command.stop);
+        cmd.set_stop_abort_cmd(command.stop);
         cmd.set_send_init(command.init);
         if let Some(data) = data {
             cmd.set_data_expected(true);
@@ -230,7 +237,7 @@ impl<const SLOTS: usize> Controller<SLOTS> {
         if data.is_some() {
             if result.is_err() {
                 self.stop_dma();
-                self.recover();
+                self.recover(slot);
             } else {
                 regs.idsts().write(|w| w.0 = DMA_ALL);
             }
@@ -295,9 +302,11 @@ impl<const SLOTS: usize> Controller<SLOTS> {
                 return last.map_or(Ok(()), |last| self.wait_dma(last));
             }
             if interrupt {
-                critical(|| self.regs.intmask().modify(|w| w.0 |= TRANSFER_EVENTS));
-                let status = self.regs.rintsts().read().0;
-                if status & (done | COMMAND_ERRORS | DATA_ERRORS) == 0
+                // Only for what is still to come: the end of the command stays
+                // in RINTSTS until that of the data.
+                let events = TRANSFER_EVENTS & !status;
+                critical(|| self.regs.intmask().modify(|w| w.0 = w.0 & !TRANSFER_EVENTS | events));
+                if self.regs.rintsts().read().0 & events == 0
                     && executor::timeout(Duration::from_secs(1), self.wake.wait_async()).await.is_err()
                 {
                     return Err(Error::Timeout);
@@ -366,21 +375,32 @@ impl<const SLOTS: usize> Controller<SLOTS> {
     }
 
     /// After an error, so that the next command starts clean.
-    fn recover(&self) {
+    fn recover(&self, slot: usize) {
         let regs = self.regs;
+        // The controller too: amid a write it would wait for the rest of the
+        // data, and take no command.
         regs.ctrl().modify(|w| {
+            w.set_controller_reset(true);
             w.set_fifo_reset(true);
             w.set_dma_reset(true);
         });
         let _ = self.wait_reset();
+        regs.bmod().write(|w| w.set_sw_reset(true));
+        let _ = self.load_clocks(slot, false);
         regs.rintsts().write(|w| w.0 = TRANSFER_EVENTS);
         regs.idsts().write(|w| w.0 = DMA_ALL);
+        // One that came during the reset may not have been seen.
+        self.card_interrupts.iter().for_each(|signal| signal.signal(()));
     }
 
     fn update_clock(&self, slot: usize) -> Result<()> {
+        self.load_clocks(slot, true)
+    }
+
+    fn load_clocks(&self, slot: usize, wait_complete: bool) -> Result<()> {
         let mut cmd = Cmd(0);
         cmd.set_update_clk_reg(true);
-        cmd.set_wait_complete(true);
+        cmd.set_wait_complete(wait_complete);
         self.start(slot, cmd, 0)
     }
 
@@ -430,14 +450,15 @@ impl Deadline {
 }
 
 /// Stops the DMA of a command whose future is dropped, before its memory is.
-struct StopOnDrop<'a, const SLOTS: usize>(&'a Controller<SLOTS>, bool);
+/// Has the slot of a command with data.
+struct StopOnDrop<'a, const SLOTS: usize>(&'a Controller<SLOTS>, Option<usize>);
 
 impl<const SLOTS: usize> Drop for StopOnDrop<'_, SLOTS> {
     fn drop(&mut self) {
         critical(|| self.0.regs.intmask().modify(|w| w.0 &= !TRANSFER_EVENTS));
-        if self.1 {
+        if let Some(slot) = self.1 {
             self.0.stop_dma();
-            self.0.recover();
+            self.0.recover(slot);
         }
     }
 }

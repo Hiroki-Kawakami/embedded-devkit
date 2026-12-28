@@ -11,13 +11,14 @@ the devices that applications use.
 | `executor` | futures, tasks and timers ([design](docs/executor.md)) |
 | `time` | `Instant`, in microseconds since boot, `Duration`, and the [time of day](#time-of-day) |
 | `heap` | the global allocator, and memory with certain properties ([design](docs/heap.md)) |
-| `hal` | I2C buses, GPIO pins, PWMs, MIPI DSI hosts and USB device controllers for drivers, whatever implements them ([HAL](#hal)) |
+| `hal` | I2C and SD buses, GPIO pins, PWMs, MIPI DSI hosts and USB device controllers for drivers, whatever implements them ([HAL](#hal)) |
 | `device` | the devices of a board, such as LEDs, buttons and displays, whatever drives them ([design](docs/device.md)) |
 | `cache` | memory that hardware reads or writes past the CPU's data caches ([caches](#caches)) |
 | `partition` | the [partitions](../../docs/partitions.md) of the flash |
 | `math` | the functions of `f32` that `core` lacks, and approximations of some ([math](../../docs/math.md)) |
 | `random` | random numbers from the source the SoC sets with `set_source` as it starts; `fill` panics without one, and on the host reads the OS's |
 | `RingBuffer` | a queue of bytes |
+| `IoBuffer` | bytes that devices read and write ([buffers](#buffers-for-devices)) |
 | `claim` | which parts of the hardware are in use |
 | `reg` | access to registers, and `reg_block!` and `reg_fields!` to define them |
 | `platform` | what the arch and SoC crates implement, and `reset`, which starts the program again |
@@ -288,6 +289,28 @@ let buffer = Vec::<u8, _>::with_capacity_in(512, Caps::DMA);
 `largest_free_block` and `total_size` tell how much there is. Boards can add
 memory with `heap::add_region`.
 
+## Buffers for devices
+
+An `IoBuffer` is bytes that devices may read and write by themselves, such as
+the blocks of a [block device](docs/device.md#block-devices):
+
+```rust
+let mut buffer = IoBuffer::new(4096)?;
+session.read(0, &mut buffer).await?;
+session.write(8, buffer.slice(..512)).await?;
+```
+
+It is used as a slice of bytes. Its memory suits every device; a driver whose
+hardware needs more than that copies. `new_in` takes memory that also has other
+[`Caps`](#heap), such as `INTERNAL`.
+
+What takes one takes a part of it, an `IoSlice` to read from or an `IoSliceMut`
+to write to, which `slice` and `slice_mut` cut, and `&buffer` and `&mut buffer`
+are the whole. The part starts at a multiple of `IoBuffer::ALIGN`. It keeps the
+memory allocated: a future that is dropped stops the hardware first, and one
+that is leaked, as by `mem::forget`, keeps the memory for good, so that hardware
+never uses memory that was freed. After such a leak, to use the bytes panics.
+
 ## HAL
 
 Drivers take the traits of `hal`, so that they do not depend on a SoC. SoCs
@@ -351,11 +374,9 @@ board makes the concrete types and hands them to the drivers.
   stack on top is [`usb_device`](../usb_device/README.md).
 - **SD buses.** An `sdmmc::Host` runs a `Command` on one of its slots, with
   the slot's `Config`: its width and frequency, which it sets up for each
-  command, as slots may share a clock. Data moves in a `Buffer`, which the
-  host's `Layout` allocates, or `Buffer::from_box` takes from memory allocated
-  as the layout asks. The transfer owns it and gives it back however it ends:
-  a future that is forgotten keeps it, so DMA never writes memory that was
-  freed. `card_interrupt` waits for an SDIO card's
+  command, as slots may share a clock. Data is a part of an
+  [`IoBuffer`](#buffers-for-devices), up to the host's `max_len`.
+  `card_interrupt` waits for an SDIO card's
   interrupt without the host, while other commands run. `sdmmc::SharedHost`
   lets slots share a host, each as an `sdmmc::Slot`. `sdio::Card` brings an SDIO
   card up on a slot, from 400 kHz on one data line to the width and frequency

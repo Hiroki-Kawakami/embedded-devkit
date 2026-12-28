@@ -140,6 +140,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 | [`driver_synopsys`](crates/driver/ip/synopsys/README.md) | peripherals of Synopsys' DesignWare that SoC vendors license |
 | [`driver_gpio_led`](crates/driver/generic/gpio_led/README.md) | an LED on a pin |
 | [`driver_gpio_button`](crates/driver/generic/gpio_button/README.md) | buttons on pins |
+| [`driver_sd_card`](crates/driver/generic/sd_card/README.md) | SD memory cards |
 | [`driver_sim_display`](crates/driver/sim/display/README.md) | the display of the simulator |
 | [`driver_sim_touch`](crates/driver/sim/touch/README.md) | the touch panel of the simulator |
 | [`soc_rp2`](crates/soc/rp2/README.md) | what Raspberry Pi's SoCs share beyond their peripherals: starting core 1, runners |

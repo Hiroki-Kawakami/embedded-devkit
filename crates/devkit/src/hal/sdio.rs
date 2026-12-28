@@ -5,10 +5,11 @@
 
 use alloc::sync::Arc;
 
-use super::sdmmc::{Buffer, Command, Config, Data, Direction, Host, Response, SharedHost, Slot, Width};
+use super::sdmmc::{Bytes, Command, Config, Data, Host, Response, SharedHost, Slot, Width};
 use super::{Error, Result};
 use crate::executor::sleep;
 use crate::time::Duration;
+use crate::{IoSlice, IoSliceMut};
 
 const IO_SEND_OP_COND: u8 = 5;
 const SEND_RELATIVE_ADDR: u8 = 3;
@@ -167,16 +168,16 @@ impl<H: Host> Card<H> {
         self.direct(true, function, address, value).await
     }
 
-    /// Reads `len` bytes into `buffer`: in blocks if `len` is a multiple of the
+    /// Reads into `out`: in blocks if its length is a multiple of the
     /// function's block size, and otherwise as one transfer of up to a block.
     /// The address goes up with the bytes if `increment`.
-    pub async fn read(&self, function: u8, address: u32, increment: bool, buffer: Buffer, len: usize) -> (Result<()>, Buffer) {
-        self.extended(Direction::Read, function, address, increment, buffer, len).await
+    pub async fn read(&self, function: u8, address: u32, increment: bool, out: impl Into<IoSliceMut<'_>>) -> Result<()> {
+        self.extended(function, address, increment, Bytes::Read(out.into())).await
     }
 
-    /// Writes the first `len` bytes of `buffer`, as `read` reads.
-    pub async fn write(&self, function: u8, address: u32, increment: bool, buffer: Buffer, len: usize) -> (Result<()>, Buffer) {
-        self.extended(Direction::Write, function, address, increment, buffer, len).await
+    /// Writes `data`, as `read` reads.
+    pub async fn write(&self, function: u8, address: u32, increment: bool, data: impl Into<IoSlice<'_>>) -> Result<()> {
+        self.extended(function, address, increment, Bytes::Write(data.into())).await
     }
 
     pub async fn card_interrupt(&self) -> Result<H::CardInterrupt> {
@@ -201,32 +202,24 @@ impl<H: Host> Card<H> {
         Ok(response as u8)
     }
 
-    async fn extended(
-        &self,
-        direction: Direction,
-        function: u8,
-        address: u32,
-        increment: bool,
-        buffer: Buffer,
-        len: usize,
-    ) -> (Result<()>, Buffer) {
+    async fn extended(&self, function: u8, address: u32, increment: bool, bytes: Bytes<'_>) -> Result<()> {
+        let len = bytes.len();
         let block_size = usize::from(self.block_sizes[usize::from(function & 7)]);
         let blocks = block_size != 0 && len != 0 && len % block_size == 0;
         let count = if blocks { len / block_size } else { len };
         let too_long = if blocks { count > 511 } else { len > 512 || (block_size != 0 && len > block_size) };
-        if len == 0 || len > buffer.len() || too_long {
-            return (Err(Error::InvalidArgument), buffer);
+        if len == 0 || too_long {
+            return Err(Error::InvalidArgument);
         }
-        let argument = if direction == Direction::Write { ARG_WRITE } else { 0 }
+        let argument = if matches!(bytes, Bytes::Write(_)) { ARG_WRITE } else { 0 }
             | u32::from(function & 7) << 28
             | if blocks { ARG_BLOCK_MODE } else { 0 }
             | if increment { ARG_INCREMENT } else { 0 }
             | (address & ADDRESS_MASK) << 9
             | (count as u32 & 0x1ff);
         let command = Command { index: IO_RW_EXTENDED, argument, response: Response::R5 };
-        let data = Data { buffer, len, block_size: if blocks { block_size } else { len }, direction };
-        let (result, buffer) = self.slot.transfer(&command, data).await;
-        (result.and_then(|response| check_r5(response[0])), buffer)
+        let data = Data { bytes, block_size: if blocks { block_size } else { len } };
+        check_r5(self.slot.transfer(&command, data).await?[0])
     }
 }
 

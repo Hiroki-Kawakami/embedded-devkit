@@ -38,6 +38,16 @@ impl Ldo {
         enable(channel, millivolts);
         Ok(Self { channel, _claim: claim })
     }
+
+    /// At the voltage of the LDO's own supply, usually 3.3 V.
+    pub fn pass(channel: usize) -> hal::Result<Self> {
+        if !(1..=CHANNELS).contains(&channel) {
+            return Err(Error::InvalidArgument);
+        }
+        let claim = CLAIMS.claim(channel - 1)?;
+        enable_with(channel, 0, 0, true);
+        Ok(Self { channel, _claim: claim })
+    }
 }
 
 impl Drop for Ldo {
@@ -59,14 +69,15 @@ pub(crate) fn is_on(channel: usize) -> bool {
 
 fn enable(channel: usize, millivolts: u32) {
     let (dref, mul) = dref_mul(channel - 1, millivolts);
-    enable_with(channel, dref, mul);
+    enable_with(channel, dref, mul, false);
 }
 
-/// At Vref * (1 + mul / 4), of a Vref that `dref` chooses, without a claim.
-pub(crate) fn enable_with(channel: usize, dref: u32, mul: u32) {
+/// At Vref * (1 + mul / 4), of a Vref that `dref` chooses, or at the voltage
+/// of its supply if `pass`, without a claim.
+pub(crate) fn enable_with(channel: usize, dref: u32, mul: u32, pass: bool) {
     let (control, analog) = (control(channel), analog(channel));
     analog.modify(|w| w.set_ana_0pa_en_cur_lim_0(true));
-    control.modify(|w| w.set_0pa_tieh_0(false));
+    control.modify(|w| w.set_0pa_tieh_0(pass));
     analog.modify(|w| {
         w.set_ana_0pa_dref_0(dref);
         w.set_ana_0pa_mul_0(mul);

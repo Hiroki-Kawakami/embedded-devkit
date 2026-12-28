@@ -16,8 +16,10 @@ pub enum Error {
     NoMemory,
     /// Something else has the part of the device.
     InUse,
-    /// The device was removed.
+    /// The device was removed, or the medium that was open.
     Removed,
+    /// There is no medium in the device.
+    NoMedia,
     /// The hardware that drives the device failed.
     Hardware(hal::Error),
 }

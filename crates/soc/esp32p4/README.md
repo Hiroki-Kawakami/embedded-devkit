@@ -352,7 +352,8 @@ from both cores, so a range is done 32 KB at a time, each in a critical section 
 
 `Ldo::new(channel, millivolts)` turns on VO1 to VO4 at 0.5 to 2.7 V until it is
 dropped, as ESP-IDF chooses the reference and the multiplier, with the
-calibration of VO3 and VO4 in the eFuse if it has one. VO2 is the PSRAM's.
+calibration of VO3 and VO4 in the eFuse if it has one. `Ldo::pass(channel)`
+gives the output the voltage of the LDOs' supply, 3.3 V. VO2 is the PSRAM's.
 
 ## LEDC
 
@@ -445,7 +446,7 @@ the PPA, with 1 KB of the interrupt stack left.
 
 ```rust
 let pins = Pins { clk: 12, cmd: 13, data: [11, 10, 9, 8] };
-let host = SharedHost::new(Sdmmc::new(&Config { slot0: false, slot1: Some(pins), pull_up: true })?);
+let host = SharedHost::new(Sdmmc::new(Config { slot0: None, slot1: Some(pins), pull_up: true })?);
 let card = sdio::Card::init(host, sdmmc::Config { slot: 1, width: Width::Four, frequency_hz: 40_000_000 }).await?;
 ```
 
@@ -459,11 +460,14 @@ this crate clocks it, routes its pins and gives it its descriptors.
   pins, through the GPIO matrix. Both have one or four data lines; eight, the
   switch to 1.8 V and the clocks of UHS-I are not supported yet, nor are card
   detection and write protection: a card is taken to be there, and writable.
+  The pins of slot 0 have a supply of their own: `Slot0` takes the LDO, if one
+  powers it, as `Ldo::pass(4)` for 3.3 V.
 - **Clocks.** The controller runs at 40 MHz from the 160 MHz PLL, and each slot
   divides it for its card, so that the slots do not change each other's clock:
   40 MHz, 20 MHz, and from there down by even dividers, to 400 kHz for cards
   that start. A command sets the divider and the width of its slot when they
-  change.
+  change, and the time that data may take, 100 ms, which the slots share in
+  cycles of their clocks.
 - **Data.** Buffers are of internal memory or PSRAM that the DMA reaches, of up
   to 64 KB, through 16 descriptors in internal memory that are written through
   its address without the cache. Transfers of 4 KB and more wait for the

@@ -19,8 +19,10 @@ That of [`generic_esp32p4`](../generic_esp32p4/README.md#console).
 | GPIO23 | the interrupt of the touch controller |
 | GPIO24, GPIO25 | USB |
 | GPIO12, GPIO13, GPIO11 to GPIO8 | CLK, CMD and DAT0 to DAT3 of the ESP32-C6, on slot 1 of the SD/MMC host |
+| GPIO43, GPIO44, GPIO39 to GPIO42 | CLK, CMD and DAT0 to DAT3 of the microSD slot, on slot 0 of the SD/MMC host |
 | GPIO15 | EN of the ESP32-C6, low in reset |
 | LDO VO3 | the PHY of MIPI DSI, at 2.5 V |
+| LDO VO4 | the pins of the microSD slot, at 3.3 V |
 
 | IO expander 0x43 | | IO expander 0x44 | |
 |---|---|---|---|
@@ -38,8 +40,8 @@ The other pins are inputs.
 
 `init` moves the console to a [device](../../devkit/docs/device.md), sets up the
 IO expanders, resets the LCD and the touch panel, and registers the display, the
-touch panel, the IMU and the Wi-Fi of the ESP32-C6 with its station's network
-interface.
+touch panel, the IMU, the microSD slot and the Wi-Fi of the ESP32-C6 with its
+station's network interface.
 
 The body is upright in portrait, as the LCD's picture is before it is turned.
 
@@ -47,6 +49,13 @@ The ESP32-C6 is [`driver_esp_hosted`](../../driver/device/esp_hosted/README.md),
 on four data lines at 40 MHz with the internal pull-ups. The second IO expander
 powers it, and GPIO15 holds it in reset until its Wi-Fi starts. Its firmware
 has to speak esp-hosted 2.12.
+
+The microSD slot is [`driver_sd_card`](../../driver/generic/sd_card/README.md),
+on four data lines at 40 MHz with the internal pull-ups. It has no detection
+pin. A card of 16 GB reads 17 MB/s in parts of 64 KB, and 15 MB/s while the
+Wi-Fi scans. It shares the SD/MMC host with the ESP32-C6, whose commands go
+through while the card programs, but wait while it pauses amid a write: a round
+trip of 19 ms took up to 171 ms.
 
 The LCD is one of three, told apart by the touch panel that comes with it:
 

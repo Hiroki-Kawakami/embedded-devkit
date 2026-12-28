@@ -12,6 +12,7 @@ by which driver or how many there are.
 | `display` | screens that show layers of pixels from buffers in memory |
 | `touch` | touch panels and pads, which report where fingers are |
 | `sensor` | sensors, which report what they measure, such as acceleration and temperature |
+| `block` | storage that is read and written in blocks, such as slots for memory cards |
 | `netif` | network interfaces, which send and receive frames |
 | `wireless` | radio modules and chips, with the wireless protocols that each has |
 
@@ -32,7 +33,7 @@ same for all kinds:
 | `downcast_ref::<T>()` | the driver, if it is a `T`: for what only that driver has |
 
 Handles are clones of one entry, which holds the driver itself. Errors are
-`InvalidArgument`, `Unsupported`, `NoMemory`, `InUse`, `Removed`, and
+`InvalidArgument`, `Unsupported`, `NoMemory`, `InUse`, `Removed`, `NoMedia`, and
 `Hardware` with the HAL's error.
 
 `watch` calls back with the devices there are before it returns, and then
@@ -332,6 +333,43 @@ another. The driver tells what it took, or that it rests, with `set`, and report
 each sample with `emit`, with the time it was measured. A chip with a queue of
 samples is one `emit` for each. What it measures at different times is a device
 of its own.
+
+## Block devices
+
+A block device holds a medium that is read and written in blocks. The device
+stays registered while there is no medium in it, as a slot without a card.
+
+```rust
+let slot = BlockDevice::first().unwrap();
+slot.inserted().await;
+let session = slot.open()?;
+let mut buffer = IoBuffer::new(4096)?;
+session.read(0, &mut buffer).await?;
+session.write(8, buffer.slice(..512)).await?;
+session.removed().await;
+```
+
+`inserted` waits for a medium, and also returns if the device is removed. `open`
+returns `NoMedia` without one, and `InUse` while another has it open: only one
+at a time, usually a file system. The `Session` is of the medium that is there.
+Once that is taken out, its operations return `Removed`, also after the same one
+is back, since it may have been changed elsewhere; `open` opens the next one,
+even if the old session is still there.
+
+`info` of the session has the size of the blocks, how many there are and whether
+the medium is read-only, when `write` is `Unsupported`. `read` and `write` take
+whole blocks, from a block on, of any number, in an
+[`IoBuffer`](../README.md#buffers-for-devices). Those of one device run one at a
+time. When `write` returns, the medium keeps the data without power; if it fails
+or is dropped, some of the blocks may have been written.
+
+### Drivers
+
+A driver has `info`, `run`, `read` and `write`. `run` looks for the medium, and
+tells the `Medium` it gets when one is `inserted`, with its `MediaInfo`, and
+`removed`, which waits for the operation that runs. `read` and `write` are
+called one at a time, with what the medium has, and only between the two. If one
+finds the medium gone, it returns `Removed`, which ends the session at once.
 
 ## Network interfaces
 

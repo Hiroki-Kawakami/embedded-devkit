@@ -8,13 +8,15 @@ use std::sync::{Arc as StdArc, Mutex as StdMutex};
 use std::vec::Vec;
 
 use super::*;
+use crate::IoBuffer;
 use crate::executor::block_on;
-use crate::hal::sdmmc::{self, Layout};
-use crate::heap::Caps;
+use crate::hal::sdmmc;
+use crate::heap::tests::use_global_heap;
 
 /// An SDIO card of one function, with high speed, that takes four data lines.
+/// Of data, the log has the length, the block size and whether it is written.
 struct FakeHost {
-    log: StdArc<StdMutex<Vec<(Config, Command, Option<(usize, usize, Direction)>)>>>,
+    log: StdArc<StdMutex<Vec<(Config, Command, Option<(usize, usize, bool)>)>>>,
     registers: HashMap<(u8, u32), u8>,
     op_conds: usize,
     /// The flags of the next R5.
@@ -31,7 +33,7 @@ impl sdmmc::CardInterrupt for NoInterrupt {
 }
 
 impl FakeHost {
-    fn new() -> (Self, StdArc<StdMutex<Vec<(Config, Command, Option<(usize, usize, Direction)>)>>>) {
+    fn new() -> (Self, StdArc<StdMutex<Vec<(Config, Command, Option<(usize, usize, bool)>)>>>) {
         let log = StdArc::new(StdMutex::new(Vec::new()));
         let mut registers = HashMap::new();
         registers.insert((0, CCCR_HIGH_SPEED), HIGH_SPEED_SUPPORT);
@@ -42,8 +44,8 @@ impl FakeHost {
 impl Host for FakeHost {
     type CardInterrupt = NoInterrupt;
 
-    fn layout(&self) -> Layout {
-        Layout { align: 4, caps: Caps::empty() }
+    fn max_len(&self) -> usize {
+        65536
     }
 
     async fn command(&mut self, config: &Config, command: &Command) -> Result<[u32; 4]> {
@@ -76,14 +78,15 @@ impl Host for FakeHost {
         Ok([response, 0, 0, 0])
     }
 
-    async fn transfer(&mut self, config: &Config, command: &Command, mut data: Data) -> (Result<[u32; 4]>, Buffer) {
-        self.log.lock().unwrap().push((*config, *command, Some((data.len, data.block_size, data.direction))));
-        if data.direction == Direction::Read {
-            for (i, byte) in data.buffer.bytes_mut()[..data.len].iter_mut().enumerate() {
+    async fn transfer(&mut self, config: &Config, command: &Command, data: Data<'_>) -> Result<[u32; 4]> {
+        let write = matches!(data.bytes, Bytes::Write(_));
+        self.log.lock().unwrap().push((*config, *command, Some((data.bytes.len(), data.block_size, write))));
+        if let Bytes::Read(mut out) = data.bytes {
+            for (i, byte) in out.iter_mut().enumerate() {
                 *byte = i as u8;
             }
         }
-        (Ok([core::mem::take(&mut self.flags), 0, 0, 0]), data.buffer)
+        Ok([core::mem::take(&mut self.flags), 0, 0, 0])
     }
 
     fn card_interrupt(&mut self, _slot: u8) -> Result<NoInterrupt> {
@@ -93,7 +96,7 @@ impl Host for FakeHost {
 
 const CONFIG: Config = Config { slot: 1, width: Width::Four, frequency_hz: 40_000_000 };
 
-fn card() -> (Card<FakeHost>, StdArc<StdMutex<Vec<(Config, Command, Option<(usize, usize, Direction)>)>>>) {
+fn card() -> (Card<FakeHost>, StdArc<StdMutex<Vec<(Config, Command, Option<(usize, usize, bool)>)>>>) {
     let (host, log) = FakeHost::new();
     let card = block_on(Card::init(SharedHost::new(host), CONFIG)).unwrap();
     (card, log)
@@ -115,28 +118,26 @@ fn a_card_comes_up_slowly_then_at_its_width_and_speed() {
 
 #[test]
 fn transfers_go_in_blocks_or_bytes() {
+    let _heap = use_global_heap();
     let (mut card, log) = card();
     block_on(async {
         card.set_block_size(1, 512).await.unwrap();
         card.enable_function(1).await.unwrap();
-        let buffer = card.host().layout().allocate(1024, Caps::empty()).unwrap();
-        let (result, buffer) = card.read(1, 0x1f000, true, buffer, 1024).await;
-        result.unwrap();
-        assert_eq!(buffer.bytes()[3], 3);
-        let (result, buffer) = card.write(1, 0x44, false, buffer, 32).await;
-        result.unwrap();
-        let (result, _) = card.read(1, 0, true, buffer, 600).await;
-        assert_eq!(result, Err(Error::InvalidArgument));
+        let mut buffer = IoBuffer::new(1024).unwrap();
+        card.read(1, 0x1f000, true, &mut buffer).await.unwrap();
+        assert_eq!(buffer[3], 3);
+        card.write(1, 0x44, false, buffer.slice(..32)).await.unwrap();
+        assert_eq!(card.read(1, 0, true, buffer.slice_mut(..600)).await, Err(Error::InvalidArgument));
     });
     let log = log.lock().unwrap();
     let transfers: Vec<_> = log.iter().filter_map(|(_, command, data)| data.map(|data| (command.argument, data))).collect();
     assert_eq!(transfers.len(), 2);
     let (argument, data) = transfers[0];
     assert_eq!(argument, 1 << 28 | ARG_BLOCK_MODE | ARG_INCREMENT | 0x1f000 << 9 | 2);
-    assert_eq!(data, (1024, 512, Direction::Read));
+    assert_eq!(data, (1024, 512, false));
     let (argument, data) = transfers[1];
     assert_eq!(argument, ARG_WRITE | 1 << 28 | 0x44 << 9 | 32);
-    assert_eq!(data, (32, 32, Direction::Write));
+    assert_eq!(data, (32, 32, true));
 }
 
 #[test]

@@ -9,6 +9,7 @@ fun devkit => devkit.board {
     "driver_mipi_dsi_display",
     "driver_pi4ioe",
     "driver_pwm_brightness",
+    "driver_sd_card",
     "driver_st712x",
     "soc_esp32p4",
   ],

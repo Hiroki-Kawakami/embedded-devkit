@@ -9,17 +9,18 @@
 use core::cell::UnsafeCell;
 use core::ptr;
 
+use devkit::IoBuffer;
 use devkit::cache;
 use devkit::claim::{Claim, Claims};
 use devkit::executor::sleep;
-use devkit::hal::sdmmc::{self, Buffer, Command, Config as SlotConfig, Data, Direction, Host, Layout, Response, Width};
+use devkit::hal::sdmmc::{self, Bytes, Command, Config as SlotConfig, Data, Host, Response, Width};
 use devkit::hal::{self, Error};
-use devkit::heap::Caps;
 use devkit::time::{Duration, Instant};
 use driver_synopsys::dw_mshc::{self, Controller, Descriptor, Descriptors, handler};
 
 use crate::gpio::{GPIO, Pin, Pull};
 use crate::interrupt::{Interrupt, Source};
+use crate::ldo::Ldo;
 use crate::regs::{HP_SYS_CLKRST, LP_AON_CLKRST};
 
 const SLOTS: usize = 2;
@@ -33,6 +34,8 @@ const NON_CACHEABLE: usize = 0x4000_0000;
 /// Transfers of this length and more wait for the interrupt; shorter ones end
 /// sooner than it would wake a thread.
 const INTERRUPT_LEN: usize = 4096;
+const GO_IDLE_STATE: u8 = 0;
+const STOP_TRANSMISSION: u8 = 12;
 const DATA_TIMEOUT_MS: u32 = 100;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(1);
 const BUSY_POLL: Duration = Duration::from_micros(100);
@@ -70,10 +73,14 @@ pub struct Pins {
     pub data: [usize; 4],
 }
 
+/// Slot 0, on GPIO43 (CLK), GPIO44 (CMD) and GPIO39 to GPIO42 (DAT0 to DAT3).
+pub struct Slot0 {
+    /// What powers these pins, if an LDO of the chip does.
+    pub supply: Option<Ldo>,
+}
+
 pub struct Config {
-    /// Slot 0, on GPIO43 (CLK), GPIO44 (CMD) and GPIO39 to GPIO42 (DAT0 to
-    /// DAT3).
-    pub slot0: bool,
+    pub slot0: Option<Slot0>,
     pub slot1: Option<Pins>,
     /// The internal pull-ups of CMD and the data lines, which are weak: for
     /// boards without resistors of their own.
@@ -91,10 +98,10 @@ struct Slot {
 /// The controller and the pins of its slots. It stops when dropped, which
 /// must be done in a thread.
 ///
-/// Slots run up to 40 MHz, with one or four data lines. Data is in a `Buffer`
-/// of internal memory or PSRAM, of up to 64 KB.
+/// Slots run up to 40 MHz, with one or four data lines.
 pub struct Sdmmc {
     slots: [Option<Slot>; SLOTS],
+    _supply: Option<Ldo>,
     descriptors: Descriptors,
     _interrupt: Interrupt,
     _claim: Claim,
@@ -102,9 +109,9 @@ pub struct Sdmmc {
 
 impl Sdmmc {
     /// `InvalidArgument` if there are no such pins.
-    pub fn new(config: &Config) -> hal::Result<Self> {
+    pub fn new(config: Config) -> hal::Result<Self> {
         let claim = CLAIMS.claim(0)?;
-        let slot0 = config.slot0.then(|| slot(0, &SLOT0_PINS, config.pull_up)).transpose()?;
+        let slot0 = config.slot0.is_some().then(|| slot(0, &SLOT0_PINS, config.pull_up)).transpose()?;
         let slot1 = config.slot1.as_ref().map(|pins| slot(1, pins, config.pull_up)).transpose()?;
         let arg = ptr::from_ref(&CONTROLLER).cast_mut().cast();
         let interrupt = unsafe { Interrupt::new(Source::SdioHost, None, handler::<SLOTS>, arg) }?;
@@ -143,7 +150,8 @@ impl Sdmmc {
         let descriptors =
             Descriptors { cpu: (table.addr() + NON_CACHEABLE) as *mut Descriptor, dma: table.addr() as u32, count: DESCRIPTOR_COUNT };
         interrupt.enable();
-        Ok(Self { slots: [slot0, slot1], descriptors, _interrupt: interrupt, _claim: claim })
+        let supply = config.slot0.and_then(|slot0| slot0.supply);
+        Ok(Self { slots: [slot0, slot1], _supply: supply, descriptors, _interrupt: interrupt, _claim: claim })
     }
 
     fn slot(&mut self, config: &SlotConfig) -> hal::Result<(usize, bool)> {
@@ -160,9 +168,10 @@ impl Sdmmc {
             CONTROLLER_HZ.div_ceil(2 * config.frequency_hz)
         };
         let divider = u8::try_from(divider).map_err(|_| Error::Unsupported)?;
+        let hz = if divider == 0 { CONTROLLER_HZ } else { CONTROLLER_HZ / (2 * u32::from(divider)) };
+        CONTROLLER.set_data_timeout(DATA_TIMEOUT_MS * (hz / 1000));
         if slot.applied != Some((divider, config.width)) {
-            let hz = if divider == 0 { CONTROLLER_HZ } else { CONTROLLER_HZ / (2 * u32::from(divider)) };
-            CONTROLLER.set_clock(index, divider, DATA_TIMEOUT_MS * (hz / 1000))?;
+            CONTROLLER.set_clock(index, divider)?;
             CONTROLLER.set_width(index, if config.width == Width::One { dw_mshc::Width::One } else { dw_mshc::Width::Four });
             slot.applied = Some((divider, config.width));
         }
@@ -183,7 +192,8 @@ impl Sdmmc {
             index: command.index,
             argument: command.argument,
             response,
-            init: first || command.index == 0,
+            init: first || command.index == GO_IDLE_STATE,
+            stop: command.index == STOP_TRANSMISSION,
         };
         let result = unsafe { CONTROLLER.command(slot, &hardware, data, &self.descriptors) }.await;
         if result.is_ok() && command.response == Response::R1b {
@@ -242,28 +252,25 @@ impl Drop for Sdmmc {
 impl Host for Sdmmc {
     type CardInterrupt = CardInterrupt;
 
-    fn layout(&self) -> Layout {
-        Layout { align: 4, caps: Caps::DMA }
+    fn max_len(&self) -> usize {
+        DESCRIPTOR_COUNT * dw_mshc::DESCRIPTOR_MAX
     }
 
     async fn command(&mut self, config: &SlotConfig, command: &Command) -> hal::Result<[u32; 4]> {
         self.run(config, command, None).await
     }
 
-    async fn transfer(&mut self, config: &SlotConfig, command: &Command, mut data: Data) -> (hal::Result<[u32; 4]>, Buffer) {
-        let len = data.len;
-        if len == 0 || data.block_size == 0 || len % data.block_size != 0 || len.next_multiple_of(4) > data.buffer.len() {
-            return (Err(Error::InvalidArgument), data.buffer);
-        }
-        let hardware = dw_mshc::Data {
-            address: data.buffer.bytes_mut().as_mut_ptr().addr(),
-            len,
-            block_size: data.block_size,
-            write: data.direction == Direction::Write,
-            interrupt: len >= INTERRUPT_LEN,
+    async fn transfer(&mut self, config: &SlotConfig, command: &Command, data: Data<'_>) -> hal::Result<[u32; 4]> {
+        let (address, len, write) = match &data.bytes {
+            Bytes::Read(slice) => (slice.as_ptr().addr(), slice.len(), false),
+            Bytes::Write(slice) => (slice.as_ptr().addr(), slice.len(), true),
         };
-        let result = self.run(config, command, Some(&hardware)).await;
-        (result, data.buffer)
+        if !address.is_multiple_of(IoBuffer::ALIGN) {
+            return Err(Error::InvalidArgument);
+        }
+        let hardware =
+            dw_mshc::Data { address, len, block_size: data.block_size, write, interrupt: len >= INTERRUPT_LEN };
+        self.run(config, command, Some(&hardware)).await
     }
 
     fn card_interrupt(&mut self, slot: u8) -> hal::Result<CardInterrupt> {

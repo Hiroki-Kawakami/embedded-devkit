@@ -21,6 +21,7 @@ pub mod device;
 pub mod executor;
 pub mod hal;
 pub mod heap;
+mod io_buffer;
 pub mod log;
 pub mod math;
 pub mod partition;
@@ -34,6 +35,7 @@ pub mod time;
 mod zeroable;
 
 pub use devkit_macros::code;
+pub use io_buffer::{IoBuffer, IoSlice, IoSliceMut};
 pub use ring_buffer::RingBuffer;
 pub use zeroable::Zeroable;
 

@@ -16,13 +16,13 @@ use devkit::device::netif::{Frame, TransmitError};
 use devkit::executor::{block_on, sleep, timeout};
 use devkit::hal::gpio::OutputPin;
 use devkit::hal::sdio::Card;
-use devkit::hal::sdmmc::{Buffer, CardInterrupt, Config, Host, SharedHost};
+use devkit::hal::sdmmc::{CardInterrupt, Config, Host, SharedHost};
 use devkit::hal::{Error, Result};
 use devkit::heap::Caps;
 use devkit::sync::{Mutex, OnceLock, Receiver, Semaphore, Sender, Signal, Spinlock, channel};
 use devkit::thread;
 use devkit::time::{Duration, Instant};
-use devkit::{error, info, warn};
+use devkit::{IoBuffer, error, info, warn};
 
 use crate::wire::{self, Header, If};
 
@@ -62,14 +62,14 @@ pub trait Receivers: Send + Sync {
 }
 
 struct Item {
-    buffer: Buffer,
+    buffer: IoBuffer,
     len: usize,
     control: bool,
 }
 
 struct Lane {
-    free_tx: Sender<Buffer>,
-    free_rx: Receiver<Buffer>,
+    free_tx: Sender<IoBuffer>,
+    free_rx: Receiver<IoBuffer>,
     queue_tx: Sender<Item>,
     queue_rx: Receiver<Item>,
 }
@@ -77,12 +77,11 @@ struct Lane {
 impl Lane {
     // DMA out of PSRAM costs about half again per block written, so what is
     // sent stays in internal memory; what is received barely notices.
-    fn new<H: Host>(host: &SharedHost<H>, count: usize) -> Result<Self> {
+    fn new(count: usize) -> Result<Self> {
         let (free_tx, free_rx) = channel(count);
         let (queue_tx, queue_rx) = channel(count);
         for _ in 0..count {
-            let buffer = host.layout().allocate(padded(wire::BUF_SIZE), Caps::INTERNAL).map_err(|_| no_memory())?;
-            let _ = free_tx.try_send(buffer);
+            let _ = free_tx.try_send(allocate(padded(wire::BUF_SIZE), Caps::INTERNAL)?);
         }
         Ok(Self { free_tx, free_rx, queue_tx, queue_rx })
     }
@@ -91,7 +90,7 @@ impl Lane {
 /// A receive buffer whose station frames may be kept: it is read into again
 /// once all of them are dropped.
 struct RxBuf {
-    buffer: Spinlock<Option<Buffer>>,
+    buffer: Spinlock<Option<IoBuffer>>,
     index: usize,
     holds: AtomicU32,
     free: Sender<usize>,
@@ -174,10 +173,11 @@ impl<H: Host, P: OutputPin> Transport<H, P> {
             return Ok(());
         }
         if !started.threads {
-            let _ = self.control.set(Lane::new(&self.host, CONTROL_BUF_NUM)?);
-            let _ = self.data.set(Lane::new(&self.host, TX_BUF_NUM)?);
-            self.spawn("hosted_tx", |this| block_on(this.send_loop()))?;
-            let receive = Receive::new(&self.host)?;
+            let _ = self.control.set(Lane::new(CONTROL_BUF_NUM)?);
+            let _ = self.data.set(Lane::new(TX_BUF_NUM)?);
+            let small = allocate(BLOCK, Caps::INTERNAL)?;
+            self.spawn("hosted_tx", |this| block_on(this.send_loop(small)))?;
+            let receive = Receive::new()?;
             self.spawn("hosted_rx", move |this| block_on(this.receive_loop(receive)))?;
             started.threads = true;
         }
@@ -281,8 +281,8 @@ impl<H: Host, P: OutputPin> Transport<H, P> {
         Ok(())
     }
 
-    fn queue(&self, mut buffer: Buffer, if_type: If, flags: u8, data: &[u8]) {
-        let bytes = buffer.bytes_mut();
+    fn queue(&self, mut buffer: IoBuffer, if_type: If, flags: u8, data: &[u8]) {
+        let bytes = &mut buffer[..];
         let header = Header { if_type: if_type as u8, flags, len: data.len() as u16, offset: wire::HEADER_LEN as u16, pkt_type: 0 };
         header.write(bytes);
         bytes[wire::HEADER_LEN..wire::HEADER_LEN + data.len()].copy_from_slice(data);
@@ -294,7 +294,7 @@ impl<H: Host, P: OutputPin> Transport<H, P> {
         self.pending.give();
     }
 
-    fn free(&self, buffer: Buffer, control: bool) {
+    fn free(&self, buffer: IoBuffer, control: bool) {
         let lane = self.lane(if control { If::Serial } else { If::Sta });
         let _ = lane.free_tx.try_send(buffer);
         if !control
@@ -309,9 +309,8 @@ impl<H: Host, P: OutputPin> Transport<H, P> {
         self.card.with(|card| card.clone())
     }
 
-    async fn send_loop(self: Arc<Self>) {
+    async fn send_loop(self: Arc<Self>, mut small: IoBuffer) {
         let mut held: [Option<Item>; 2] = [None, None];
-        let mut small = None;
         loop {
             let control_waiting = peek(&mut held[0], &self.lane(If::Serial).queue_rx);
             let data_waiting = peek(&mut held[1], &self.lane(If::Sta).queue_rx);
@@ -335,7 +334,7 @@ impl<H: Host, P: OutputPin> Transport<H, P> {
                     pop(&mut held, wire::BUF_SIZE - item.len, &self.lane(If::Serial).queue_rx, &self.lane(If::Sta).queue_rx)
                 {
                     let len = item.len;
-                    item.buffer.bytes_mut()[len..len + next.len].copy_from_slice(&next.buffer.bytes()[..next.len]);
+                    item.buffer[len..len + next.len].copy_from_slice(&next.buffer[..next.len]);
                     item.len += next.len;
                     self.free(next.buffer, next.control);
                 }
@@ -345,37 +344,26 @@ impl<H: Host, P: OutputPin> Transport<H, P> {
                 sleep(TOKEN_POLL).await;
             }
             let address = wire::DATA_END_ADDR - item.len as u32;
-            let (result, buffer) = card.write(FUNCTION, address, true, item.buffer, padded(item.len)).await;
-            match result {
+            match card.write(FUNCTION, address, true, item.buffer.slice(..padded(item.len))).await {
                 Ok(()) => {
                     let count = self.tx_count.load(Ordering::Relaxed);
                     self.tx_count.store(count.wrapping_add(need) & wire::TOKEN_MASK, Ordering::Relaxed);
                 }
                 Err(error) => error!("writing {} bytes: {error:?}", item.len),
             }
-            self.free(buffer, item.control);
+            self.free(item.buffer, item.control);
         }
     }
 
-    async fn have_tokens(&self, card: &Card<H>, small: &mut Option<Buffer>, need: u32) -> bool {
+    async fn have_tokens(&self, card: &Card<H>, small: &mut IoBuffer, need: u32) -> bool {
         let available = |tokens: u32| (tokens.wrapping_sub(self.tx_count.load(Ordering::Relaxed)) & wire::TOKEN_MASK) >= need;
         if available(self.tokens.load(Ordering::Relaxed)) {
             return true;
         }
-        let buffer = match small.take() {
-            Some(buffer) => buffer,
-            None => match self.host.layout().allocate(BLOCK, Caps::INTERNAL) {
-                Ok(buffer) => buffer,
-                Err(_) => return false,
-            },
-        };
-        let (result, buffer) = card.read(FUNCTION, wire::REG_TOKEN_RDATA, true, buffer, 4).await;
-        let word = u32::from_le_bytes([buffer.bytes()[0], buffer.bytes()[1], buffer.bytes()[2], buffer.bytes()[3]]);
-        *small = Some(buffer);
-        if result.is_err() {
+        if card.read(FUNCTION, wire::REG_TOKEN_RDATA, true, small.slice_mut(..4)).await.is_err() {
             return false;
         }
-        let tokens = (word >> 16) & wire::TOKEN_MASK;
+        let tokens = (word(small, 0) >> 16) & wire::TOKEN_MASK;
         self.tokens.store(tokens, Ordering::Relaxed);
         available(tokens)
     }
@@ -411,15 +399,10 @@ impl<H: Host, P: OutputPin> Transport<H, P> {
     }
 
     async fn receive(&self, card: &Card<H>, receive: &mut Receive) -> Result<()> {
-        let Some(small) = receive.small.take() else { return Err(no_memory()) };
-        let (result, small) = card.read(FUNCTION, wire::REG_TOKEN_RDATA, true, small, STATUS_LEN).await;
-        let word = |reg: u32| {
-            let at = (reg - wire::REG_TOKEN_RDATA) as usize;
-            u32::from_le_bytes([small.bytes()[at], small.bytes()[at + 1], small.bytes()[at + 2], small.bytes()[at + 3]])
-        };
-        let (token, int_raw, pkt_len) = (word(wire::REG_TOKEN_RDATA), word(wire::REG_INT_RAW), word(wire::REG_PKT_LEN));
-        receive.small = Some(small);
-        result?;
+        card.read(FUNCTION, wire::REG_TOKEN_RDATA, true, receive.small.slice_mut(..STATUS_LEN)).await?;
+        let status = |reg: u32| word(&receive.small, (reg - wire::REG_TOKEN_RDATA) as usize);
+        let (token, int_raw, pkt_len) =
+            (status(wire::REG_TOKEN_RDATA), status(wire::REG_INT_RAW), status(wire::REG_PKT_LEN));
         self.tokens.store((token >> 16) & wire::TOKEN_MASK, Ordering::Relaxed);
         for (i, byte) in int_raw.to_le_bytes().into_iter().enumerate() {
             if byte != 0 {
@@ -447,14 +430,14 @@ impl<H: Host, P: OutputPin> Transport<H, P> {
             }
             None => receive.spare.take(),
         };
-        let Some(buffer) = buffer else { return Err(no_memory()) };
+        let Some(mut buffer) = buffer else { return Err(no_memory()) };
         let address = wire::DATA_END_ADDR - len as u32;
-        let (result, buffer) = card.read(FUNCTION, address, true, buffer, padded(len)).await;
+        let result = card.read(FUNCTION, address, true, buffer.slice_mut(..padded(len))).await;
         self.rx_bytes.store((rx_bytes + len as u32) & wire::PKT_LEN_MASK, Ordering::Relaxed);
         if let Err(error) = result {
             error!("reading {len} bytes: {error:?}");
         } else {
-            self.dispatch(&buffer.bytes()[..len], lent, &mut receive.log).await;
+            self.dispatch(&buffer[..len], lent, &mut receive.log).await;
         }
         match lent {
             Some(lent) => {
@@ -544,10 +527,10 @@ impl<H: Host, P: OutputPin> Transport<H, P> {
 
 /// What the receiving thread owns.
 struct Receive {
-    small: Option<Buffer>,
+    small: IoBuffer,
     bufs: [&'static RxBuf; RX_BUF_NUM],
     free: Receiver<usize>,
-    spare: Option<Buffer>,
+    spare: Option<IoBuffer>,
     log: LogLine,
 }
 
@@ -555,9 +538,7 @@ impl Receive {
     /// Frames go up still in the buffer they were read into, so there are
     /// several; while all are kept, the spare is read into and its frames
     /// copied out.
-    fn new<H: Host>(host: &SharedHost<H>) -> Result<Self> {
-        let layout = host.layout();
-        let allocate = |len, caps| layout.allocate(len, caps).map_err(|_| no_memory());
+    fn new() -> Result<Self> {
         let (free_tx, free) = channel(RX_BUF_NUM);
         let mut bufs = Vec::with_capacity(RX_BUF_NUM);
         for index in 0..RX_BUF_NUM {
@@ -574,7 +555,7 @@ impl Receive {
         }
         let Ok(bufs) = <[&'static RxBuf; RX_BUF_NUM]>::try_from(bufs) else { unreachable!() };
         let spare = allocate(padded(RX_STREAM_MAX), Caps::empty())?;
-        Ok(Self { small: Some(allocate(BLOCK, Caps::INTERNAL)?), bufs, free, spare: Some(spare), log: LogLine::new() })
+        Ok(Self { small: allocate(BLOCK, Caps::INTERNAL)?, bufs, free, spare: Some(spare), log: LogLine::new() })
     }
 }
 
@@ -606,6 +587,14 @@ fn pop(held: &mut [Option<Item>; 2], room: usize, control: &Receiver<Item>, data
         }
     }
     None
+}
+
+fn word(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
+
+fn allocate(len: usize, caps: Caps) -> Result<IoBuffer> {
+    IoBuffer::new_in(len, caps).map_err(|_| no_memory())
 }
 
 fn no_memory() -> Error {
