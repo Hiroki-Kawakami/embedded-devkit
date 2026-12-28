@@ -78,8 +78,8 @@ Only the function itself and what the compiler inlines into it.
 - **`async fn`** is rejected, as it would only apply to making the future, not to
   its body. Put it on functions that the body calls.
 - **Functions of the compiler**, such as `memcpy` or `__clzsi2`, cannot have it.
-  They have names that the ABI defines, so an arch can replace them with its own,
-  which can. Copying a value that is not aligned is enough for a call to
+  They have names that the ABI defines, so an arch or a SoC can replace them with
+  its own, which can. Copying a value that is not aligned is enough for a call to
   `__aeabi_memcpy`. Returning a tuple from a critical section can cause that;
   writing to a variable outside the closure avoids it.
 - **Constants**, such as `static` tables, stay in flash.

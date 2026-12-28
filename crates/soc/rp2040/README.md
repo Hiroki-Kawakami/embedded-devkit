@@ -11,6 +11,7 @@ bootloader and the runners are those of [`soc_rp2`](../rp2/README.md).
 | Both cores, threads | yes | `cores` selects 1 or 2 |
 | Time | yes | `Instant`; there is no API for the alarms that the kernel does not use |
 | Interrupts | yes | `interrupt::Interrupt` |
+| Hardware dividers | yes | for all divisions of integers; see [Division](#division) |
 | GPIO | yes | see [GPIO](#gpio); no synchronous input or groups of pins yet |
 | I2C | partly | see [I2C](#i2c); controller only, without DMA |
 | UART | partly | see [UART](#uart); no DMA, flow control or other formats than 8N1 |
@@ -58,6 +59,7 @@ a whole number of MHz, and at least 5 MHz for the PLL.
 
 | `code` | default | |
 |---|---|---|
+| `division` | `ram` | [divisions of integers](#division) |
 | `kernel` | `ram` | see [code placement](../../../docs/code-placement.md) |
 | `uart_isr` | `normal` | the interrupt handler of buffered UARTs, and what fills and empties their FIFOs |
 
@@ -116,6 +118,16 @@ about to be interrupted anyway.
 Two spinlocks of SIO are taken: 30 for atomics and 31 for critical sections. Both
 are released at the start, as a reset of only the cores leaves them taken. While
 a core waits for a critical section, its interrupts stay on if they were.
+
+## Division
+
+The Cortex-M0+ has no instruction to divide. For `/` and `%` of integers up to 64
+bits, the compiler calls functions that `divider.rs` defines, with the divider
+that SIO has for each core. 64-bit divisions take several on it.
+
+Interrupts are off for each use of the divider, about 20 cycles, so threads and
+interrupt handlers can divide without saving its state. A 64-bit division lets
+them in between.
 
 ## Interrupts
 
@@ -367,8 +379,25 @@ With the kernel in RAM and the rest in flash:
 | switching between tasks of an executor | 9.7 µs |
 | from a pin's level to the end of its `wait`, including a task that ends | 55 to 60 µs, and 140 µs the first time |
 | stack that 10 I2C transactions with `block_on` added to a thread | 360 bytes, and 2.4 KB in a debug build |
-| `Instant` + `Duration` | 1.5 µs for 200 µs, 2.9 µs for about 5,000 s |
-| `Instant` - `Instant` | 0.5 µs for 200 µs, 4.2 µs for about 5,000 s |
+| `Instant` + `Duration` | 0.7 µs for 200 µs, 1.8 µs for about 5,000 s |
+| `Instant` - `Instant` | 0.9 µs for 200 µs, 3.1 µs for about 5,000 s |
+
+### Division
+
+Cycles, with the call. With `xip`, the calling code is in flash and `division` in
+RAM, so each takes 12 more to get there than with `lrun`.
+
+| | `lrun` | `xip` |
+|---|---|---|
+| `u32` | 29 | 41 |
+| `i32` | 35 | 47 |
+| `u64`, both less than 2^32 | 81 | 93 |
+| `u64` by 1,000 | 173 | 185 |
+| `u64` by 1,000,000 | 237 to 261 | 249 to 273 |
+| `u64` by more than 2^32 | 367 | 379 |
+| `i64` by 1,000,000 | 318 | 330 |
+
+All of `division` is about 0.9 KB.
 
 ### Flash
 

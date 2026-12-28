@@ -11,6 +11,7 @@ extern crate alloc;
 
 pub mod clocks;
 mod cores;
+mod divider;
 pub mod flash;
 pub mod gpio;
 pub mod i2c;
