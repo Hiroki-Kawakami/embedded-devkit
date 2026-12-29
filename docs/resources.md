@@ -1,7 +1,7 @@
 # Resources
 
-Fonts, icons and images for [`devkit_gfx`](../crates/gfx/README.md), and themes for
-[`devkit_ui`](../crates/ui/README.md), are made at build time, from SVG, TTF/OTF and PNG files and a definition in
+Fonts, icons and images for [`devkit_gfx`](../crates/lib/gfx/README.md), and themes for
+[`devkit_ui`](../crates/lib/ui/README.md), are made at build time, from SVG, TTF/OTF and PNG files and a definition in
 [Nickel](https://nickel-lang.org). Only those are checked in.
 
 ## Usage
@@ -294,7 +294,7 @@ has the data, is not compiled again for changes to the code that uses it.
 
 ## Binary format
 
-All values are little-endian. `crates/gfx/src/format.rs` is the definition, which
+All values are little-endian. `crates/lib/gfx/src/format.rs` is the definition, which
 the tool shares.
 
 A font is a header of 40 bytes (`DKFN`, version, `bpp`, flags, pixel size, line

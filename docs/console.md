@@ -49,10 +49,10 @@ or only the one that is named. Crates have these, and a program can
 
 | command | |
 |---|---|
-| `tap X Y [ID]`, `down X Y [ID]`, `move X Y [ID]`, `up [ID]` | with [`devkit_harness`](../crates/harness/README.md): a finger on the first touch panel, as [in the simulator](simulator.md#commands) |
+| `tap X Y [ID]`, `down X Y [ID]`, `move X Y [ID]`, `up [ID]` | with [`devkit_harness`](../crates/lib/harness/README.md): a finger on the first touch panel, as [in the simulator](simulator.md#commands) |
 | `capture` | with `devkit_harness`: answers what the display shows as a JPEG file, for [`capture > screen.jpg`](#files) |
 | `reset` | with `devkit_harness`: starts the program again |
-| `settle [MS]` | with [`devkit_ui`](../crates/ui/README.md#testing): waits until nothing moves on the screen, for up to 5 seconds or `MS` |
+| `settle [MS]` | with [`devkit_ui`](../crates/lib/ui/README.md#testing): waits until nothing moves on the screen, for up to 5 seconds or `MS` |
 
 `wait MS` waits on the host, and `quit` ends a script.
 

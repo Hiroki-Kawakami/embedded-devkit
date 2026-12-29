@@ -113,7 +113,7 @@ ELF file. The [bootloader](../esp/boot/README.md)
    board's console,
 3. starts the application if the runner loaded it along with the bootloader,
 4. maps all of the flash with the boot ROM's cache functions,
-5. loads the application with [`devkit_boot`](../../boot/README.md).
+5. loads the application with [`devkit_boot`](../../lib/boot/README.md).
 
 `soc::init()` stops the watchdogs again, as a debugger may start a program
 without the bootloader. It then turns off the filters of the access permission
@@ -399,5 +399,5 @@ repository.
 | writing 256 bytes to it | 0.88 ms, and 0.39 ms with `lrun` |
 | interrupts of 1 ms at priority 2, while erasing for 76 ms | none lost |
 | the same at priority 1 | 26 handled |
-| [`devkit_nvs`](../../nvs/README.md), 6 blocks of 4 KB, committing three keys of 4, 4 and 200 bytes each time | opening 5 ms, the first `get` of a block 0.9 ms, a commit 10.5 ms on average and 58 ms at most |
+| [`devkit_nvs`](../../lib/nvs/README.md), 6 blocks of 4 KB, committing three keys of 4, 4 and 200 bytes each time | opening 5 ms, the first `get` of a block 0.9 ms, a commit 10.5 ms on average and 58 ms at most |
 | the same, reset 20 times at random moments while committing | all commits whole |

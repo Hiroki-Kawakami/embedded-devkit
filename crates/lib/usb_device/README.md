@@ -1,6 +1,6 @@
 # usb_device
 
-A USB device stack on the `usb::DeviceController` of [the HAL](../devkit/README.md#hal).
+A USB device stack on the `usb::DeviceController` of [the HAL](../../devkit/README.md#hal).
 Functions are composed into one configuration, and a thread of the device's own
 answers the host and runs them.
 
@@ -13,14 +13,14 @@ cdc.write(b"hello\n");
 ```
 
 Boards make the controller, and some have a device with their console ready, as
-[`generic_rp2040`](../board/generic_rp2040/README.md#usb).
+[`generic_rp2040`](../../board/generic_rp2040/README.md#usb).
 
 ## Devices
 
 `Device::add` has the function describe itself, and returns it as an `Arc`
 shared with the device. `info_mut` changes the `DeviceInfo` before the first
 function. `start` spawns the thread and connects. The setting `usb_device.thread`
-is its [stack, priority and core](../../docs/configuration.md#threads), by
+is its [stack, priority and core](../../../docs/configuration.md#threads), by
 default 4096 bytes and priority 6, for the threads of all devices. `Running`
 tells whether the host configured or suspended the device, and `stop`
 disconnects, ends the thread and the functions' tasks, and returns 100 ms later,

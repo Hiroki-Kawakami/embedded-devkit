@@ -10,7 +10,7 @@ pkgs.rustPlatform.buildRustPackage {
       ../tools/devkit_resgen/Cargo.toml
       ../tools/devkit_resgen/Cargo.lock
       ../tools/devkit_resgen/src
-      ../crates/gfx/src/format.rs
+      ../crates/lib/gfx/src/format.rs
     ];
   };
   cargoRoot = "tools/devkit_resgen";

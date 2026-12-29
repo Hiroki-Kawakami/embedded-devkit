@@ -1,7 +1,7 @@
 # driver_sim_directory_fs
 
 The file system of the cards of the [simulator](../../../../docs/simulator.md#sd-cards)
-that are directories of the host, for [`devkit_fs`](../../../fs/README.md).
+that are directories of the host, for [`devkit_fs`](../../../lib/fs/README.md).
 
 ```rust
 devkit_fs::block::add_format(&HostDirectory);

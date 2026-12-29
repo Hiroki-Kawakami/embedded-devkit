@@ -6,8 +6,8 @@ them, and decodes JPEG files. Pictures are the `Image` and `Target` of
 
 | SoC | |
 |---|---|
-| ESP32-P4 | all of it, on the [PPA](../soc/esp32p4/README.md#ppa) and the [JPEG codec](../soc/esp32p4/README.md#jpeg) |
-| the [simulator](../../docs/simulator.md)'s | all but JPEG and YUV, on the [blitter](../soc/sim/README.md#blitter) |
+| ESP32-P4 | all of it, on the [PPA](../../soc/esp32p4/README.md#ppa) and the [JPEG codec](../../soc/esp32p4/README.md#jpeg) |
+| the [simulator](../../../docs/simulator.md)'s | all but JPEG and YUV, on the [blitter](../../soc/sim/README.md#blitter) |
 | others, and the host | `Error::Unsupported` for everything |
 
 Nothing falls back to the CPU: what the hardware cannot do is

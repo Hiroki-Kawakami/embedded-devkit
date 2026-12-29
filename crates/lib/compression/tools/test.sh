@@ -10,5 +10,5 @@ trap 'rm -rf "$OUT"' EXIT
 nix-shell -p 'python3.withPackages (ps: [ ps.pillow ])' \
     --run "python3 '$DIR/gen_fixtures.py' '$OUT'"
 
-cd "$DIR/../../.."
+cd "$DIR/../../../.."
 DEVKIT_TEST_FIXTURES=$OUT devkit test devkit_compression -- --include-ignored

@@ -2,7 +2,7 @@
 
 Files by their paths, with an API like that of `std::fs`. File systems of any
 kind are mounted at a path; those on the
-[block devices](../devkit/docs/device.md) of `devkit::device` come with the
+[block devices](../../devkit/docs/device.md) of `devkit::device` come with the
 crate: FAT12, FAT16, FAT32 and exFAT.
 
 ```rust
@@ -85,7 +85,7 @@ another system made may be in two: such a file is lost if the power goes between
 them.
 
 The setting `fs.thread` is the thread's
-[stack, priority and core](../../docs/configuration.md#threads), by default 4096
+[stack, priority and core](../../../docs/configuration.md#threads), by default 4096
 bytes and priority 5. The first change starts it, which fails with `NoMemory` if
 it cannot.
 

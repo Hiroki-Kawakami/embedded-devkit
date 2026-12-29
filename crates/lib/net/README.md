@@ -2,7 +2,7 @@
 
 An IPv4 network stack: ARP, IPv4 with reassembly, ICMP, UDP, TCP, a DHCP client
 and a DNS resolver, behind a std-like socket API. It runs over the
-[network interfaces](../devkit/docs/device.md#network-interfaces) of
+[network interfaces](../../devkit/docs/device.md#network-interfaces) of
 `devkit::device`, whatever drives them, and over interfaces that are not
 devices. How each protocol behaves is in
 [`docs/protocols.md`](docs/protocols.md).
@@ -69,7 +69,7 @@ and the link is up.
 
 The stack's thread starts with what needs it first: enabling an interface, a
 socket or a lookup, which fail with `NoMemory` if it cannot. The setting
-`net.thread` is its [stack, priority and core](../../docs/configuration.md#threads),
+`net.thread` is its [stack, priority and core](../../../docs/configuration.md#threads),
 by default 8192 bytes and priority 5.
 
 ## Sockets

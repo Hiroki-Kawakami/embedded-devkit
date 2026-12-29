@@ -131,7 +131,7 @@ of the boot ROM's format: a header for chip 18, revisions 0.0 to 1.99 and DIO at
 4. sets up the [PSRAM](#psram) at its default clock, with `psram_type` set,
 5. starts the application if the runner loaded it along with the bootloader,
 6. maps all of the flash with the boot ROM's cache functions,
-7. loads the application with [`devkit_boot`](../../boot/README.md), writes back
+7. loads the application with [`devkit_boot`](../../lib/boot/README.md), writes back
    the L1 data cache and invalidates the instruction caches, so that the cores
    run what was copied.
 
@@ -407,7 +407,7 @@ interrupt of the channel that writes, and all of its code runs from flash.
 
 ## PPA
 
-[`media_engine`](../../media_engine/README.md) is the API for applications.
+[`media_engine`](../../lib/media_engine/README.md) is the API for applications.
 `ppa` takes the addresses and layouts of pictures: `submit` queues an operation
 and returns a `Job` to await, and `chain` does so in interrupt context, with a
 hook at its end. One engine scales, rotates and mirrors, the other blends and
@@ -427,7 +427,7 @@ fill took 64 us from `submit` to the end of `wait`.
 
 ## JPEG
 
-[`media_engine`](../../media_engine/README.md) is the API for applications, and
+[`media_engine`](../../lib/media_engine/README.md) is the API for applications, and
 reads the headers of files. `jpeg::Decoding` decodes one frame at a time, as a
 whole or in strips, into memory aligned to 64 bytes. `release_strip` gives the
 buffer of a strip back, also in interrupt context, and links it to what the

@@ -1,6 +1,6 @@
 # devkit_harness
 
-Commands of [the console](../../docs/console.md#commands) for scripts that try a
+Commands of [the console](../../../docs/console.md#commands) for scripts that try a
 program out on a board. An application that has the crate among its `dependencies`
 adds them with one call:
 
@@ -14,7 +14,7 @@ devkit_harness::start();
 | `down X Y [ID]` | a finger touches the panel here; `ID` tells it from others, and is 0 if left out |
 | `move X Y [ID]` | the finger is here now; the same as `down` |
 | `up [ID]` | it does not touch any more |
-| `capture` | answers what the first display shows as a JPEG file, for [`capture > screen.jpg`](../../docs/console.md#files), with its size |
+| `capture` | answers what the first display shows as a JPEG file, for [`capture > screen.jpg`](../../../docs/console.md#files), with its size |
 | `reset` | starts the program again |
 
 The panel is the first one on a display, and the coordinates are those of its
@@ -34,5 +34,5 @@ before it is sent, outside the chip if there is such memory.
 `devkit cmd reset` returns once the program takes commands again.
 
 With `console.format = "text"` there are no commands, and the crate does not build.
-In the [simulator](../../docs/simulator.md#commands), its own commands of these
+In the [simulator](../../../docs/simulator.md#commands), its own commands of these
 names come first.

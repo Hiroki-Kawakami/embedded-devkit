@@ -1,6 +1,6 @@
 # devkit_nvs
 
-Keys and values in a [partition](../../docs/partitions.md) of the flash, kept
+Keys and values in a [partition](../../../docs/partitions.md) of the flash, kept
 until they are changed, as settings are. Changes are committed all at once.
 Erasing is spread over the whole partition. The format is its own, not that of
 ESP-IDF's NVS: [format](docs/format.md).
@@ -17,12 +17,12 @@ settings.set(BRIGHTNESS, &60);
 settings.commit().await?;
 ```
 
-[`examples/nvs`](../../examples/nvs/src/main.rs) counts how often a board started.
+[`examples/nvs`](../../../examples/nvs/src/main.rs) counts how often a board started.
 
 ## Partitions
 
 `Nvs::open(name)` opens a partition of the flash the program boots from. Its
-[type](../../docs/partitions.md#in-devkitncl) is `nvs`, by which drivers that
+[type](../../../docs/partitions.md#in-devkitncl) is `nvs`, by which drivers that
 keep data of their own find it.
 Opening it again, also from another thread, returns the same one. One that is
 entirely erased is formatted, with blocks of the flash's erase size. One that

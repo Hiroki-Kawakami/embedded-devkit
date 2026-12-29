@@ -43,7 +43,7 @@ its power, and Download and Run turn it on again.
 
 The camera saves a picture of the display, from the `capture` command. On a board,
 the program has to register it with
-[`devkit_harness`](../crates/harness/README.md).
+[`devkit_harness`](../crates/lib/harness/README.md).
 
 At the right is how the program is, and for a board, the name that [`devkit
 devices`](cli.md#devices) gave it, or its port. With the pointer on it, there is more

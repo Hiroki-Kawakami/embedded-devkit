@@ -54,7 +54,7 @@ What it needs:
 
 - A 2D accelerator that [`media_engine`](../media_engine/README.md) supports.
   Without one, `App::new` fails with `Unsupported`.
-- A theme, from the [resources](../../docs/resources.md#themes) of the
+- A theme, from the [resources](../../../docs/resources.md#themes) of the
   application.
 - 256 KB of internal RAM to draw in, as four blocks of 64 KB, unless `Config`
   says otherwise. `App::new` fails if it is not there; nothing gets smaller by
@@ -309,7 +309,7 @@ started.
   inside. `menu_item(ui, leading, label, msg)` takes `.checked()`, which shows
   the theme's check and takes room only then, `.disabled()` and
   `.foreground()`; `menu_header` and `menu_divider` go between items.
-- A `Theme` is generated from [a definition](../../docs/resources.md#themes): colors, fonts, icons,
+- A `Theme` is generated from [a definition](../../../docs/resources.md#themes): colors, fonts, icons,
   each widget's values, keyboards and motion, so a theme replaces any of them
   without the rest of it reaching the firmware.
 
@@ -437,9 +437,9 @@ config.plugins.push(Box::new(rotation.clone()));
 rotation.set_locked(true);
 ```
 
-- It takes the first [accelerometer](../devkit/docs/device.md#sensors) that
+- It takes the first [accelerometer](../../devkit/docs/device.md#sensors) that
   reports. The accelerometer and the display have to tell how they are on the
-  [body](../devkit/docs/device.md#mounts); without, there is a warning, and the UI
+  [body](../../devkit/docs/device.md#mounts); without, there is a warning, and the UI
   does not turn.
 - `set_locked` keeps the turn as it is, and leaves the sensor to rest. The turn and
   the lock are kept across restarts.
@@ -507,7 +507,7 @@ config.plugins.push(Box::new(SavedColorMode::new()));
   covers. `height` is the whole panel's and stays through layer changes, with a
   layer's rows sharing it evenly, and `columns` belongs to each layer.
   `Theme::keyboards` holds the default layouts, defined in the theme as
-  [docs/resources.md](../../docs/resources.md#keyboards) describes, and `theme.widgets.keyboard`
+  [docs/resources.md](../../../docs/resources.md#keyboards) describes, and `theme.widgets.keyboard`
   the gap and styles; `.input` picks a layout and `.keyboard` overrides it.
 
   ```rust
@@ -688,5 +688,5 @@ They cover everything up to the display list, not the presenter. For an
 application on hardware, `App::probe` gives a `Probe`, which other threads can
 use: `tree`, `tap` (as a finger would, refused when the node is covered), `invoke`
 (the handler directly), `idle` and `stats`. Unless `console.format` is `text`, an
-application also adds the command `settle` to [the console](../../docs/console.md#commands),
+application also adds the command `settle` to [the console](../../../docs/console.md#commands),
 by which a script waits until nothing moves.

@@ -2,7 +2,7 @@
 
 The flash holds the bootloader, a table of partitions and the partitions. They
 have [programs](configuration.md#programs), such as the application, or data, such
-as storage, keys and values of [`devkit_nvs`](../crates/nvs/README.md) or
+as storage, keys and values of [`devkit_nvs`](../crates/lib/nvs/README.md) or
 [resources](resources.md).
 
 ```

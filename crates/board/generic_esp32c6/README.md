@@ -20,7 +20,7 @@ crystal, and nothing else, with the defaults of ESP-IDF. Boards with an ESP32-C6
 
 With the SoC's `soc.wireless`, `init` registers its
 [Wi-Fi MAC](../../soc/esp32c6/README.md#wi-fi) with
-[`devkit_ieee80211`](../../ieee80211/README.md) as the `wireless` device, and
+[`devkit_ieee80211`](../../lib/ieee80211/README.md) as the `wireless` device, and
 its station as a network interface. Random bytes come from the modem's
 generator. Without it, nothing of the radio is linked in.
 

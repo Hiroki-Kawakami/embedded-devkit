@@ -371,7 +371,7 @@ board makes the concrete types and hands them to the drivers.
   `Closed`. Other endpoints are opened by address, and `write` and `read` move
   whole transfers of packets, one at a time per endpoint, from any task. They
   end with `Closed` while the endpoint is not open, such as after a reset. The
-  stack on top is [`usb_device`](../usb_device/README.md).
+  stack on top is [`usb_device`](../lib/usb_device/README.md).
 - **SD buses.** An `sdmmc::Host` runs a `Command` on one of its slots, with
   the slot's `Config`: its width and frequency, which it sets up for each
   command, as slots may share a clock. Data is a part of an
@@ -401,7 +401,7 @@ board makes the concrete types and hands them to the drivers.
   space for its MIC, and decrypts those that come from it, without the MIC
   and with the header that holds the PN, for the station to check. One task receives and one
   transmits. The station on top is
-  [`devkit_ieee80211`](../ieee80211/README.md).
+  [`devkit_ieee80211`](../lib/ieee80211/README.md).
 - **Dropping a future** stops what it does. Nothing touches its buffers after
   that, and the next call starts on hardware that is ready, or fails. An I2C
   transaction's buffers are not touched once its future is forgotten instead,

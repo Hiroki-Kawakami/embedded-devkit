@@ -117,18 +117,18 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 |---|---|
 | [`devkit`](crates/devkit/README.md) | kernel, synchronization, executor, heap, time, logging, the console, the HAL and `entry!`, for any SoC |
 | [`devkit_macros`](crates/macros/README.md) | attribute macros |
-| [`devkit_boot`](crates/boot/README.md) | the part of bootloaders that is the same for all SoCs |
-| [`devkit_nvs`](crates/nvs/README.md) | keys and values kept in a partition of the flash |
-| [`devkit_net`](crates/net/README.md) | an IPv4 network stack over the network interfaces of the devices, with sockets, DHCP and DNS |
-| [`devkit_fs`](crates/fs/README.md) | files on file systems that are mounted, with FAT and exFAT on block devices |
-| [`devkit_gfx`](crates/gfx/README.md) | 2D rendering into memory: shapes, text and images |
-| [`devkit_compression`](crates/compression/README.md) | streaming decompressors: DEFLATE and LZW |
-| [`devkit_image`](crates/image/README.md) | pictures decoded, resized, recolored and encoded a row at a time |
-| [`media_engine`](crates/media_engine/README.md) | hardware that transforms, blends, fills and decodes pictures in memory |
-| [`devkit_ui`](crates/ui/README.md) | user interfaces from components, with layout, touch, themes and transitions |
-| [`devkit_harness`](crates/harness/README.md) | commands of the console that touch the screen and reset the board, for scripts |
-| [`unicode`](crates/unicode/README.md) | properties of Unicode characters |
-| [`usb_device`](crates/usb_device/README.md) | a USB device stack on the controllers of the HAL, with CDC ACM |
+| [`devkit_boot`](crates/lib/boot/README.md) | the part of bootloaders that is the same for all SoCs |
+| [`devkit_nvs`](crates/lib/nvs/README.md) | keys and values kept in a partition of the flash |
+| [`devkit_net`](crates/lib/net/README.md) | an IPv4 network stack over the network interfaces of the devices, with sockets, DHCP and DNS |
+| [`devkit_fs`](crates/lib/fs/README.md) | files on file systems that are mounted, with FAT and exFAT on block devices |
+| [`devkit_gfx`](crates/lib/gfx/README.md) | 2D rendering into memory: shapes, text and images |
+| [`devkit_compression`](crates/lib/compression/README.md) | streaming decompressors: DEFLATE and LZW |
+| [`devkit_image`](crates/lib/image/README.md) | pictures decoded, resized, recolored and encoded a row at a time |
+| [`media_engine`](crates/lib/media_engine/README.md) | hardware that transforms, blends, fills and decodes pictures in memory |
+| [`devkit_ui`](crates/lib/ui/README.md) | user interfaces from components, with layout, touch, themes and transitions |
+| [`devkit_harness`](crates/lib/harness/README.md) | commands of the console that touch the screen and reset the board, for scripts |
+| [`unicode`](crates/lib/unicode/README.md) | properties of Unicode characters |
+| [`usb_device`](crates/lib/usb_device/README.md) | a USB device stack on the controllers of the HAL, with CDC ACM |
 | [`arch_armv6m`](crates/arch/armv6m/README.md) | ARMv6-M: startup, interrupts, thread switching, atomics |
 | [`arch_armv8m`](crates/arch/armv8m/README.md) | ARMv8-M Mainline with the FPU: startup, interrupts, thread switching, stack limits |
 | [`arch_riscv`](crates/arch/riscv/README.md) | RISC-V: startup, traps, thread switching, for the crates of each ISA |

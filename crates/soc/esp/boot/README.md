@@ -14,7 +14,7 @@ writes it with the application.
    `soc::init_bootloader_memories`. If the application was loaded along with it,
    it starts that. Otherwise it maps the flash, finds the application's
    partition in the partition table, loads the application with
-   [`devkit_boot`](../../../boot/README.md) and starts it, once
+   [`devkit_boot`](../../../lib/boot/README.md) and starts it, once
    `flash::sync_code` has made what it copied visible to the cores.
 
 It uses `raw_entry!`, so it has neither the kernel nor a heap.

@@ -1,5 +1,5 @@
 # ELF files, what a host.py says about the images that it makes, and the image
-# that devkit_boot loads: a header (the `Header` of crates/boot), then the
+# that devkit_boot loads: a header (the `Header` of crates/lib/boot), then the
 # segments of the ELF.
 import struct
 from collections.abc import Callable

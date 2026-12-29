@@ -10,7 +10,7 @@ writes it with the application. [Booting](../../../../docs/boot.md) describes th
    console. It starts the application if the runner loaded it along with the
    bootloader. Otherwise, it sets up faster reads on the RP2040, finds the
    application's partition in the partition table, loads the application with
-   [`devkit_boot`](../../../boot/README.md) and starts it.
+   [`devkit_boot`](../../../lib/boot/README.md) and starts it.
 
 The bootloader itself is in Rust. It runs from SRAM, as the flash cannot be read
 while its interface is set up. It uses `raw_entry!`, so it has neither the kernel

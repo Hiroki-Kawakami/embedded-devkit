@@ -1,7 +1,7 @@
 # devkit_ieee80211
 
-An IEEE 802.11 station on a soft MAC, a [`hal::wlan::Mac`](../devkit/README.md#hal):
-a [wireless device](../devkit/docs/device.md) with Wi-Fi, and its network
+An IEEE 802.11 station on a soft MAC, a [`hal::wlan::Mac`](../../devkit/README.md#hal):
+a [wireless device](../../devkit/docs/device.md) with Wi-Fi, and its network
 interface, whatever the chip. It scans, joins open and WPA personal networks,
 and carries Ethernet frames. The keys are those of
 [`devkit_supplicant`](../supplicant/README.md); the frames are protected by
@@ -24,7 +24,7 @@ then the radio with its id.
 ## Threads
 
 The first operation spawns a thread, `wifi`, whose
-[stack, priority and core](../../docs/configuration.md#threads) are the setting
+[stack, priority and core](../../../docs/configuration.md#threads) are the setting
 `ieee80211.thread`, by default 8192 bytes and priority 5. One task receives and
 handles frames, another sends what the interface and the handshakes queue, 16
 frames at most; `transmit` fails with `Busy` while the queue is full, and

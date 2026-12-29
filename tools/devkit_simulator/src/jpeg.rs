@@ -7,7 +7,7 @@
 
 // Shared with the firmware side, which uses parts the simulator does not.
 #[allow(dead_code)]
-#[path = "../../../crates/image/src/jpeg_code.rs"]
+#[path = "../../../crates/lib/image/src/jpeg_code.rs"]
 mod jpeg_code;
 
 use jpeg_code::{Coder, Input, STAGING_BYTES, Shape, Tables};

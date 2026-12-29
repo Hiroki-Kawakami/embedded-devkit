@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 
 // Shared with the firmware side, which uses parts the host does not.
 #[allow(dead_code)]
-#[path = "../../../crates/gfx/src/format.rs"]
+#[path = "../../../crates/lib/gfx/src/format.rs"]
 mod format;
 
 use format::{FontHeader, GlyphRecord, ImageFormat, ImageHeader};

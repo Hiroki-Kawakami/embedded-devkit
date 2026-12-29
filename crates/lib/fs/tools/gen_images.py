@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Hiroki Kawakami
 #
 # Makes the images of the tests with the file systems of macOS, the only system
-# that it runs on: python3 crates/fs/tools/gen_images.py
+# that it runs on: python3 crates/lib/fs/tools/gen_images.py
 #
 # An image has its number of blocks, then for each block that is not all zeros
 # its number, a length and the bytes up to the last that is not 0.

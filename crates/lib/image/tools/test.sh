@@ -18,5 +18,5 @@ nix-shell -p libjpeg pkg-config libwebp ffmpeg-headless \
     ./gen_jpeg
 "
 
-cd "$DIR/../../.."
+cd "$DIR/../../../.."
 DEVKIT_TEST_FIXTURES=$OUT devkit test devkit_image -- --include-ignored

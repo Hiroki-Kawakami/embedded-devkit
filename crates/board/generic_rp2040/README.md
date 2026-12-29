@@ -57,7 +57,7 @@ device.add(MyFunction::new())?;
 let running = device.start()?;
 ```
 
-`usb::device()` is a [`usb_device`](../../usb_device/README.md) device on the
+`usb::device()` is a [`usb_device`](../../lib/usb_device/README.md) device on the
 USB controller, with pico-sdk's vendor and product IDs (`2e8a:000a`), which
 picotool looks for, the strings "Raspberry Pi" and "RP2040", and the number of
 the flash as the serial number, by which picotool finds the board in BOOTSEL

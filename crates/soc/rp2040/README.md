@@ -318,7 +318,7 @@ Version 1 programs, `Program<V1>`, are build errors here.
 interrupt on the calling core. It is the
 [`driver_raspberrypi`](../../driver/ip/raspberrypi/README.md#usb) controller as a
 full-speed `DeviceController` of [the HAL](../../devkit/README.md#hal), for
-[`usb_device`](../../usb_device/README.md). It fails with `Unsupported` if
+[`usb_device`](../../lib/usb_device/README.md). It fails with `Unsupported` if
 `sys_clock_hz` is below 52.8 MHz: the controller loses events unless clk_sys is
 at least 10% faster than clk_usb (RP2040-E16). Dropping it disconnects and
 resets the controller. RP2040-E5, a device that does not leave the reset state
@@ -419,7 +419,7 @@ On a Raspberry Pi Pico, whose flash is a W25Q16JV, with `flash_type = "w25q"`:
 | the same at priority 1 | 20 handled |
 | stack that writing with `block_on` adds to a thread | 0.6 KB, and 2.6 KB in a debug build |
 
-[`devkit_nvs`](../../nvs/README.md) in a partition of 6 blocks of 4 KB, committing
+[`devkit_nvs`](../../lib/nvs/README.md) in a partition of 6 blocks of 4 KB, committing
 three keys of 4, 4 and 200 bytes each time:
 
 | | |

@@ -4,11 +4,12 @@
 
 | layer | crates | has |
 |---|---|---|
-| common | `devkit`, `devkit_macros`, `devkit_boot` | what does not depend on the hardware, logging, the devices of a board, and the start of an application |
+| common | `devkit`, `devkit_macros` | what does not depend on the hardware, logging, the devices of a board, and the start of an application |
 | arch | `crates/arch/*` | the CPU: startup, linker script, interrupts, thread switching |
 | driver | `crates/driver/*` | peripherals that several SoCs share, and the devices around the chip |
 | SoC | `crates/soc/*` | the chip: registers, clocks, peripherals, memories, runners, bootloader |
 | board | `crates/board/*` | what is around the chip: its flash, crystal, console and devices |
+| library | `crates/lib/*` | one function each, such as a network stack or rendering, for the crates and applications that choose to use it |
 
 A crate depends only on those to its left:
 
@@ -21,13 +22,15 @@ The drivers of devices, in `crates/driver/device/`, `crates/driver/generic/` and
 or what works better on one; such a driver is between `soc_*` and `board_*`, and
 works only with the SoCs it is written for. Those of shared IPs, in
 `crates/driver/ip/`, stay to the left of `soc_*`.
-`media_engine` uses `soc` in the same way: it gives the accelerators of
-different SoCs one API, and has a module for each SoC that drives them through
-the SoC's crate.
 Within the arch and SoC layers, the crate of a family, as `arch_riscv` or `soc_esp`, is to
-the left of those of its members. `devkit_boot` depends on nothing; a SoC's
-bootloader is a separate program that depends on it, on `devkit` and on the
-target's SoC and board.
+the left of those of its members.
+
+The libraries have no common place in this order: each is to the right of what
+it depends on, and boards may use some of them. `media_engine` uses `soc` as
+drivers of devices do: it gives the accelerators of different SoCs one API, and
+has a module for each SoC that drives them through the SoC's crate.
+`devkit_boot` depends on nothing; a SoC's bootloader is a separate program that
+depends on it, on `devkit` and on the target's SoC and board.
 
 A board is made for one SoC, so its crate uses that SoC's crate directly. Crates
 that work with any target, and applications, use the target's crates as `arch`,

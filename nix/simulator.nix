@@ -13,7 +13,7 @@ pkgs.rustPlatform.buildRustPackage ({
       ../tools/devkit_simulator/src
       ../tools/devkit_simulator/tests
       ../tools/devkit_console/protocol
-      ../crates/image/src/jpeg_code.rs
+      ../crates/lib/image/src/jpeg_code.rs
       (pkgs.lib.fileset.fileFilter (file: file.name == "protocol.rs") ../crates)
     ];
   };

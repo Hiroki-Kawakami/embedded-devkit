@@ -214,7 +214,7 @@ the program has not set up yet, such as after a reset, waits for that for up to
 A drag is several `move` with some time in between. The program gets each of them,
 also if it is late. A reset lifts all fingers.
 
-A picture is the same as [on a board](../crates/harness/README.md). Programs that
+A picture is the same as [on a board](../crates/lib/harness/README.md). Programs that
 draw in the buffer that is shown may be half done in it, as they are on a display. A
 relative path after a `>` is from where the command is given: where `devkit cmd` or
 `devkit script` was started, or the simulator for a `--script` of its own. That of

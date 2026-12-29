@@ -2,7 +2,7 @@
 
 2D rendering into memory, on any chip and on the host. Memory comes from the
 allocators passed in; output goes to a `Surface` over any memory. Fonts and
-images are [resources](../../docs/resources.md) made at build time.
+images are [resources](../../../docs/resources.md) made at build time.
 
 ```rust
 static BODY: FontChain = FontChain::new(&[&resources::BODY_24, &resources::JP_24]);
