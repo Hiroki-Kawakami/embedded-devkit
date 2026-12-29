@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * Processing of PCM audio, a graph that connects it, and codecs.
+ * Processing of PCM audio, a graph that connects it, codecs, and the outputs
+ * of audio devices.
  */
 
 #![cfg_attr(not(test), no_std)]
@@ -29,6 +30,7 @@ mod math;
 pub mod mixer;
 pub mod mp3;
 pub mod opus;
+pub mod output;
 pub mod resampler;
 mod sample;
 mod sync;
@@ -37,4 +39,5 @@ mod tests;
 
 pub use codec::{Decoder, Encoder};
 pub use error::{Error, Result};
+pub use output::Output;
 pub use sample::{Format, MAX_CHANNELS, Pcm, PcmMut, Sample};

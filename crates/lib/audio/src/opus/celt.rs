@@ -8,12 +8,13 @@ use core::ptr;
 
 use devkit::Zeroable;
 use devkit::heap::{self, Caps};
+use devkit::math::mulh;
 
 use super::bands::{BITRES, Bands, Pvq, anti_collapse, exp2, lcg, renormalise};
 use super::mdct::Mdct;
 use super::rc::Rc;
 use super::tables::*;
-use super::{CELT_ALLOC_VECTORS, CELT_BANDS, CELT_BUF, CELT_MAX_FRAME, CELT_OVERLAP, MAX_PVQ_N, NORM_ONE, SIG_SAT, SIG_SHIFT, mulh, sat_sig};
+use super::{CELT_ALLOC_VECTORS, CELT_BANDS, CELT_BUF, CELT_MAX_FRAME, CELT_OVERLAP, MAX_PVQ_N, NORM_ONE, SIG_SAT, SIG_SHIFT, sat_sig};
 use crate::Result;
 use crate::math::round_even;
 

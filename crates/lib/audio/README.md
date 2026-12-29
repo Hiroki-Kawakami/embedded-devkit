@@ -1,8 +1,8 @@
 # devkit_audio
 
 Processing of PCM audio — EQ, gain, mixer, resampler, FIFO, drift control and
-codecs — in modules that each work on their own, and `graph` to wire them
-together.
+codecs — in modules that each work on their own, `graph` to wire them together,
+and `Output` to play on an audio device.
 
 ## Sample formats
 
@@ -76,6 +76,69 @@ upstream of it. The drift holds while that FIFO is filling to its prefill, and
 starts over after `flush`. A drift with a skip threshold also cuts a level that
 jumped far above the target back to it, through the FIFO's `skip`, keeping the
 rate it has learned.
+
+`add_output` makes a stream of an output the sink of a graph.
+
+## Outputs
+
+An `Output` is what an [audio device](../../devkit/docs/device.md#audio) plays
+through. There is one for each device, for as long as that is registered, and its
+settings also apply to later streams.
+
+```rust
+let output = Output::of(&AudioDevice::first().unwrap());
+output.set_volume(60);
+let format = audio::Format { rate: 48_000, sample: audio::Sample::S16, channels: 2 };
+let mut stream = output.open(format)?;
+stream.write(&pcm)?;
+stream.close()?;
+```
+
+The PCM of a stream goes through the correction and the volume to the device.
+`open`, `write`, `drain` and `close` block, and must not be called on the thread
+of the drivers; each has an `_async` form. The format has to be one of the device.
+Samples are `i16` for a device format of S16, and `i32` for S24 and S32.
+
+- **Volume.** From 0, silence and where it starts, by way of 100, which leaves the
+  PCM as it is, to 150, which amplifies it by 6 dB; linear in dB. `set_volume` and
+  `set_muted` return at once, and what the hardware does not take is only logged.
+- **Start and end.** The device is muted, if it can be, but for what a stream
+  plays from its first write on, which fades in. `close` plays to the end.
+  Dropping the stream does not wait: what was not played yet fades out if the mute
+  of the device fades, else it plays to its end. Another stream can open at once.
+
+An app's own EQ is a module before the stream, not a part of the output.
+
+### Boards
+
+What suits the hardware is up to the board, which may set it in a callback of
+`AudioDevice::watch`:
+
+```rust
+const HEADPHONE: Correction =
+    Correction { filters: &[Filter::LowShelf { hz: 150.0, q: 0.707, db: 6.0 }], mono: false };
+const SPEAKER: Correction = Correction { filters: &[], mono: true };
+
+let watch = AudioDevice::watch(|device, event| {
+    let output = Output::of(device);
+    match event {
+        Event::DeviceAdded | Event::HeadphoneRemoved => output.set_correction(&SPEAKER),
+        Event::HeadphoneInserted => output.set_correction(&HEADPHONE),
+        _ => {}
+    }
+});
+```
+
+- **`set_correction`** takes filters by their frequencies, at any rate, and whether
+  all channels play their average, for a speaker that has only one of them. The
+  default is neither. It also applies while a stream plays. An application can turn
+  off the filters, but not `mono`, with `set_correction_eq_enabled`.
+- **`configure`** takes how the volume is made and how long the device stays open
+  after a stream. `Software` is the default. With `Hardware` the gain and the mute of
+  the device make it, up to 0 dB; on a device without a gain that is `Unsupported`,
+  and nothing changes. With a `close_delay` the device plays silence after a stream,
+  and another one of the same format starts without the noise and the time that the
+  hardware takes to start. Meanwhile the device is `InUse` for others.
 
 ## Codecs
 

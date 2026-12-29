@@ -16,6 +16,7 @@ let (sin, cos) = sin_cos(angle);
 | hyperbolas | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
 | powers and logarithms | `exp`, `exp2`, `exp_m1`, `ln`, `log2`, `log10`, `ln_1p`, `powf`, `sqrt`, `cbrt`, `hypot` |
 | whole numbers | `floor`, `ceil`, `trunc`, `round`, `round_ties_even`, `round_to_i32` |
+| fixed point | `mulh` |
 | parts | `frexp`, `ldexp`, `ilogb`, `modf`, `remainder`, `remquo`, and `%` of the language for `fmod` |
 | others | `mul_add`, `erf`, `erfc`, `gamma`, `ln_gamma` |
 | approximations | `sin_fast`, `cos_fast`, `sin_cos_fast`, `atan2_fast`, `exp_fast`, `exp2_fast`, `log2_fast`, `powf_fast` |
@@ -23,6 +24,11 @@ let (sin, cos) = sin_cos(angle);
 `core` has `abs`, `copysign`, `min`, `max`, `clamp` and others as methods.
 
 There are none for `f64`, which no supported CPU has instructions for.
+
+For fixed-point numbers, `mulh` gives the upper 32 bits of the product of two
+`i32`. It is an instruction or two but on the Cortex-M0+, which has none for it:
+there it is 17 cycles of inline assembly, a third of what the compiler's function
+for products of 64 bits takes.
 
 ## Precision
 

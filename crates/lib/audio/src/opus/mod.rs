@@ -61,11 +61,6 @@ fn sat_sig(v: i64) -> i32 {
     v.clamp(-i64::from(SIG_SAT), i64::from(SIG_SAT)) as i32
 }
 
-#[inline(always)]
-fn mulh(a: i32, b: i32) -> i32 {
-    ((i64::from(a) * i64::from(b)) >> 32) as i32
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct OpusConfig<'a> {
     /// OpusHead, starting with its "OpusHead" magic.

@@ -15,4 +15,7 @@ pub enum Event {
     /// A network interface can send and receive.
     LinkUp,
     LinkDown,
+    /// Something is in the headphone jack of an audio device.
+    HeadphoneInserted,
+    HeadphoneRemoved,
 }

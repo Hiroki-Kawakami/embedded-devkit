@@ -7,10 +7,11 @@ use alloc::boxed::Box;
 use core::f64::consts::PI;
 
 use devkit::heap::{self, Caps};
+use devkit::math::mulh;
 
 use super::rc::ilog;
 use super::tables::CELT_WINDOW;
-use super::{CELT_OVERLAP, mulh, sat_sig};
+use super::{CELT_OVERLAP, sat_sig};
 use crate::Result;
 
 const SIZES: usize = 4;

@@ -5,6 +5,7 @@
  * The devices of a board, whatever drives them.
  */
 
+pub mod audio;
 pub mod block;
 pub mod display;
 mod error;
@@ -26,7 +27,7 @@ pub use event::Event;
 pub use grid::{Grid, Position};
 pub use mount::{Direction, Mount};
 pub use registry::{Device, DeviceClass, DeviceId, Watch};
-pub use service::{spawn, start};
+pub use service::{restart, spawn, start};
 
 #[cfg(test)]
 pub(crate) fn started() {

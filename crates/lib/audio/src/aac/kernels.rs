@@ -3,13 +3,9 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use super::tables::*;
+use devkit::math::mulh;
 
-/// `a * c / 2` for a Q31 `c`.
-#[inline(always)]
-pub(super) fn mulh(a: i32, c: i32) -> i32 {
-    ((i64::from(a) * i64::from(c)) >> 32) as i32
-}
+use super::tables::*;
 
 /// `a * c / 2` for a Q15 `c`, floored per product, as it also is when `a` is
 /// split into two 16-bit halves.

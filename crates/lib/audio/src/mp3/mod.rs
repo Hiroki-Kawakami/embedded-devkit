@@ -74,11 +74,6 @@ struct Frame {
     crc: bool,
 }
 
-#[inline(always)]
-fn mulh(a: i32, b: i32) -> i32 {
-    ((i64::from(a) * i64::from(b)) >> 32) as i32
-}
-
 // Left shift that brings `mag` (an OR of magnitudes) just under 2^bits.
 #[inline]
 fn headroom_of(mag: u32, bits: i32) -> u32 {

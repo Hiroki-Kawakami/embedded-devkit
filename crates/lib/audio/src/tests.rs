@@ -24,7 +24,7 @@ use crate::mp3::{self, MP3_MAX_FRAMES, Mp3Config, Mp3Decoder};
 use crate::resampler::{Resampler, ResamplerConfig, ResamplerKind};
 use crate::{Decoder, Encoder, Error, Format, Pcm, PcmMut};
 
-fn heap() {
+pub fn heap() {
     static HEAP: Once = Once::new();
     HEAP.call_once(|| {
         let memory = Box::leak(vec![0u64; 4 << 20].into_boxed_slice());

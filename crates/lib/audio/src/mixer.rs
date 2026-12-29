@@ -8,9 +8,10 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use devkit::heap::{self, Caps};
+use devkit::math::mulh;
 
 use crate::math::round_even;
-use crate::sample::{check_channels, mulh, mulh_scale, shift_sat};
+use crate::sample::{check_channels, mulh_scale, shift_sat};
 use crate::sync::Shared;
 use crate::{Error, MAX_CHANNELS, Result, Sample};
 

@@ -6,6 +6,8 @@
 use core::alloc::AllocError;
 use core::fmt;
 
+use devkit::device;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
     InvalidArgument,
@@ -16,6 +18,8 @@ pub enum Error {
     InvalidCrc,
     Unsupported,
     NoMemory,
+    /// The audio device failed.
+    Device(device::Error),
 }
 
 pub type Result<T> = core::result::Result<T, Error>;
@@ -26,9 +30,16 @@ impl From<AllocError> for Error {
     }
 }
 
+impl From<device::Error> for Error {
+    fn from(error: device::Error) -> Self {
+        Self::Device(error)
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Device(error) => return write!(f, "audio device: {error:?}"),
             Self::InvalidArgument => "invalid argument",
             Self::InvalidSize => "invalid size",
             Self::InvalidState => "invalid state",

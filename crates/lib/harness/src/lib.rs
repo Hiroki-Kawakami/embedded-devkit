@@ -16,7 +16,7 @@ use alloc::string::String;
 
 use devkit::executor::sleep;
 use devkit::time::Duration;
-use devkit::{console, device, platform};
+use devkit::{console, device};
 
 /// How long after the start the program may still set a device up.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -41,7 +41,7 @@ pub fn start() {
 async fn reset() -> Result<String, String> {
     device::spawn(async {
         sleep(RESET_DELAY).await;
-        platform::reset();
+        device::restart().await;
     });
     Ok(String::new())
 }

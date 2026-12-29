@@ -7,11 +7,11 @@ use alloc::boxed::Box;
 use core::f32::consts::{FRAC_PI_2, LN_2, SQRT_2};
 
 use devkit::heap::{self, Caps};
-use devkit::math::{floor, ldexp, sqrt};
+use devkit::math::{floor, ldexp, mulh, sqrt};
 
 use super::rc::{Rc, ilog};
 use super::tables::*;
-use super::{CELT_BANDS, MAX_PVQ_N, NORM_ONE, mulh};
+use super::{CELT_BANDS, MAX_PVQ_N, NORM_ONE};
 use crate::Result;
 use crate::math::round_even;
 

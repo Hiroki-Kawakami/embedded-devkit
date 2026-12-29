@@ -15,6 +15,7 @@ use crate::eq::Eq;
 use crate::fifo::{Reader, Writer};
 use crate::gain::Gain;
 use crate::mixer::Mixer;
+use crate::output::Stream;
 use crate::resampler::{Resampler, ResamplerControl};
 use crate::sample::check_channels;
 use crate::{Error, Format, Pcm, PcmMut, Result, Sample};
@@ -453,6 +454,17 @@ impl<'a> GraphBuilder<'a> {
         }
         let f = move |data: Pcm<'_>| write(S::from_pcm(data).ok_or(Error::InvalidState)?);
         let Some(f) = self.boxed(f) else { return INVALID };
+        self.add(Kind::Sink(f), &[src], format, channels)
+    }
+
+    /// A sink that plays, and paces the writer. Dropping the graph ends the
+    /// stream.
+    pub fn add_output(&mut self, src: NodeId, mut stream: Stream) -> NodeId {
+        let (format, channels) = (stream.sample_format(), stream.format().channels);
+        if !self.matches(src, format, channels) {
+            return self.fail(Error::InvalidArgument);
+        }
+        let Some(f) = self.boxed(move |pcm: Pcm<'_>| stream.write_pcm(pcm)) else { return INVALID };
         self.add(Kind::Sink(f), &[src], format, channels)
     }
 

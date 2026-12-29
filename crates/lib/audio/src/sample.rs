@@ -4,6 +4,7 @@
  */
 
 use devkit::Zeroable;
+use devkit::math::mulh;
 
 /// Upper bound on the channels of every module.
 pub const MAX_CHANNELS: u8 = 8;
@@ -173,12 +174,6 @@ impl Sample for i32 {
             PcmMut::S16(_) => None,
         }
     }
-}
-
-/// The high word of `a * b`: one `mulh` on RV32.
-#[inline(always)]
-pub(crate) fn mulh(a: i32, b: i32) -> i32 {
-    ((i64::from(a) * i64::from(b)) >> 32) as i32
 }
 
 /// [`mulh`] rounded to nearest: exact products stay exact and the rest carry

@@ -15,7 +15,7 @@ the devices that applications use.
 | `device` | the devices of a board, such as LEDs, buttons and displays, whatever drives them ([design](docs/device.md)) |
 | `cache` | memory that hardware reads or writes past the CPU's data caches ([caches](#caches)) |
 | `partition` | the [partitions](../../docs/partitions.md) of the flash |
-| `math` | the functions of `f32` that `core` lacks, and approximations of some ([math](../../docs/math.md)) |
+| `math` | the functions of `f32` that `core` lacks, approximations of some, and products of fixed-point numbers ([math](../../docs/math.md)) |
 | `random` | random numbers from the source the SoC sets with `set_source` as it starts; `fill` panics without one, and on the host reads the OS's |
 | `RingBuffer` | a queue of bytes |
 | `IoBuffer` | bytes that devices read and write ([buffers](#buffers-for-devices)) |

@@ -15,6 +15,7 @@ by which driver or how many there are.
 | `block` | storage that is read and written in blocks, such as slots for memory cards |
 | `netif` | network interfaces, which send and receive frames |
 | `wireless` | radio modules and chips, with the wireless protocols that each has |
+| `audio` | outputs that play PCM, with the speakers and jacks behind them |
 
 ## Devices
 
@@ -57,6 +58,7 @@ kinds of devices share the type:
 | `DeviceAdded`, `DeviceRemoved` | all | take the device, or let go of it |
 | `MediaInserted`, `MediaRemoved` | block devices | open the medium, or drop its session |
 | `LinkUp`, `LinkDown` | network interfaces | start to communicate, or stop |
+| `HeadphoneInserted`, `HeadphoneRemoved` | audio devices | adapt the sound to them; the device switches its outputs itself |
 
 ```rust
 static CHANGED: Signal<()> = Signal::new();
@@ -475,6 +477,58 @@ stays with the access point it joined, and a driver that cannot move returns
 `Unsupported`. `connect` only asks: the driver reports joining and leaving
 through the `Events` that `attach` gets, from a thread, and the device ignores
 them while the radio is stopped.
+
+## Audio
+
+An audio device plays PCM. This is what the hardware does; the volume in
+software, fades and corrections are those of
+[`devkit_audio`](../../lib/audio/README.md#outputs), which applications usually
+play through.
+
+```rust
+let device = AudioDevice::first().unwrap();
+let format = Format { rate: 48_000, sample: Sample::S16, channels: 2 };
+let stream = device.open(&StreamConfig { format, gain_db: 0.0, muted: false }).await?;
+stream.write_async(&bytes).await?;
+stream.drain().await?;
+stream.close().await?;
+```
+
+- **Formats.** `formats` in the `Info` has those that the device plays. Others
+  are `Unsupported`: nothing is converted.
+- **Streams.** One at a time; `open` returns `InUse` while there is another.
+  `write` and `write_async` return once the device took the frames, and wait
+  while it is full. It plays silence when it has none. `queued` is how many
+  frames were not played yet. `reopen` changes the format with the outputs on.
+  Closing or dropping the stream stops it at once; `drain` waits for the end.
+- **Gain and mute.** `gain` and `mute` in the `Info` tell whether the hardware
+  has them, and whether they fade. `set_gain` returns without waiting for a
+  fade, and `set_mute(true)` once the device is silent. They are the stream's, as
+  is what `StreamConfig` starts them with.
+- **Outputs.** What the sound comes out of is a set of `Outputs`. `Info` has those
+  there are, those that the device knows whether they are connected
+  (`detectable`), and those that cannot be turned off on their own (`always_on`).
+  `select` takes `Auto`, the default, which plays on what is connected and else on
+  what is not detectable, or `Fixed` ones. `connected` and `active` tell what is
+  connected and what is heard. The latter may be more than was selected, if some
+  cannot be turned off. They are only on while there is a stream, and once it is
+  known what is connected: after a second without a report, nothing is.
+
+`register` returns `InvalidArgument` for an `Info` that contradicts itself.
+
+`quiesce` mutes a device and turns its outputs off, whoever has it open, until
+`resume`. `device::restart` does that with all of them before it resets the chip,
+so that the reset makes no noise; `platform::reset` does not.
+
+### Drivers
+
+A driver has `info`, `open`, `close`, `poll_write`, `drain`, `queued` and
+`set_outputs`, and `run`, `set_gain` and `set_mute` if it has something to
+detect, a gain or a mute. The device does what is the same for all: it opens the
+driver, which starts muted, then turns the outputs on, then unmutes it, and closes
+it in the opposite order. `run` reports what is connected through the `Jack` it
+gets; by an interrupt or by polling is up to the driver. An output that fails to
+switch is tried again.
 
 ## Tests
 

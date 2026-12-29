@@ -15,7 +15,7 @@ devkit_harness::start();
 | `move X Y [ID]` | the finger is here now; the same as `down` |
 | `up [ID]` | it does not touch any more |
 | `capture` | answers what the first display shows as a JPEG file, for [`capture > screen.jpg`](../../../docs/console.md#files), with its size |
-| `reset` | starts the program again |
+| `reset` | silences the audio devices and starts the program again |
 
 The panel is the first one on a display, and the coordinates are those of its
 chip. The program gets such a finger as if the driver had reported it, and those

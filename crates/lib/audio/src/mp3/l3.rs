@@ -3,9 +3,11 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
+use devkit::math::mulh;
+
 use super::kernels::{self, split};
 use super::tables::*;
-use super::{FRAC, Frame, MAX_BACK, MODE_JOINT, PAD, State, headroom, mulh};
+use super::{FRAC, Frame, MAX_BACK, MODE_JOINT, PAD, State, headroom};
 use crate::align::A16;
 use crate::bits::Bits;
 use crate::{Error, Result};

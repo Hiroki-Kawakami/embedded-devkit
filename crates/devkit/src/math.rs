@@ -11,6 +11,7 @@ mod edges;
 mod fast;
 mod float;
 mod parts;
+mod product;
 mod round;
 mod special;
 #[cfg(test)]
@@ -19,6 +20,7 @@ mod wide;
 
 pub use fast::{atan2_fast, cos_fast, exp_fast, exp2_fast, log2_fast, powf_fast, sin_cos_fast, sin_fast};
 pub use parts::{frexp, ilogb, ldexp, modf, remainder, remquo};
+pub use product::mulh;
 pub use round::{ceil, floor, mul_add, round, round_ties_even, round_to_i32, sqrt, trunc};
 
 /// Whether the CPU has instructions for `f32`.
