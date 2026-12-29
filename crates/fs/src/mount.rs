@@ -49,10 +49,10 @@ impl Mount {
         format!("/{}", self.0.path)
     }
 
-    /// Takes the file system away from its path. What is open on it stays, but
-    /// its calls return `Removed`, as those of the medium do once that is
-    /// removed. Returns once the device is free. `Removed` if it is unmounted
-    /// already.
+    /// Saves what changed and takes the file system away from its path, also if
+    /// saving fails. What is open on it stays, but its calls return `Removed`.
+    /// Returns once the device is free. `Removed` if it is unmounted already,
+    /// or if the medium was removed before all was saved.
     pub fn unmount(&self) -> Result<()> {
         block_on(self.unmount_async())
     }
@@ -93,5 +93,9 @@ impl Resolved {
 
     pub fn path(&self) -> &str {
         &self.path[self.start..]
+    }
+
+    pub fn is_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.mounted, &other.mounted)
     }
 }

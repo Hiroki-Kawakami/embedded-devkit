@@ -10,7 +10,7 @@ use devkit::executor::block_on;
 use devkit::time::SystemTime;
 
 use crate::mount::Resolved;
-use crate::{Directory, Result};
+use crate::{Directory, Error, Result};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FileType {
@@ -104,6 +104,70 @@ pub fn read_dir(path: &str) -> Result<ReadDir> {
 pub async fn read_dir_async(path: &str) -> Result<ReadDir> {
     let at = Resolved::new(path)?;
     Ok(ReadDir { directory: at.filesystem().read_dir(at.path()).await? })
+}
+
+pub fn create_dir(path: &str) -> Result<()> {
+    block_on(create_dir_async(path))
+}
+
+pub async fn create_dir_async(path: &str) -> Result<()> {
+    let at = Resolved::new(path)?;
+    at.filesystem().create_dir(at.path()).await
+}
+
+/// Also creates the directories that `path` is in. That they are there already
+/// is no error.
+pub fn create_dir_all(path: &str) -> Result<()> {
+    block_on(create_dir_all_async(path))
+}
+
+pub async fn create_dir_all_async(path: &str) -> Result<()> {
+    let at = Resolved::new(path)?;
+    let path = at.path();
+    for end in path.match_indices('/').map(|(end, _)| end).chain([path.len()]) {
+        match at.filesystem().create_dir(&path[..end]).await {
+            Err(Error::AlreadyExists) if at.filesystem().metadata(&path[..end]).await?.is_dir() => {}
+            Err(Error::AlreadyExists) if end < path.len() => return Err(Error::NotADirectory),
+            result => result?,
+        }
+    }
+    Ok(())
+}
+
+/// `InUse` while the file is open.
+pub fn remove_file(path: &str) -> Result<()> {
+    block_on(remove_file_async(path))
+}
+
+pub async fn remove_file_async(path: &str) -> Result<()> {
+    let at = Resolved::new(path)?;
+    at.filesystem().remove_file(at.path()).await
+}
+
+/// `DirectoryNotEmpty` if there is anything in it, `InUse` while a `ReadDir`
+/// of it is there.
+pub fn remove_dir(path: &str) -> Result<()> {
+    block_on(remove_dir_async(path))
+}
+
+pub async fn remove_dir_async(path: &str) -> Result<()> {
+    let at = Resolved::new(path)?;
+    at.filesystem().remove_dir(at.path()).await
+}
+
+/// Moves a file or directory, which may be open, on its file system. If there
+/// is a file `to`, or an empty directory for a directory, it is replaced, but
+/// `InUse` if that is open.
+pub fn rename(from: &str, to: &str) -> Result<()> {
+    block_on(rename_async(from, to))
+}
+
+pub async fn rename_async(from: &str, to: &str) -> Result<()> {
+    let (from, to) = (Resolved::new(from)?, Resolved::new(to)?);
+    if !from.is_with(&to) {
+        return Err(Error::CrossesDevices);
+    }
+    from.filesystem().rename(from.path(), to.path()).await
 }
 
 pub fn metadata(path: &str) -> Result<Metadata> {

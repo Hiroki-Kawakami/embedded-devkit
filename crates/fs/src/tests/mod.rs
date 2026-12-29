@@ -4,5 +4,7 @@
  */
 
 mod block;
+mod check;
 mod disk;
 mod mount;
+mod write;

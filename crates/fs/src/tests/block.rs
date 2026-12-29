@@ -13,7 +13,7 @@ use super::disk::{BLOCK, Disk, Image};
 use crate::block::{Format, Volume, open};
 use crate::*;
 
-const IMAGES: [(Format, &[u8]); 4] = [
+pub const IMAGES: [(Format, &[u8]); 4] = [
     (Format::Fat12, include_bytes!("images/fat12.bin")),
     (Format::Fat16, include_bytes!("images/fat16.bin")),
     (Format::Fat32, include_bytes!("images/fat32.bin")),
@@ -22,7 +22,7 @@ const IMAGES: [(Format, &[u8]); 4] = [
 const MODIFIED: i64 = 1_700_000_000;
 const INTERLEAVED: usize = 45_000;
 
-fn image(format: Format) -> Image {
+pub fn image(format: Format) -> Image {
     Image::unpack(IMAGES.iter().find(|(f, _)| *f == format).unwrap().1)
 }
 
@@ -36,7 +36,7 @@ fn pattern(seed: usize, size: usize) -> Vec<u8> {
 }
 
 fn file(volume: &Volume, path: &str) -> Result<Box<dyn FileNode>> {
-    block_on(volume.open(path))
+    block_on(volume.open(path, OpenOptions::new().read(true)))
 }
 
 fn read_at(node: &dyn FileNode, offset: usize, len: usize) -> Result<Vec<u8>> {

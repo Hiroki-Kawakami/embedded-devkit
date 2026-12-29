@@ -2,29 +2,32 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * The file systems of block devices, to read.
+ * The file systems of block devices.
  */
 
 mod cluster;
+mod directory;
 mod exfat;
 mod fat;
 mod partition;
+mod space;
 mod storage;
+mod volume;
 
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
-use alloc::vec::Vec;
-use core::char::{REPLACEMENT_CHARACTER, decode_utf16};
 
 use devkit::device::block::Session;
 use devkit::executor::block_on;
 use devkit::sync::Mutex;
-use devkit::time::SystemTime;
 
-use crate::{BoxFuture, DirEntry, Directory, Error, FileNode, FileSystem, FileType, Metadata, ReadBuffer, Result};
-use cluster::{Geometry, Stream};
+use crate::{
+    BoxFuture, DirEntry, Directory, Error, FileNode, FileSystem, Metadata, OpenOptions, ReadBuffer, Result, WriteBuffer,
+};
+use directory::{Entries, decode};
 use storage::Storage;
+use volume::{Shared, State};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[non_exhaustive]
@@ -50,8 +53,8 @@ pub async fn open_async(session: Session) -> Result<Volume> {
         }
         let mut boot = [0; 512];
         storage.copy(0, &mut boot).await?;
-        if let Some((geometry, root)) = exfat::parse(&boot, &storage).or_else(|| fat::parse(&boot, &storage)) {
-            return Ok(Volume(Arc::new(Shared { storage: Mutex::new(storage), geometry, root })));
+        if let Some((geometry, root)) = exfat::parse(&boot, &storage).or_else(|| fat::parse(&boot, &mut storage)) {
+            return Ok(Volume(Arc::new(Shared { state: Mutex::new(State::new(storage)), geometry, root })));
         }
     }
     Err(Error::Unformatted)
@@ -67,217 +70,107 @@ impl Volume {
     }
 }
 
-struct Shared {
-    storage: Mutex<Storage>,
-    geometry: Geometry,
-    root: Stream,
-}
-
-/// What a directory tells of a file or a directory.
-struct Item {
-    is_dir: bool,
-    len: u64,
-    /// The bytes from here to `len` are 0, whatever the medium has.
-    valid: u64,
-    stream: Stream,
-    modified: Option<SystemTime>,
-}
-
-impl Item {
-    fn metadata(&self) -> Metadata {
-        Metadata::new(if self.is_dir { FileType::Directory } else { FileType::File }, self.len, self.modified)
-    }
-}
-
-/// Reads the entries of a directory. After `next`, the names are those of the
-/// item that it returned, in UTF-16.
-struct Entries {
-    stream: Stream,
-    position: u64,
-    name: Vec<u16>,
-    /// The other name, if there is one.
-    short: Vec<u16>,
-}
-
-impl Entries {
-    fn new(stream: Stream) -> Self {
-        Self { stream, position: 0, name: Vec::new(), short: Vec::new() }
-    }
-
-    /// `false` at the end of the directory.
-    async fn read(&mut self, geometry: &Geometry, storage: &mut Storage, entry: &mut [u8; 32]) -> Result<bool> {
-        let Some((offset, _)) = self.stream.locate(geometry, storage, self.position, 32).await? else {
-            return Ok(false);
-        };
-        storage.copy(offset, entry).await?;
-        Ok(true)
-    }
-
-    async fn next(&mut self, geometry: &Geometry, storage: &mut Storage) -> Result<Option<Item>> {
-        match geometry.format {
-            Format::ExFat => exfat::next(self, geometry, storage).await,
-            _ => fat::next(self, geometry, storage).await,
-        }
-    }
-
-    fn is_named(&self, name: &str) -> bool {
-        let is = |units: &[u16]| decode(units).map(fold).eq(name.chars().map(fold));
-        is(&self.name) || !self.short.is_empty() && is(&self.short)
-    }
-}
-
-fn decode(units: &[u16]) -> impl Iterator<Item = char> {
-    decode_utf16(units.iter().copied()).map(|c| c.unwrap_or(REPLACEMENT_CHARACTER))
-}
-
-/// The same for the upper and the lower case of a letter.
-fn fold(c: char) -> char {
-    let mut upper = c.to_uppercase();
-    match (upper.next(), upper.next()) {
-        (Some(upper), None) => upper,
-        _ => c,
-    }
-}
-
-impl Shared {
-    async fn find(&self, storage: &mut Storage, path: &str) -> Result<Item> {
-        let mut item = Item { is_dir: true, len: 0, valid: 0, stream: self.root.clone(), modified: None };
-        for name in path.split('/').filter(|name| !name.is_empty()) {
-            if !item.is_dir {
-                return Err(Error::NotADirectory);
-            }
-            let mut entries = Entries::new(item.stream);
-            item = loop {
-                let next = entries.next(&self.geometry, storage).await?.ok_or(Error::NotFound)?;
-                if entries.is_named(name) {
-                    break next;
-                }
-            };
-        }
-        Ok(item)
-    }
-}
-
 impl FileSystem for Volume {
-    fn open<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Box<dyn FileNode>>> {
+    fn open<'a>(&'a self, path: &'a str, options: &'a OpenOptions) -> BoxFuture<'a, Result<Box<dyn FileNode>>> {
         Box::pin(async move {
-            let mut storage = self.0.storage.lock_async().await;
-            storage.session()?;
-            let item = self.0.find(&mut storage, path).await?;
-            if item.is_dir {
-                return Err(Error::IsADirectory);
-            }
-            let (metadata, valid) = (item.metadata(), item.valid);
-            let node = Node { volume: self.0.clone(), stream: Mutex::new(item.stream), metadata, valid };
-            Ok(Box::new(node) as Box<dyn FileNode>)
+            let token = self.0.state.lock_async().await.open(&self.0, path, options).await?;
+            Ok(Box::new(Node { volume: self.0.clone(), token }) as Box<dyn FileNode>)
         })
     }
 
     fn read_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Box<dyn Directory>>> {
         Box::pin(async move {
-            let mut storage = self.0.storage.lock_async().await;
-            storage.session()?;
-            let item = self.0.find(&mut storage, path).await?;
-            if !item.is_dir {
-                return Err(Error::NotADirectory);
-            }
-            let list = List { volume: self.0.clone(), entries: Entries::new(item.stream) };
-            Ok(Box::new(list) as Box<dyn Directory>)
+            let (token, entries) = self.0.state.lock_async().await.open_dir(&self.0, path).await?;
+            Ok(Box::new(List { volume: self.0.clone(), _token: token, entries }) as Box<dyn Directory>)
         })
     }
 
     fn metadata<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Metadata>> {
-        Box::pin(async move {
-            let mut storage = self.0.storage.lock_async().await;
-            storage.session()?;
-            Ok(self.0.find(&mut storage, path).await?.metadata())
-        })
+        Box::pin(async move { self.0.state.lock_async().await.metadata(&self.0, path).await })
+    }
+
+    fn create_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.0.state.lock_async().await.create_dir(&self.0, path).await })
+    }
+
+    fn remove_file<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.0.state.lock_async().await.remove(&self.0, path, false).await })
+    }
+
+    fn remove_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.0.state.lock_async().await.remove(&self.0, path, true).await })
+    }
+
+    fn rename<'a>(&'a self, from: &'a str, to: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.0.state.lock_async().await.rename(&self.0, from, to).await })
     }
 
     fn unmount(&self) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move {
-            self.0.storage.lock_async().await.close();
-            Ok(())
+            let mut state = self.0.state.lock_async().await;
+            let result = state.idle(&self.0).await;
+            state.close();
+            result
         })
     }
 }
 
 struct List {
     volume: Arc<Shared>,
+    _token: Arc<()>,
     entries: Entries,
 }
 
 impl Directory for List {
     fn next(&mut self) -> BoxFuture<'_, Result<Option<DirEntry>>> {
         Box::pin(async move {
-            let mut storage = self.volume.storage.lock_async().await;
-            storage.session()?;
-            let Some(item) = self.entries.next(&self.volume.geometry, &mut storage).await? else { return Ok(None) };
+            let mut state = self.volume.state.lock_async().await;
+            state.begin_read(&self.volume).await?;
+            let next = self.entries.next(&self.volume.geometry, &mut state.storage).await?;
+            let Some(mut item) = next else { return Ok(None) };
+            item.places = core::mem::take(&mut self.entries.places);
             let name: String = decode(&self.entries.name).collect();
-            Ok(Some(DirEntry::new(name, item.metadata())))
+            Ok(Some(DirEntry::new(name, state.metadata_of(&self.volume, &item))))
         })
     }
 }
 
 struct Node {
     volume: Arc<Shared>,
-    /// Locked after the storage.
-    stream: Mutex<Stream>,
-    metadata: Metadata,
-    valid: u64,
+    token: Arc<()>,
 }
 
 impl FileNode for Node {
     fn try_read_at(&self, offset: u64, buffer: &mut [u8]) -> Option<Result<usize>> {
-        let mut storage = self.volume.storage.try_lock()?;
-        if let Err(error) = storage.session() {
-            return Some(Err(error));
-        }
-        let left = self.metadata.len().saturating_sub(offset).min(buffer.len() as u64);
-        if left == 0 {
-            return Some(Ok(0));
-        }
-        let valid = self.valid.saturating_sub(offset).min(left);
-        if valid == 0 {
-            buffer[..left as usize].fill(0);
-            return Some(Ok(left as usize));
-        }
-        let (at, len) = self.stream.try_lock()?.known(&self.volume.geometry, offset)?;
-        let bytes = storage.cached(at)?;
-        let read = (bytes.len() as u64).min(len).min(valid) as usize;
-        buffer[..read].copy_from_slice(&bytes[..read]);
-        Some(Ok(read))
+        self.volume.state.try_lock()?.try_read(&self.volume, &self.token, offset, buffer)
     }
 
-    fn read_at<'a>(&'a self, offset: u64, mut buffer: ReadBuffer<'a>) -> BoxFuture<'a, Result<usize>> {
+    fn read_at<'a>(&'a self, offset: u64, buffer: ReadBuffer<'a>) -> BoxFuture<'a, Result<usize>> {
         Box::pin(async move {
-            let mut storage = self.volume.storage.lock_async().await;
-            storage.session()?;
-            let mut stream = self.stream.lock_async().await;
-            let total = self.metadata.len().saturating_sub(offset).min(buffer.len() as u64) as usize;
-            let valid = self.valid.saturating_sub(offset).min(total as u64) as usize;
-            let mut read = 0;
-            while read < valid {
-                let want = (valid - read) as u64;
-                let place = stream.locate(&self.volume.geometry, &mut storage, offset + read as u64, want).await?;
-                let Some((at, len)) = place else {
-                    devkit::error!("the chain of a file of {} bytes is too short", self.metadata.len());
-                    return Err(Error::InvalidData);
-                };
-                let end = read + len.min(want) as usize;
-                storage.read(at, &mut buffer, read..end).await?;
-                read = end;
-            }
-            buffer[valid..total].fill(0);
-            Ok(total)
+            self.volume.state.lock_async().await.read(&self.volume, &self.token, offset, buffer).await
         })
+    }
+
+    fn try_write_at(&self, offset: Option<u64>, data: &[u8]) -> Option<Result<u64>> {
+        self.volume.state.try_lock()?.try_write(&self.volume, &self.token, offset, data)
+    }
+
+    fn write_at<'a>(&'a self, offset: Option<u64>, data: WriteBuffer<'a>) -> BoxFuture<'a, Result<u64>> {
+        Box::pin(async move {
+            self.volume.state.lock_async().await.write(&self.volume, &self.token, offset, data).await
+        })
+    }
+
+    fn set_len(&self, len: u64) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move { self.volume.state.lock_async().await.set_len(&self.volume, &self.token, len).await })
+    }
+
+    fn sync(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move { self.volume.state.lock_async().await.sync(&self.volume, &self.token).await })
     }
 
     fn metadata(&self) -> BoxFuture<'_, Result<Metadata>> {
-        Box::pin(async move {
-            self.volume.storage.lock_async().await.session()?;
-            Ok(self.metadata.clone())
-        })
+        Box::pin(async move { self.volume.state.lock_async().await.metadata_at(&self.token) })
     }
 }
 

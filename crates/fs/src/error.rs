@@ -12,10 +12,24 @@ use devkit::device;
 pub enum Error {
     /// There is no such file, or nothing is mounted there.
     NotFound,
+    AlreadyExists,
     NotADirectory,
     IsADirectory,
-    /// A path that is not absolute, or a position before the start.
+    DirectoryNotEmpty,
+    /// The file is read-only, or was not opened for this.
+    PermissionDenied,
+    /// The medium cannot be written.
+    ReadOnly,
+    /// A path that is not absolute, a position before the start, options that
+    /// contradict each other, or a directory to be moved into itself.
     InvalidInput,
+    /// The file system cannot have such a name.
+    InvalidFilename,
+    StorageFull,
+    /// The file system cannot have files of that size.
+    FileTooLarge,
+    /// A file cannot be renamed to another file system.
+    CrossesDevices,
     /// What the file system stores contradicts itself.
     InvalidData,
     /// The file ends before the buffer is full.
@@ -24,7 +38,7 @@ pub enum Error {
     Unformatted,
     Unsupported,
     NoMemory,
-    /// Something else has the device open, or is mounted there.
+    /// Something else has the device or the file open, or is mounted there.
     InUse,
     /// The medium was removed, or the file system unmounted.
     Removed,
@@ -35,9 +49,17 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Error::NotFound => "not found",
+            Error::AlreadyExists => "already exists",
             Error::NotADirectory => "not a directory",
             Error::IsADirectory => "is a directory",
+            Error::DirectoryNotEmpty => "directory not empty",
+            Error::PermissionDenied => "permission denied",
+            Error::ReadOnly => "read-only medium",
             Error::InvalidInput => "invalid input",
+            Error::InvalidFilename => "invalid file name",
+            Error::StorageFull => "no space left",
+            Error::FileTooLarge => "file too large",
+            Error::CrossesDevices => "not on the same file system",
             Error::InvalidData => "invalid data",
             Error::UnexpectedEof => "unexpected end of file",
             Error::Unformatted => "no known file system",

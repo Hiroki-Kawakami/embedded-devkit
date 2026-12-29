@@ -24,7 +24,7 @@ struct Shared {
 }
 
 impl FileSystem for Echo {
-    fn open<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Box<dyn FileNode>>> {
+    fn open<'a>(&'a self, path: &'a str, _options: &'a OpenOptions) -> BoxFuture<'a, Result<Box<dyn FileNode>>> {
         let file = EchoFile { shared: self.0.clone(), path: path.into() };
         Box::pin(async { Ok(Box::new(file) as Box<dyn FileNode>) })
     }

@@ -6,10 +6,12 @@
  */
 
 use std::collections::BTreeMap;
+use std::future::poll_fn;
 use std::sync::{Arc, Mutex as StdMutex, Once};
+use std::task::Poll;
 
+use devkit::device;
 use devkit::device::block::{BlockDevice, Driver, Info, Kind, MediaInfo, Medium, Session};
-use devkit::device::{self, Error};
 use devkit::heap::{Caps, HeapRegion, add_region};
 use devkit::sync::Signal;
 use devkit::{IoSlice, IoSliceMut};
@@ -58,6 +60,20 @@ impl Image {
         }
     }
 
+    pub fn write(&mut self, lba: u64, data: &[u8]) {
+        for (i, bytes) in data.chunks(BLOCK).enumerate() {
+            self.block(lba + i as u64).copy_from_slice(bytes);
+        }
+    }
+
+    pub fn flat(&self) -> Vec<u8> {
+        let mut out = vec![0; self.blocks as usize * BLOCK];
+        for (lba, block) in &self.data {
+            out[*lba as usize * BLOCK..][..BLOCK].copy_from_slice(block);
+        }
+        out
+    }
+
     pub fn bytes(&self, offset: usize, len: usize) -> Vec<u8> {
         let byte = |at: usize| self.data.get(&((at / BLOCK) as u64)).map_or(0, |block| block[at % BLOCK]);
         (offset..offset + len).map(byte).collect()
@@ -67,6 +83,21 @@ impl Image {
 struct State {
     image: Image,
     reads: Vec<(u64, usize)>,
+    /// All writes, if they are to be kept.
+    writes: Option<Vec<(u64, Vec<u8>)>>,
+    is_read_only: bool,
+    /// Whether each transfer takes a while, so that it can be given up.
+    is_slow: bool,
+    is_failing: bool,
+}
+
+async fn wait() {
+    let mut is_done = false;
+    poll_fn(|cx| {
+        cx.waker().wake_by_ref();
+        if std::mem::replace(&mut is_done, true) { Poll::Ready(()) } else { Poll::Pending }
+    })
+    .await;
 }
 
 struct Fake {
@@ -83,8 +114,11 @@ impl Driver for Fake {
 
     async fn run(&self, medium: &Medium) {
         loop {
-            let blocks = self.state.lock().unwrap().image.blocks;
-            medium.inserted(MediaInfo { block_size: BLOCK, blocks, read_only: false });
+            let (blocks, read_only) = {
+                let state = self.state.lock().unwrap();
+                (state.image.blocks, state.is_read_only)
+            };
+            medium.inserted(MediaInfo { block_size: BLOCK, blocks, read_only });
             self.inserted.signal(());
             self.remove.wait_async().await;
             medium.removed().await;
@@ -92,6 +126,9 @@ impl Driver for Fake {
     }
 
     async fn read(&self, lba: u64, mut out: IoSliceMut<'_>) -> device::Result<()> {
+        if self.state.lock().unwrap().is_slow {
+            wait().await;
+        }
         let mut state = self.state.lock().unwrap();
         state.reads.push((lba, out.len() / BLOCK));
         for (i, block) in out.chunks_mut(BLOCK).enumerate() {
@@ -100,8 +137,25 @@ impl Driver for Fake {
         Ok(())
     }
 
-    async fn write(&self, _lba: u64, _data: IoSlice<'_>) -> device::Result<()> {
-        Err(Error::Unsupported)
+    async fn write(&self, lba: u64, data: IoSlice<'_>) -> device::Result<()> {
+        let is_slow = self.state.lock().unwrap().is_slow;
+        if is_slow {
+            wait().await;
+        }
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.is_failing {
+                return Err(device::Error::InvalidArgument);
+            }
+            state.image.write(lba, &data);
+            if let Some(writes) = &mut state.writes {
+                writes.push((lba, data.to_vec()));
+            }
+        }
+        if is_slow {
+            wait().await;
+        }
+        Ok(())
     }
 }
 
@@ -114,6 +168,10 @@ pub struct Disk {
 
 impl Disk {
     pub fn new(image: Image) -> Self {
+        Self::with(image, false)
+    }
+
+    pub fn with(image: Image, is_read_only: bool) -> Self {
         static START: Once = Once::new();
         START.call_once(|| {
             let memory = Box::leak(vec![0u64; 512 * 1024].into_boxed_slice());
@@ -126,7 +184,8 @@ impl Disk {
             unsafe { add_region(region) }.unwrap();
             device::start().unwrap();
         });
-        let state = Arc::new(StdMutex::new(State { image, reads: Vec::new() }));
+        let state = State { image, reads: Vec::new(), writes: None, is_read_only, is_slow: false, is_failing: false };
+        let state = Arc::new(StdMutex::new(state));
         let (remove, inserted) = <(Arc<Signal<()>>, Arc<Signal<()>>)>::default();
         let device = BlockDevice::register(Fake {
             info: Info { kind: Kind::SdCard, removable: true },
@@ -146,6 +205,25 @@ impl Disk {
     pub fn swap(&self) {
         self.remove.signal(());
         self.inserted.wait();
+    }
+
+    pub fn image(&self) -> Image {
+        self.state.lock().unwrap().image.clone()
+    }
+
+    /// Whether writes fail from now on.
+    pub fn fail(&self, is_failing: bool) {
+        self.state.lock().unwrap().is_failing = is_failing;
+    }
+
+    pub fn slow_down(&self) {
+        self.state.lock().unwrap().is_slow = true;
+    }
+
+    /// The first block and the bytes of each write since the last call, but
+    /// none for the first call.
+    pub fn writes(&self) -> Vec<(u64, Vec<u8>)> {
+        self.state.lock().unwrap().writes.replace(Vec::new()).unwrap_or_default()
     }
 
     /// The first block and the number of each read since the last call.
