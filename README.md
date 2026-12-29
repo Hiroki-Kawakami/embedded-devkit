@@ -124,6 +124,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 | [`devkit_gfx`](crates/lib/gfx/README.md) | 2D rendering into memory: shapes, text and images |
 | [`devkit_compression`](crates/lib/compression/README.md) | streaming decompressors: DEFLATE and LZW |
 | [`devkit_image`](crates/lib/image/README.md) | pictures decoded, resized, recolored and encoded a row at a time |
+| [`devkit_audio`](crates/lib/audio/README.md) | PCM audio processed, mixed and resampled, and decoders for AAC, MP3, Opus, FLAC and ALAC |
 | [`media_engine`](crates/lib/media_engine/README.md) | hardware that transforms, blends, fills and decodes pictures in memory |
 | [`devkit_ui`](crates/lib/ui/README.md) | user interfaces from components, with layout, touch, themes and transitions |
 | [`devkit_harness`](crates/lib/harness/README.md) | commands of the console that touch the screen and reset the board, for scripts |

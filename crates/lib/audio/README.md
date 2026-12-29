@@ -1,0 +1,100 @@
+# devkit_audio
+
+Processing of PCM audio — EQ, gain, mixer, resampler, FIFO, drift control and
+codecs — in modules that each work on their own, and `graph` to wire them
+together.
+
+## Sample formats
+
+Modules exchange interleaved `i16` or `i32`, chosen by the module's type:
+`Eq<i32>`, `fifo::new::<i16>()`. `i32` holds 24-bit PCM (full scale `1 << 23`)
+with 8 bits of headroom, so a boost in one module survives into the next; `i16`
+saturates at every module boundary. Inside a module the arithmetic is always
+wide. `convert` translates to and from the interchange layouts (16-bit, packed
+24-bit, full-range 32-bit) at the edges. To change the format, create the module
+again.
+
+## Memory
+
+Every module allocates at creation only, from the heap `Caps` in its config, and
+returns `Error::NoMemory` when a heap is full.
+
+## Threads
+
+A module and its control are created together:
+
+```rust
+let (mut eq, control) = Eq::<i32>::new(&EqConfig { channels: 2, enabled: true, ..Default::default() })?;
+control.set_biquads(&[Biquad::peaking(48000, 1000.0, 1.0, 6.0)])?;
+eq.process_in_place(&mut pcm);
+```
+
+`EqControl`, `GainControl`, `MixerControl` and `ResamplerControl` are `Clone +
+Send`, and their setters are safe from any thread. `process` picks the new values
+up at its next call and never waits for a setter. `reconfig` and `process` take
+`&mut self`, so they cannot run at the same time.
+
+A FIFO has one `Writer` and one `Reader`, either of which may block.
+
+## Graph
+
+A graph is made of push and pull sections:
+
+- `add_input` starts a push section: `Graph::write` runs it on the caller's
+  thread and returns once the sink has taken the data, so a sink that blocks
+  paces the writer.
+- `add_source` (a read closure) and a FIFO's output start pull sections:
+  `Graph::read` pulls through them from a node with no consumer.
+- A node with one input takes that input's direction. A node with several inputs
+  may have at most one push input: with one it is part of the push section and
+  pulls its other inputs by the same frame count, without one it is a pull node.
+- A FIFO is the only node that turns push into pull. A sink and a fed FIFO need a
+  push input; a pull node feeds at most one consumer.
+
+`GraphBuilder::build` checks these rules and reports any mistake made while
+adding nodes. The graph owns the modules moved into it; their controls stay with
+the caller. Example: background music written from a decoder loop, mixed with a
+microphone captured on its own clock.
+
+```rust
+let mut g = GraphBuilder::new(&GraphConfig::default());
+let bgm = g.add_input::<i16>(1);
+let mic = g.add_fifo(mic_reader);                      // fed by mic_writer.write()
+let rs = g.add_resampler(mic, resampler, Some(drift));
+let mix = g.add_mixer(&[bgm, rs], mixer);
+g.add_sink::<i16>(mix, |pcm| write_to_device(pcm));
+let mut graph = g.build()?;
+
+loop {
+    let n = decode(&mut pcm);
+    graph.write(bgm, &pcm[..n])?;                      // blocks in write_to_device
+}
+```
+
+A resampler given a drift steers its ratio from the fill level of the FIFO
+upstream of it. The drift holds while that FIFO is filling to its prefill, and
+starts over after `flush`. A drift with a skip threshold also cuts a level that
+jumped far above the target back to it, through the FIFO's `skip`, keeping the
+rate it has learned.
+
+## Codecs
+
+Decoders and encoders take one encoded frame at a time; containers are parsed by
+the caller. A concrete decoder has a `decode` typed for its samples, and the
+`Decoder` and `Encoder` traits take `PcmMut`/`Pcm` for a caller that picks the
+codec at run time.
+
+| module | |
+|---|---|
+| [`aac`](docs/aac.md) | AAC-LC, HE-AAC v1 and v2 |
+| [`mp3`](docs/mp3.md) | MP3 and MP2 |
+| [`opus`](docs/opus.md) | Opus |
+| [`flac`](docs/flac.md) | FLAC |
+| [`alac`](docs/alac.md) | ALAC |
+| `adpcm` | IMA ADPCM in the WAV block layout (format tag 0x11), also encoded |
+
+## Tests
+
+`devkit test devkit_audio` runs the tests. They build their own FLAC, ALAC and
+ADPCM frames; of MP3 they cover headers, errors and silence, and of AAC and Opus
+nothing.
