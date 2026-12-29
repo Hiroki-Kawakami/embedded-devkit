@@ -105,6 +105,7 @@ devkit_gfx_blend565:
     addi a3, a3, -1
     bnez a3, 1b
     addi sp, sp, 16
+    fence
     ret
     .size devkit_gfx_blend565, . - devkit_gfx_blend565
 
@@ -123,6 +124,7 @@ devkit_gfx_tint565:
     addi a1, a1, -1
     bnez a1, 1b
     addi sp, sp, 16
+    fence
     ret
     .size devkit_gfx_tint565, . - devkit_gfx_tint565
 
@@ -163,5 +165,6 @@ devkit_gfx_tint888:
     addi a1, a1, -1
     bnez a1, 1b
     addi sp, sp, 16
+    fence
     ret
     .size devkit_gfx_tint888, . - devkit_gfx_tint888
