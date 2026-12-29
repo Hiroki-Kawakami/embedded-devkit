@@ -512,6 +512,31 @@ fn only_what_the_board_has_is_shown() {
 }
 
 #[test]
+fn a_card_is_chosen_and_ejected() {
+    let mut test = simulated();
+    test.simulator().say("sd-slot on");
+    test.wait_for("tab \"SD Card\"");
+    test.app.find("tab 'SD Card'").click();
+    test.wait_for("button \"Choose…\"");
+    assert!(test.app.find("button 'Insert'").is("disabled"));
+    test.app.find("button 'Choose…'").click();
+    test.app.choose_files(["/a dir/card.img"]);
+    assert_eq!(test.simulator().hear(), "sd-insert write /a dir/card.img");
+    test.simulator().say("sd-card in write /a dir/card.img");
+    test.wait_for("text \"card.img\"");
+    // The card that is there is put in again, and else it is for the next one.
+    test.app.find("radio 'Read only'").click();
+    assert_eq!(test.simulator().hear(), "sd-insert read-only /a dir/card.img");
+    test.app.find("button 'Eject'").click();
+    assert_eq!(test.simulator().hear(), "sd-eject");
+    test.simulator().say("sd-card out read-only /a dir/card.img\nsd-problem /a dir/card.img: in use");
+    test.wait_for("text \"card.img: in use\"");
+    test.app.find("radio 'Discard changes'").click();
+    test.app.find("button 'Insert'").click();
+    assert_eq!(test.simulator().hear(), "sd-insert discard /a dir/card.img");
+}
+
+#[test]
 fn the_log_stays_below_a_tool() {
     let mut test = Test::new(With::default());
     test.output("kept\n");

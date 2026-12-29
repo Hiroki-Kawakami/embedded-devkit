@@ -28,6 +28,19 @@ pub enum Request {
     Turn(f32),
     Lay(Lies),
     Shake,
+    /// An SD card, in place of the one that is there: a file or a directory.
+    SdInsert { access: Access, path: String },
+    SdEject,
+}
+
+/// What becomes of what the program writes to an SD card.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Access {
+    #[default]
+    Write,
+    ReadOnly,
+    /// It is gone once the card is ejected.
+    Discard,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -47,9 +60,14 @@ pub enum Event {
     Screen { width: u32, height: u32, flow: String, domain: String },
     /// From 0 to 100. The frames are as they are at 100.
     Brightness(u32),
-    /// The program has set up a touch panel, or an IMU.
+    /// The program has set up a touch panel, an IMU, or a slot for SD cards.
     Touch(bool),
     Imu(bool),
+    SdSlot(bool),
+    /// The card that was chosen last, and whether it is in the slot.
+    SdCard { is_inserted: bool, access: Access, path: String },
+    /// Why it is not, or nothing.
+    SdProblem(String),
     Power(bool),
     Follow(bool),
     /// Whether the file has another program than the one that was started.
@@ -60,6 +78,16 @@ pub enum Event {
 }
 
 const LIES: [(Lies, &str); 3] = [(Lies::Upright, "upright"), (Lies::FaceUp, "face-up"), (Lies::FaceDown, "face-down")];
+const ACCESSES: [(Access, &str); 3] =
+    [(Access::Write, "write"), (Access::ReadOnly, "read-only"), (Access::Discard, "discard")];
+
+fn name<T: PartialEq>(names: &[(T, &'static str)], value: &T) -> &'static str {
+    names.iter().find(|(other, _)| other == value).map_or("", |(_, name)| name)
+}
+
+fn named<T: Copy>(names: &[(T, &str)], name: &str) -> Option<T> {
+    names.iter().find(|(_, other)| *other == name).map(|(value, _)| *value)
+}
 
 fn on(is_on: bool) -> &'static str {
     if is_on { "on" } else { "off" }
@@ -89,8 +117,10 @@ impl fmt::Display for Request {
             Self::Follow(follow) => write!(f, "follow {}", on(*follow)),
             Self::Hold(hold) => write!(f, "hold {}", on(*hold)),
             Self::Turn(degrees) => write!(f, "turn {degrees}"),
-            Self::Lay(lies) => write!(f, "lay {}", LIES.iter().find(|(l, _)| l == lies).map_or("", |(_, name)| name)),
+            Self::Lay(lies) => write!(f, "lay {}", name(&LIES, lies)),
             Self::Shake => write!(f, "shake"),
+            Self::SdInsert { access, path } => write!(f, "sd-insert {} {path}", name(&ACCESSES, access)),
+            Self::SdEject => write!(f, "sd-eject"),
         }
     }
 }
@@ -115,8 +145,13 @@ impl FromStr for Request {
                 "follow" => Self::Follow(is_on(rest)?),
                 "hold" => Self::Hold(is_on(rest)?),
                 "turn" => Self::Turn(rest.parse().ok().filter(|degrees: &f32| degrees.is_finite())?),
-                "lay" => Self::Lay(LIES.iter().find(|(_, name)| *name == rest)?.0),
+                "lay" => Self::Lay(named(&LIES, rest)?),
                 "shake" => Self::Shake,
+                "sd-insert" => {
+                    let (access, path) = rest.split_once(' ')?;
+                    Self::SdInsert { access: named(&ACCESSES, access)?, path: path.into() }
+                }
+                "sd-eject" => Self::SdEject,
                 _ => return None,
             })
         };
@@ -131,6 +166,11 @@ impl fmt::Display for Event {
             Self::Brightness(brightness) => write!(f, "brightness {brightness}"),
             Self::Touch(is_used) => write!(f, "touch {}", on(*is_used)),
             Self::Imu(is_used) => write!(f, "imu {}", on(*is_used)),
+            Self::SdSlot(is_used) => write!(f, "sd-slot {}", on(*is_used)),
+            Self::SdCard { is_inserted, access, path } => {
+                write!(f, "sd-card {} {} {path}", if *is_inserted { "in" } else { "out" }, name(&ACCESSES, access))
+            }
+            Self::SdProblem(why) => write!(f, "sd-problem {}", why.replace('\n', " ")),
             Self::Power(power) => write!(f, "power {}", on(*power)),
             Self::Follow(follow) => write!(f, "follow {}", on(*follow)),
             Self::Newer(newer) => write!(f, "newer {}", on(*newer)),
@@ -157,6 +197,18 @@ impl FromStr for Event {
                 "brightness" => Self::Brightness(rest.parse().ok()?),
                 "touch" => Self::Touch(is_on(rest)?),
                 "imu" => Self::Imu(is_on(rest)?),
+                "sd-slot" => Self::SdSlot(is_on(rest)?),
+                "sd-card" => {
+                    let (place, rest) = split(rest);
+                    let (access, path) = rest.split_once(' ')?;
+                    let is_inserted = match place {
+                        "in" => true,
+                        "out" => false,
+                        _ => return None,
+                    };
+                    Self::SdCard { is_inserted, access: named(&ACCESSES, access)?, path: path.into() }
+                }
+                "sd-problem" => Self::SdProblem(rest.into()),
                 "power" => Self::Power(is_on(rest)?),
                 "follow" => Self::Follow(is_on(rest)?),
                 "newer" => Self::Newer(is_on(rest)?),
@@ -182,8 +234,10 @@ mod tests {
             Request::Load,
             Request::Turn(-90.0),
             Request::Shake,
+            Request::SdEject,
         ];
         requests.extend(LIES.map(|(lies, _)| Request::Lay(lies)));
+        requests.extend(ACCESSES.map(|(access, _)| Request::SdInsert { access, path: "/a dir/ b.img".into() }));
         for on in [true, false] {
             requests.extend([Request::Power(on), Request::Follow(on), Request::Hold(on)]);
         }
@@ -195,14 +249,20 @@ mod tests {
             Event::Brightness(80),
             Event::Loaded,
             Event::Failed("no file".into()),
+            Event::SdProblem("in use".into()),
+            Event::SdProblem(String::new()),
         ];
         for on in [true, false] {
             events.extend([Event::Touch(on), Event::Imu(on), Event::Power(on), Event::Follow(on), Event::Newer(on)]);
+            events.extend([
+                Event::SdSlot(on),
+                Event::SdCard { is_inserted: on, access: Access::ReadOnly, path: "/a dir/b".into() },
+            ]);
         }
         for event in events {
             assert_eq!(event.to_string().parse(), Ok(event));
         }
-        for line in ["", "down 1", "down 256 1 1", "turn NaN", "power", "lay down", "jump"] {
+        for line in ["", "down 1", "down 256 1 1", "turn NaN", "power", "lay down", "jump", "sd-insert write"] {
             assert!(line.parse::<Request>().is_err(), "{line}");
         }
     }

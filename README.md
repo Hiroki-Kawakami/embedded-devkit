@@ -142,7 +142,9 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 | [`driver_gpio_led`](crates/driver/generic/gpio_led/README.md) | an LED on a pin |
 | [`driver_gpio_button`](crates/driver/generic/gpio_button/README.md) | buttons on pins |
 | [`driver_sd_card`](crates/driver/generic/sd_card/README.md) | SD memory cards |
+| [`driver_sim_directory_fs`](crates/driver/sim/directory_fs/README.md) | the file system of cards of the simulator that are directories of the host |
 | [`driver_sim_display`](crates/driver/sim/display/README.md) | the display of the simulator |
+| [`driver_sim_sd_card`](crates/driver/sim/sd_card/README.md) | the slot for SD cards of the simulator |
 | [`driver_sim_touch`](crates/driver/sim/touch/README.md) | the touch panel of the simulator |
 | [`soc_rp2`](crates/soc/rp2/README.md) | what Raspberry Pi's SoCs share beyond their peripherals: starting core 1, runners |
 | [`soc_rp2_boot`](crates/soc/rp2/boot/README.md) | bootloader of Raspberry Pi's SoCs, with the RP2040's boot2 |

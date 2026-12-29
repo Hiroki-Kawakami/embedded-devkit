@@ -20,6 +20,7 @@ pub mod part;
 pub mod pixels;
 pub mod remote;
 pub mod riscv;
+pub mod saved;
 pub mod session;
 #[cfg(target_os = "macos")]
 pub mod view;

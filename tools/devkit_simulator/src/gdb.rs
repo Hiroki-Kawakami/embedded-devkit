@@ -577,7 +577,7 @@ mod tests {
     }
 
     fn start(program: &[u32]) -> (Arc<Session>, Gdb) {
-        let session = Session::new(Arc::new(|_| {}), None, false).unwrap();
+        let session = Session::new(Arc::new(|_| {}), Default::default(), false).unwrap();
         let gdb = Gdb::listen(0, session.clone()).unwrap();
         session.load(&file(program, b"")).unwrap();
         (session, gdb)

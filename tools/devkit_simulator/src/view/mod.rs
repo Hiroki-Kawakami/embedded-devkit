@@ -17,7 +17,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 use std::{env, fs, mem};
 
-use crate::devices::Lies as Held;
+use crate::devices::{Access as Kept, Choice, Lies as Held};
 use crate::remote::Remote;
 use crate::session::{Session, State};
 
@@ -25,7 +25,7 @@ mod picture;
 pub mod protocol;
 
 use picture::Picture;
-use protocol::{Event, Lies, Request};
+use protocol::{Access, Event, Lies, Request};
 
 /// How long a change of what is not on the screen may go unnoticed.
 const STATE_INTERVAL: Duration = Duration::from_millis(50);
@@ -37,6 +37,15 @@ type Stamp = Option<(SystemTime, u64)>;
 fn stamp(path: &Path) -> Stamp {
     let metadata = fs::metadata(path).ok()?;
     Some((metadata.modified().ok()?, metadata.len()))
+}
+
+fn card_event(choice: &Choice, is_inserted: bool) -> Option<Event> {
+    let access = match choice.access {
+        Kept::Write => Access::Write,
+        Kept::ReadOnly => Access::ReadOnly,
+        Kept::Discard => Access::Discard,
+    };
+    Some(Event::SdCard { is_inserted, access, path: choice.path.to_str()?.into() })
 }
 
 #[derive(Default)]
@@ -195,6 +204,12 @@ impl View {
                 Lies::FaceDown => Held::FaceDown,
             }),
             Request::Shake => devices.imu.shake(),
+            Request::SdInsert { access, path } => devices.sd_card.insert(Path::new(&path), match access {
+                Access::Write => Kept::Write,
+                Access::ReadOnly => Kept::ReadOnly,
+                Access::Discard => Kept::Discard,
+            })?,
+            Request::SdEject => devices.sd_card.eject()?,
         }
         Ok(())
     }
@@ -249,6 +264,12 @@ impl View {
             shared.tell(Event::Power(self.session.state() != State::Off));
             shared.tell(Event::Touch(devices.touch.is_used()));
             shared.tell(Event::Imu(devices.imu.is_used()));
+            shared.tell(Event::SdSlot(devices.sd_card.is_used()));
+            let card = devices.sd_card.shown();
+            if let Some(event) = card.choice.and_then(|choice| card_event(&choice, card.has_card)) {
+                shared.tell(event);
+            }
+            shared.tell(Event::SdProblem(card.problem.unwrap_or_default()));
             shared.tell(Event::Brightness(devices.display.brightness()));
         }
     }
@@ -260,6 +281,7 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
+    use crate::devices::Files;
     use crate::session::tests::file as program;
 
     const FOREVER: u32 = 0x6f;
@@ -280,7 +302,7 @@ mod tests {
             fs::create_dir(&dir).unwrap();
             let (file, socket) = (dir.join("app.sim"), dir.join("view"));
             fs::write(&file, program(&[FOREVER], b"")).unwrap();
-            let session = Session::new(Arc::new(|_| {}), None, false).unwrap();
+            let session = Session::new(Arc::new(|_| {}), Files::default(), false).unwrap();
             let remote = Arc::new(Remote::new(session.clone()));
             let server = Some(View::serve(session.clone(), remote, &file, &socket).unwrap());
             session.load(&fs::read(&file).unwrap()).unwrap();
@@ -363,6 +385,22 @@ mod tests {
         test.send(Request::Power(true));
         test.wait_for(&Event::Power(true));
         assert_eq!((test.session.state(), &test.flash()[..]), (State::Running, &b"new"[..]));
+    }
+
+    #[test]
+    fn cards_are_inserted_and_ejected() {
+        let mut test = Test::new();
+        let dir = test.dir.to_str().unwrap().to_string();
+        let card = |is_inserted, access, path: &str| Event::SdCard { is_inserted, access, path: path.into() };
+        test.send(Request::SdInsert { access: Access::ReadOnly, path: dir.clone() });
+        test.wait_for(&card(true, Access::ReadOnly, &dir));
+        test.send(Request::SdEject);
+        test.wait_for(&card(false, Access::ReadOnly, &dir));
+        let empty = format!("{dir}/empty.img");
+        fs::write(&empty, "").unwrap();
+        test.send(Request::SdInsert { access: Access::Discard, path: empty.clone() });
+        test.wait_for(&Event::SdProblem(format!("{empty}: less than a block of 512 bytes")));
+        assert_eq!(test.session.devices().sd_card.shown().choice.unwrap().path, Path::new(&empty));
     }
 
     #[test]

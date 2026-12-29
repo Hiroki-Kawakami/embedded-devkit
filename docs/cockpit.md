@@ -108,6 +108,7 @@ have something to show or to change:
 |---|---|
 | Display | how bright it is; "Dim the picture" shows it so |
 | IMU | whether it turns with the picture, how the board lies, and "Shake" |
+| SD Card | the [card](simulator.md#sd-cards) that is in the slot, or was last, and why it could not be inserted; "Choose…" inserts a file or a directory. Another "Access" takes the card out and inserts it again |
 
 What is around the screen is `case.svg` in the directory of the board's crate, or of
 one that it extends. The `viewBox` of the file starts at 0, and a `rect` with the

@@ -104,7 +104,8 @@ allocating.
 `block::open` takes the `Session` of a device and finds the first volume of a
 known format: all of the medium, or a partition of an MBR or a GPT. Logical
 drives in extended partitions are not looked for. `Unformatted` is returned if
-there is none.
+there is none. What it returns is any file system. `block::Volume::open` only takes
+FAT and exFAT, and has a `format()`.
 
 - Names are compared without regard to case. On FAT, a file is found by its
   short name, too. Bytes of short names that are not ASCII are U+FFFD, as their
@@ -128,6 +129,10 @@ root and returns a `FileNode` for each file that is opened, which is told the
 offset with each read and write. `try_read_at` and `try_write_at` are asked
 first, and do what can be done without waiting. The methods that change
 something return `Unsupported` unless they are implemented.
+
+One that is for a block device is added with `block::add_format`, once at the start,
+as a `MediaFormat`: it tells whether the medium is its own, and is asked before FAT
+and exFAT. `block::open` then finds it, so applications mount it as any card.
 
 ## Tests
 

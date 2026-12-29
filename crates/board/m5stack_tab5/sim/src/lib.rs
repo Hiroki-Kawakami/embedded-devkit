@@ -3,18 +3,21 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * M5Stack Tab5 in the simulator: its memories, its display, its touch
- * panel and its IMU.
+ * panel, its IMU and its slot for SD cards.
  */
 
 #![no_std]
 
 pub use board_generic_sim::init_early;
+use devkit::device::block::BlockDevice;
 use devkit::device::display::{Display, Size};
 use devkit::device::sensor::Sensor;
 use devkit::device::touch::{Axis, ChipAxis, Mapping, Touch};
 use devkit::device::{self, Direction, Mount};
+use driver_sim_directory_fs::HostDirectory;
 use driver_sim_display::SimDisplay;
 use driver_sim_imu::SimImu;
+use driver_sim_sd_card::SimSdCard;
 use driver_sim_touch::SimTouch;
 
 const SCREEN: Size = Size::new(720, 1280);
@@ -30,6 +33,15 @@ pub async fn init() {
     if let Err(error) = imu() {
         devkit::error!("IMU: {error:?}");
     }
+    if let Err(error) = sd_card() {
+        devkit::error!("SD card: {error:?}");
+    }
+}
+
+fn sd_card() -> device::Result<()> {
+    devkit_fs::block::add_format(&HostDirectory);
+    BlockDevice::register(SimSdCard::new()?);
+    Ok(())
 }
 
 fn imu() -> device::Result<()> {

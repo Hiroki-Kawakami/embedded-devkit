@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use crate::part::{Part, Slot};
 use crate::protocol::{BLITTER, BLITTER_INTERRUPT, CONSOLE, CONSOLE_INTERRUPT, FLASH, RANDOM};
+use crate::saved::Saved;
 
 mod blitter;
 mod console;
@@ -22,6 +23,7 @@ mod imu;
 #[path = "../../../../crates/driver/sim/imu/src/protocol.rs"]
 pub mod imu_protocol;
 mod random;
+mod sd_card;
 mod touch;
 #[path = "../../../../crates/driver/sim/touch/src/protocol.rs"]
 pub mod touch_protocol;
@@ -32,7 +34,18 @@ pub use display::{Display, Screen};
 pub use flash::Flash;
 pub use imu::{Imu, Lies};
 pub use random::Random;
+pub use sd_card::{Access, Choice, SdCard, Shown as ShownSdCard};
 pub use touch::Touch;
+
+/// Of the host, for what stays after the simulator ends. Nothing does without
+/// them.
+#[derive(Clone, Default, Debug)]
+pub struct Files {
+    /// The contents of the flash.
+    pub flash: Option<PathBuf>,
+    /// What the devices keep in `Saved`.
+    pub state: Option<PathBuf>,
+}
 
 /// All of them, and those that have more for their user than commands.
 pub struct Devices {
@@ -41,16 +54,19 @@ pub struct Devices {
     pub display: Arc<Display>,
     pub touch: Arc<Touch>,
     pub imu: Arc<Imu>,
+    pub sd_card: Arc<SdCard>,
     slots: Vec<Slot>,
 }
 
 impl Devices {
-    pub fn new(output: Output, flash: Option<PathBuf>) -> Result<Self, String> {
+    pub fn new(output: Output, files: Files) -> Result<Self, String> {
+        let saved = Arc::new(Saved::new(files.state));
         let console = Arc::new(Console::new(output));
-        let flash = Arc::new(Flash::new(flash));
+        let flash = Arc::new(Flash::new(files.flash));
         let display = Arc::new(Display::default());
         let touch = Arc::new(Touch::default());
         let imu = Arc::new(Imu::default());
+        let sd_card = Arc::new(SdCard::new(saved));
         let slot = |address, interrupt, part: Arc<dyn Part>| Slot { address, interrupt, part };
         let slots = vec![
             slot(CONSOLE, Some(CONSOLE_INTERRUPT), console.clone()),
@@ -60,8 +76,9 @@ impl Devices {
             slot(display_protocol::ADDRESS, Some(display_protocol::INTERRUPT), display.clone()),
             slot(touch_protocol::ADDRESS, Some(touch_protocol::INTERRUPT), touch.clone()),
             slot(imu_protocol::ADDRESS, None, imu.clone()),
+            slot(sd_card::protocol::ADDRESS, Some(sd_card::protocol::INTERRUPT), sd_card.clone()),
         ];
-        Ok(Self { console, flash, display, touch, imu, slots })
+        Ok(Self { console, flash, display, touch, imu, sd_card, slots })
     }
 
     pub fn slots(&self) -> &[Slot] {

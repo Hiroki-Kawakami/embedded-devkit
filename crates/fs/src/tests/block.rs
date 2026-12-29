@@ -6,11 +6,12 @@
 use std::collections::BTreeMap;
 
 use devkit::IoBuffer;
+use devkit::device::block::Session;
 use devkit::executor::block_on;
 use devkit::time::SystemTime;
 
 use super::disk::{BLOCK, Disk, Image};
-use crate::block::{Format, Volume, open};
+use crate::block::{Format, MediaFormat, Volume, add_format};
 use crate::*;
 
 pub const IMAGES: [(Format, &[u8]); 4] = [
@@ -24,6 +25,10 @@ const INTERLEAVED: usize = 45_000;
 
 pub fn image(format: Format) -> Image {
     Image::unpack(IMAGES.iter().find(|(f, _)| *f == format).unwrap().1)
+}
+
+fn open(session: Session) -> Result<Volume> {
+    Volume::open(session)
 }
 
 /// What the script writes.
@@ -275,6 +280,61 @@ fn other_media_are_unformatted() {
         image.blocks /= 2;
         assert_eq!(open(Disk::new(image).open()).err(), Some(Error::Unformatted));
     }
+}
+
+/// A medium that begins with `MARK` has nothing but a root.
+struct Bare;
+
+const MARK: &[u8] = b"nothing but a root";
+
+struct Root(Session);
+
+impl MediaFormat for Bare {
+    fn is_on<'a>(&'a self, session: &'a Session) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async {
+            let mut block = IoBuffer::new(BLOCK).unwrap();
+            session.read(0, &mut block).await?;
+            Ok(block.starts_with(MARK))
+        })
+    }
+
+    fn open(&self, session: Session) -> BoxFuture<'_, Result<Box<dyn FileSystem>>> {
+        Box::pin(async { Ok(Box::new(Root(session)) as Box<dyn FileSystem>) })
+    }
+}
+
+impl FileSystem for Root {
+    fn open<'a>(&'a self, _: &'a str, _: &'a OpenOptions) -> BoxFuture<'a, Result<Box<dyn FileNode>>> {
+        Box::pin(async { Err(Error::NotFound) })
+    }
+
+    fn read_dir<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Box<dyn Directory>>> {
+        Box::pin(async { Err(Error::Unsupported) })
+    }
+
+    fn metadata<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Metadata>> {
+        Box::pin(async { Ok(Metadata::new(FileType::Directory, self.0.info().blocks, None)) })
+    }
+
+    fn unmount(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[test]
+fn formats_can_be_added() {
+    let mut marked = Image::zeroed(100);
+    marked.patch(0, MARK);
+    let disk = Disk::new(marked);
+    assert_eq!(crate::block::open(disk.open()).err(), Some(Error::Unformatted));
+    add_format(&Bare);
+    let bare = mount("/bare", crate::block::open(disk.open()).unwrap()).unwrap();
+    assert_eq!(metadata("/bare").unwrap().len(), 100);
+    assert_eq!(create_dir("/bare/x"), Err(Error::Unsupported));
+    bare.unmount().unwrap();
+    let other = Disk::new(image(Format::Fat16));
+    let volume = crate::block::open(other.open()).unwrap();
+    assert!(block_on(volume.metadata("hello.txt")).unwrap().is_file());
 }
 
 /// The offset of the table in the image, of FAT32 or exFAT.

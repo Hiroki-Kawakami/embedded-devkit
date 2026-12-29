@@ -17,6 +17,7 @@ mod volume;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 use devkit::device::block::Session;
 use devkit::executor::block_on;
@@ -38,33 +39,65 @@ pub enum Format {
     ExFat,
 }
 
-/// Finds the first volume of a known format, in a partition or all of the
-/// medium. `Unformatted` if there is none.
-pub fn open(session: Session) -> Result<Volume> {
+/// What is on a medium, by a crate that adds it to those that `open` knows.
+pub trait MediaFormat: Send + Sync {
+    /// Whether the medium is of this format.
+    fn is_on<'a>(&'a self, session: &'a Session) -> BoxFuture<'a, Result<bool>>;
+
+    /// Only called if `is_on` was true.
+    fn open(&self, session: Session) -> BoxFuture<'_, Result<Box<dyn FileSystem>>>;
+}
+
+static ADDED: Mutex<Vec<&'static dyn MediaFormat>> = Mutex::new(Vec::new());
+
+/// Has `open` look for `format` from now on, before FAT and exFAT.
+pub fn add_format(format: &'static dyn MediaFormat) {
+    ADDED.lock().push(format);
+}
+
+/// Opens what is on the medium: of a format that was added, or else a `Volume`.
+/// `Unformatted` if it is neither.
+pub fn open(session: Session) -> Result<Box<dyn FileSystem>> {
     block_on(open_async(session))
 }
 
-pub async fn open_async(session: Session) -> Result<Volume> {
-    let mut storage = Storage::new(session)?;
-    for start in partition::starts(&mut storage).await? {
-        storage.start = start;
-        if storage.len() < 512 {
-            continue;
-        }
-        let mut boot = [0; 512];
-        storage.copy(0, &mut boot).await?;
-        if let Some((geometry, root)) = exfat::parse(&boot, &storage).or_else(|| fat::parse(&boot, &mut storage)) {
-            return Ok(Volume(Arc::new(Shared { state: Mutex::new(State::new(storage)), geometry, root })));
+pub async fn open_async(session: Session) -> Result<Box<dyn FileSystem>> {
+    let added = ADDED.lock().clone();
+    for format in added {
+        if format.is_on(&session).await? {
+            return format.open(session).await;
         }
     }
-    Err(Error::Unformatted)
+    Ok(Box::new(Volume::open_async(session).await?))
 }
 
-/// A file system on a block device, which it has open until it is unmounted
-/// or dropped, with all that is open on it.
+/// FAT or exFAT on a block device, which it has open until it is unmounted or
+/// dropped, with all that is open on it.
 pub struct Volume(Arc<Shared>);
 
 impl Volume {
+    /// Finds the first one, in a partition or all of the medium. `Unformatted`
+    /// if there is none.
+    pub fn open(session: Session) -> Result<Self> {
+        block_on(Self::open_async(session))
+    }
+
+    pub async fn open_async(session: Session) -> Result<Self> {
+        let mut storage = Storage::new(session)?;
+        for start in partition::starts(&mut storage).await? {
+            storage.start = start;
+            if storage.len() < 512 {
+                continue;
+            }
+            let mut boot = [0; 512];
+            storage.copy(0, &mut boot).await?;
+            if let Some((geometry, root)) = exfat::parse(&boot, &storage).or_else(|| fat::parse(&boot, &mut storage)) {
+                return Ok(Self(Arc::new(Shared { state: Mutex::new(State::new(storage)), geometry, root })));
+            }
+        }
+        Err(Error::Unformatted)
+    }
+
     pub fn format(&self) -> Format {
         self.0.geometry.format
     }

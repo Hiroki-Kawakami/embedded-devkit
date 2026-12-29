@@ -103,14 +103,65 @@ same file without knowing of each other, so what the last one saved is what stay
 `-- --flash other.bin` gives one a file of its own. A simulator that is killed
 saves nothing.
 
+## SD cards
+
+A board with a slot for SD cards, such as that of the
+[M5Stack Tab5](../crates/board/m5stack_tab5/sim/README.md), takes files and
+directories of the host as cards. [Commands](#commands) and the
+[window](cockpit.md#the-board-in-the-simulator) insert and eject them while the
+program runs:
+
+```sh
+devkit cmd "sd_insert card.img"
+devkit cmd "sd_insert photos read-only"
+devkit cmd sd_eject
+```
+
+| | a file | a directory |
+|---|---|---|
+| is | the blocks of the card, one after another, as a disk image without a header | what is on the card, whatever file system the host has |
+| `write` | what the program writes goes to the file at once | it goes to the directory at once |
+| `read-only` | the card is write-protected | everything that would change it is `ReadOnly` |
+| `discard` | the program can write, and what it wrote is gone once the card is ejected | an error |
+| other processes | can only share it to read | can use it at the same time |
+
+A file is locked while it is a card: `write` needs it for itself, and the other two
+let others read it. If another simulator, or another program that locks its files,
+does not leave that, the command fails, and the slot is empty. macOS locks an image
+while it is mounted. Programs that do not lock their files are not noticed. What was
+written is safe from the end of the simulator, but not from a loss of power of the
+host.
+
+The card and what `discard` keeps stay across a reset. `devkit run` keeps in
+`target/devkit/<target>/state` which card was inserted or ejected last, and in
+which of the ways, for the next start. If the card cannot be inserted then, the
+simulator tells why and starts with an empty slot, and still keeps it for later.
+
+### Directories
+
+Such a card has [a file system of its own](../crates/driver/sim/directory_fs/README.md),
+and to the program behaves as one with FAT or exFAT:
+
+- Names are the same in upper and lower case, and cannot have the characters that
+  those file systems do not allow. Names of the host that have them can be used.
+- A file that is open is `InUse` to be removed or replaced. This only counts what
+  the program has open.
+- What a symbolic link leads to is there if it is in the directory, too. Nothing
+  outside of it can be reached.
+
+The card is never full before the disk of the host is, and has no limit of 4 GB for
+a file. `BlockDevice::media` tells a size that means nothing, and that the card is
+not read-only, even if the directory is.
+
 ## Options
 
-The runner passes on what follows `--`, and sets `--flash`, `--socket` and
-`--attached`, `--view` for a window, and `--skip-idle` for a script.
+The runner passes on what follows `--`, and sets `--flash`, `--state`,
+`--socket` and `--attached`, `--view` for a window, and `--skip-idle` for a script.
 
 | option | |
 |---|---|
 | `--flash PATH` | has the contents of the flash [from this file](#start), and saves them there; without it, the flash is erased at first |
+| `--state PATH` | keeps in this file what was chosen for the devices, a line for each, and starts with it: which [SD card](#sd-cards) there is; without it, the slot is empty at first |
 | `--script PATH` | carries out the [commands](#commands) in this file, and stops; implies `--skip-idle` |
 | `--socket PATH` | makes a Unix socket there, over which it [shares the program](#sharing-the-program) |
 | `--attached` | starts the program once a client of the socket asks for it, prints nothing, and stops once the last client is gone |
@@ -149,6 +200,8 @@ the program, which may have its own.
 | `move X Y [ID]` | the finger is here now; the same as `down` |
 | `up [ID]` | it does not touch any more |
 | `capture` | answers what the display shows as a JPEG file, for [`capture > screen.jpg`](console.md#files), with its size and brightness, which the picture leaves out |
+| `sd_insert [PATH] [ACCESS]` | puts in an [SD card](#sd-cards), in place of the one that is there: a file or a directory, as `write`, which it is if left out, `read-only` or `discard`; without `PATH`, the last one again |
+| `sd_eject` | takes the SD card out |
 | `reset` | starts the program again, and answers once it has started |
 | `quit` | ends the simulator, with exit status 0 |
 | `help [NAME]` | tells what the commands do, with those of the program that are none of these, or the one that is named |
@@ -164,7 +217,8 @@ also if it is late. A reset lifts all fingers.
 A picture is the same as [on a board](../crates/harness/README.md). Programs that
 draw in the buffer that is shown may be half done in it, as they are on a display. A
 relative path after a `>` is from where the command is given: where `devkit cmd` or
-`devkit script` was started, or the simulator for a `--script` of its own.
+`devkit script` was started, or the simulator for a `--script` of its own. That of
+an SD card is always from where the simulator was started.
 
 ### Scripts
 
@@ -272,6 +326,9 @@ file in `src/devices/`, of two sides:
 | `Device` | until a reset | the registers; raises and lowers its `Line` without knowing what that leads to, and may `run` on a thread of its own, where it waits with a `Waiter`, by which the clock knows that it is idle |
 | `Part` | as long as the session | makes the `Device` for each start; has the state that a reset leaves as it is, what the device uses of the host, and commands |
 
+What a `Part` is to have again at the next start of the simulator goes to `Saved`,
+as a line under its name.
+
 `Devices::new` lists them, with their addresses and interrupts. Nothing else has
 to change for a new one.
 
@@ -289,6 +346,7 @@ registers. A board has those that it registers drivers for:
 | a display of one layer, in RGB565 or BGR888, at 60 frames a second | [`driver_sim_display`](../crates/driver/sim/display/README.md) |
 | a touch panel of up to 10 fingers | [`driver_sim_touch`](../crates/driver/sim/touch/README.md) |
 | an IMU, for acceleration and angular rate | [`driver_sim_imu`](../crates/driver/sim/imu/README.md) |
+| a slot for [SD cards](#sd-cards) | [`driver_sim_sd_card`](../crates/driver/sim/sd_card/README.md) |
 
 ### The screen in a window
 

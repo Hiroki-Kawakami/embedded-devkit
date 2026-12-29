@@ -10,7 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::thread;
 
-pub use protocol::{Event, Lies, Request};
+pub use protocol::{Access, Event, Lies, Request};
 
 #[path = "../../devkit_simulator/src/view/protocol.rs"]
 mod protocol;

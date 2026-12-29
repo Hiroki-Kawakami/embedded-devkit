@@ -58,6 +58,40 @@ pub trait FileSystem: Send + Sync + 'static {
     fn unmount(&self) -> BoxFuture<'_, Result<()>>;
 }
 
+impl FileSystem for Box<dyn FileSystem> {
+    fn open<'a>(&'a self, path: &'a str, options: &'a OpenOptions) -> BoxFuture<'a, Result<Box<dyn FileNode>>> {
+        (**self).open(path, options)
+    }
+
+    fn read_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Box<dyn Directory>>> {
+        (**self).read_dir(path)
+    }
+
+    fn metadata<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Metadata>> {
+        (**self).metadata(path)
+    }
+
+    fn create_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<()>> {
+        (**self).create_dir(path)
+    }
+
+    fn remove_file<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<()>> {
+        (**self).remove_file(path)
+    }
+
+    fn remove_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<()>> {
+        (**self).remove_dir(path)
+    }
+
+    fn rename<'a>(&'a self, from: &'a str, to: &'a str) -> BoxFuture<'a, Result<()>> {
+        (**self).rename(from, to)
+    }
+
+    fn unmount(&self) -> BoxFuture<'_, Result<()>> {
+        (**self).unmount()
+    }
+}
+
 /// A file that is open. Where to read and write is up to the caller.
 pub trait FileNode: Send + Sync {
     /// Reads what can be read without waiting. `None` if that is nothing, and

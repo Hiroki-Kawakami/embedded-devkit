@@ -18,7 +18,7 @@ use lorius::*;
 
 use crate::look::{HEADER, bold, icon_button};
 use crate::settings::Settings;
-use crate::simulator::{Event, Lies, Request, Simulator};
+use crate::simulator::{Access, Event, Lies, Request, Simulator};
 
 const PADDING: f32 = 10.0;
 const FINGER: f32 = 26.0;
@@ -64,6 +64,21 @@ impl Case {
 enum Part {
     Display,
     Imu,
+    Card,
+}
+
+/// The SD card that was chosen last.
+#[derive(Clone, PartialEq)]
+struct Card {
+    is_inserted: bool,
+    path: String,
+}
+
+impl Card {
+    fn name(&self) -> String {
+        let name = Path::new(&self.path).file_name();
+        name.map_or_else(|| self.path.clone(), |name| name.to_string_lossy().into_owned())
+    }
 }
 
 /// The frames of a screen. Two are the same if they are of one flow.
@@ -88,6 +103,11 @@ pub struct Device {
     screen: State<Option<Screen>>,
     brightness: State<u32>,
     has_imu: State<bool>,
+    has_card_slot: State<bool>,
+    card: State<Option<Card>>,
+    /// Of the card, or for the next one.
+    access: State<Access>,
+    card_problem: State<String>,
     pub has_power: State<bool>,
     pub follows: State<bool>,
     pub is_newer: State<bool>,
@@ -117,6 +137,10 @@ impl Device {
             screen: state(None),
             brightness: state(100),
             has_imu: state(false),
+            has_card_slot: state(false),
+            card: state(None),
+            access: state(Access::default()),
+            card_problem: state(String::new()),
             has_power: state(true),
             follows: state(true),
             is_newer: state(false),
@@ -153,6 +177,12 @@ impl Device {
             }
             Event::Brightness(brightness) => self.brightness.set(*brightness),
             Event::Imu(has_imu) => self.has_imu.set(*has_imu),
+            Event::SdSlot(has_slot) => self.has_card_slot.set(*has_slot),
+            Event::SdCard { is_inserted, access, path } => {
+                self.card.set(Some(Card { is_inserted: *is_inserted, path: path.clone() }));
+                self.access.set(*access);
+            }
+            Event::SdProblem(why) => self.card_problem.set(why.clone()),
             Event::Power(has_power) => self.has_power.set(*has_power),
             Event::Follow(follows) => self.follows.set(*follows),
             Event::Newer(is_newer) => self.is_newer.set(*is_newer),
@@ -168,6 +198,18 @@ impl Device {
     fn turn_imu(&self) {
         if self.imu_turns.get() {
             self.send(Request::Turn(self.turn.get() as f32 * 90.0));
+        }
+    }
+
+    fn insert(&self, path: String) {
+        self.send(Request::SdInsert { access: self.access.get(), path });
+    }
+
+    /// Takes the card out and puts it in again if it is there.
+    fn allow(&self, access: Access) {
+        match self.card.get().filter(|card| card.is_inserted) {
+            Some(card) => self.send(Request::SdInsert { access, path: card.path }),
+            None => self.access.set(access),
         }
     }
 
@@ -314,8 +356,13 @@ impl DeviceView {
     }
 
     fn chosen(&self, cx: &mut ViewCx) -> Part {
-        let has_imu = cx.read(&self.0.has_imu);
-        if has_imu { cx.read(&self.0.part) } else { Part::Display }
+        let part = cx.read(&self.0.part);
+        let is_there = match part {
+            Part::Display => true,
+            Part::Imu => cx.read(&self.0.has_imu),
+            Part::Card => cx.read(&self.0.has_card_slot),
+        };
+        if is_there { part } else { Part::Display }
     }
 
     fn parts(&self, cx: &mut ViewCx) -> Element {
@@ -324,6 +371,11 @@ impl DeviceView {
         let mut parts = vec![(Part::Display, icons::SUN_HIGH, "Display", format!("{brightness}%"))];
         if cx.read(&device.has_imu) {
             parts.push((Part::Imu, icons::GIZMO, "IMU", name_of(cx.read(&device.lies)).into()));
+        }
+        if cx.read(&device.has_card_slot) {
+            let card = cx.read(&device.card).filter(|card| card.is_inserted);
+            let value = card.map_or("None".into(), |card| card.name());
+            parts.push((Part::Card, icons::DEVICE_SD_CARD, "SD Card", value));
         }
         let chosen = device.part.clone();
         let shown = parts.into_iter().map(|(part, icon, name, value)| {
@@ -362,6 +414,49 @@ impl DeviceView {
                 });
                 let shake = button("Shake").on_press(move |_| shaken.send(Request::Shake));
                 ("IMU", vec![labeled("Turns with it", turns), labeled("Lies", lies), labeled("", shake)])
+            }
+            Part::Card => {
+                let (card, problem) = (cx.read(&device.card), cx.read(&device.card_problem));
+                let is_inserted = card.as_ref().is_some_and(|card| card.is_inserted);
+                let (shown, ink, about) = match &card {
+                    Some(card) if !problem.is_empty() => {
+                        let why = problem.strip_prefix(&format!("{}: ", card.path)).unwrap_or(&problem);
+                        (format!("{}: {why}", card.name()), theme.colors.danger, problem.clone())
+                    }
+                    Some(card) if is_inserted => (card.name(), theme.colors.ink, card.path.clone()),
+                    Some(card) => (card.name(), theme.colors.ink_faint, card.path.clone()),
+                    None => ("None".into(), theme.colors.ink_faint, "No card was chosen yet".into()),
+                };
+                let shown = text(shown).foreground(ink).selectable().max_lines(1).tooltip(about);
+                let allowed = device.clone();
+                let accesses = [
+                    (Access::Write, "Write"),
+                    (Access::ReadOnly, "Read only"),
+                    (Access::Discard, "Discard changes"),
+                ];
+                let access = segmented(cx.read(&device.access), accesses.map(|(access, name)| choice(access, name)))
+                    .label("Access")
+                    .on_change(move |access, _| allowed.allow(access));
+                let (choosing, moved) = (device.clone(), device.clone());
+                let choose = button("Choose…").on_press(move |cx| {
+                    let device = choosing.clone();
+                    let picker = file_picker(move |files, _| {
+                        if let Some(path) = files.first().and_then(|file| file.path()) {
+                            device.insert(path.to_string_lossy().into_owned());
+                        }
+                    });
+                    cx.open(picker.filter(any_file()).filter(folders()));
+                });
+                let has_none = card.is_none();
+                let shift = button(if is_inserted { "Eject" } else { "Insert" }).disabled(has_none).on_press(move |_| {
+                    match &card {
+                        Some(card) if !card.is_inserted => moved.insert(card.path.clone()),
+                        _ => moved.send(Request::SdEject),
+                    }
+                });
+                let shown = shown.basis(0.0).grow(1.0).min_width(0.0);
+                let buttons = row([choose, shift]).gap(8.0);
+                ("SD Card", vec![labeled("Card", shown), labeled("Access", access), labeled("", buttons)])
             }
         };
         let mut shown: Vec<Element> = vec![text(name).text_style(bold(theme.text))];

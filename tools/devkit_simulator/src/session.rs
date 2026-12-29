@@ -6,7 +6,6 @@
  */
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -17,7 +16,7 @@ use devkit_console_protocol::wire::Answer;
 use crate::clock::{Clock, Waiter};
 use crate::control::{Control, Exit};
 use crate::debugger::Debugger;
-use crate::devices::{Devices, Output};
+use crate::devices::{Devices, Files, Output};
 use crate::image::Image;
 use crate::machine::Machine;
 use crate::operator::Operator;
@@ -66,10 +65,10 @@ pub struct Session {
 }
 
 impl Session {
-    /// Without a program yet. The flash has its contents from the file `flash`,
-    /// and saves them there at each reset and end of a program. `skip_idle` is
-    /// that of `Clock`.
-    pub fn new(output: Output, flash: Option<PathBuf>, skip_idle: bool) -> Result<Arc<Self>, String> {
+    /// Without a program yet. The flash has its contents from its file, and
+    /// saves them there at each reset and end of a program. `skip_idle` is that
+    /// of `Clock`.
+    pub fn new(output: Output, files: Files, skip_idle: bool) -> Result<Arc<Self>, String> {
         let state = State::Ended(Exit::Fault("there is no program".into()));
         let shared = Mutex::new(Shared {
             state,
@@ -79,7 +78,7 @@ impl Session {
             next_id: 0,
             program: Arc::default(),
         });
-        let devices = Devices::new(output, flash)?;
+        let devices = Devices::new(output, files)?;
         let debugger = Arc::default();
         let session = Arc::new(Self { skip_idle, devices, debugger, shared, changed: Condvar::new() });
         thread::spawn({
@@ -375,7 +374,7 @@ pub(crate) mod tests {
         let events = Arc::new(Mutex::new(Vec::new()));
         let output = events.clone();
         let output = Arc::new(move |event: &Event| output.lock().unwrap().push(event.clone()));
-        (Session::new(output, None, false).unwrap(), events)
+        (Session::new(output, Files::default(), false).unwrap(), events)
     }
 
     const LONG: Option<Duration> = Some(Duration::from_secs(20));
@@ -451,7 +450,7 @@ pub(crate) mod tests {
         ]
         .concat();
         for (skip_idle, end) in [(true, State::Ended(Exit::Status(5))), (false, State::Running)] {
-            let session = Session::new(Arc::new(|_| {}), None, skip_idle).unwrap();
+            let session = Session::new(Arc::new(|_| {}), Files::default(), skip_idle).unwrap();
             session.load(&file(&sleep, b"")).unwrap();
             let timeout = if skip_idle { LONG } else { Some(Duration::from_millis(50)) };
             assert_eq!(session.wait(timeout), end);
@@ -501,7 +500,7 @@ pub(crate) mod tests {
 
     #[test]
     fn scripts_end_at_an_error_or_with_the_program() {
-        let session = Session::new(Arc::new(|_| {}), None, true).unwrap();
+        let session = Session::new(Arc::new(|_| {}), Files::default(), true).unwrap();
         let begin = Instant::now();
         let run = |program: &[u8], script: &str| {
             let mut operator = Operator::new(&session);

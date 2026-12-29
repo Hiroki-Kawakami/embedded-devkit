@@ -212,10 +212,11 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+    use crate::devices::Files;
 
     #[test]
     fn commands_have_names_of_their_own() {
-        let session = Session::new(Arc::new(|_| {}), None, false).unwrap();
+        let session = Session::new(Arc::new(|_| {}), Files::default(), false).unwrap();
         let names: Vec<_> = Operator::new(&session).commands().map(|c| c.name).collect();
         assert_eq!(names.iter().collect::<HashSet<_>>().len(), names.len());
         let help = session.execute("help").unwrap();

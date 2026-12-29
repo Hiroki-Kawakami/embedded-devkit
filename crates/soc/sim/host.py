@@ -53,7 +53,8 @@ def run_simulator(build, args, scripted, view):
     options = [*(["--skip-idle"] if scripted else []), *(["--view", view] if view else [])]
     # In a group of its own, as a Ctrl-C would end it before its client.
     child = process.popen([process.tool("devkit-simulator"), "--flash", build.work / "flash.bin",
-                           "--socket", console.socket_path(build.work), "--attached", *options, *args, app(build)],
+                           "--state", build.work / "state", "--socket", console.socket_path(build.work),
+                           "--attached", *options, *args, app(build)],
                           stdout=subprocess.PIPE, process_group=0)
     if not child.stdout.readline():
         child.wait()

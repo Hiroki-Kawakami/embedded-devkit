@@ -19,7 +19,7 @@ use devkit_console_protocol::printer::Printer;
 use devkit_console_protocol::reader::Reader;
 use devkit_console_protocol::wire::Event;
 use devkit_simulator::control::Exit;
-use devkit_simulator::devices::Output;
+use devkit_simulator::devices::{Files, Output};
 use devkit_simulator::gdb::Gdb;
 use devkit_simulator::image::Image;
 use devkit_simulator::operator::Operator;
@@ -33,6 +33,8 @@ usage: devkit-simulator [options] <file>
 
   --flash PATH       have the contents of the flash from this file, and save
                      them there at each reset and end of the program
+  --state PATH       keep what the user chose for the devices in this file, such
+                     as the SD card, and start with it
   --socket PATH      a Unix socket to make, for `devkit monitor` and others
   --attached         start the program once a client of the socket asks for it,
                      print nothing, and stop once the last client is gone
@@ -51,7 +53,7 @@ const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Default)]
 struct Options {
     file: PathBuf,
-    flash: Option<PathBuf>,
+    files: Files,
     socket: Option<PathBuf>,
     view: Option<PathBuf>,
     attached: bool,
@@ -81,7 +83,8 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         }
         let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
         match arg.as_str() {
-            "--flash" => options.flash = Some(value.into()),
+            "--flash" => options.files.flash = Some(value.into()),
+            "--state" => options.files.state = Some(value.into()),
             "--socket" => options.socket = Some(value.into()),
             "--view" => options.view = Some(value.into()),
             "--script" => options.script = Some(value.into()),
@@ -172,7 +175,7 @@ fn run(options: &Options) -> Result<ExitCode, String> {
     let socket = options.socket.as_deref().map(Socket::listen).transpose()?;
     let hub = socket.is_some().then(|| Hub::new("the simulator", options.attached));
     let output = output(&elf, hub.clone(), !options.attached).map_err(error)?;
-    let session = Session::new(output, options.flash.clone(), skip_idle)?;
+    let session = Session::new(output, options.files.clone(), skip_idle)?;
     let _gdb = match options.gdb {
         Some(port) => {
             let gdb = Gdb::listen(port, session.clone())?;
