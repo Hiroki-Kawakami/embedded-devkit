@@ -15,7 +15,7 @@ use crate::call::Call;
 const VERSION: u8 = 4;
 const MAX: usize = 16 << 20;
 /// Of the text and the data together.
-pub(crate) const MAX_ANSWER: usize = MAX - 16;
+pub const MAX_ANSWER: usize = MAX - 16;
 
 /// What nobody else may do in the meantime.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

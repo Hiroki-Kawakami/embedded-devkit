@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * The board as its user has it: the screen, fingers, power, how it is held and
- * the program that is on it. Over a socket of its own, so that nothing of it
+ * The board as its user has it: the screen, fingers, sound, power, how it is held
+ * and the program that is on it. Over a socket of its own, so that nothing of it
  * waits for a command. See docs/simulator.md.
  */
 
@@ -17,15 +17,17 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 use std::{env, fs, mem};
 
-use crate::devices::{Access as Kept, Choice, Lies as Held};
+use crate::devices::{Access as Kept, Choice, Heard, Lies as Held};
 use crate::remote::Remote;
 use crate::session::{Session, State};
 
 mod picture;
 pub mod protocol;
+mod sound;
 
 use picture::Picture;
 use protocol::{Access, Event, Lies, Request};
+use sound::Sound;
 
 /// How long a change of what is not on the screen may go unnoticed.
 const STATE_INTERVAL: Duration = Duration::from_millis(50);
@@ -37,6 +39,11 @@ type Stamp = Option<(SystemTime, u64)>;
 fn stamp(path: &Path) -> Stamp {
     let metadata = fs::metadata(path).ok()?;
     Some((metadata.modified().ok()?, metadata.len()))
+}
+
+/// Of the flows.
+fn domain() -> PathBuf {
+    env::temp_dir().join("devkit-simulator")
 }
 
 fn card_event(choice: &Choice, is_inserted: bool) -> Option<Event> {
@@ -97,6 +104,7 @@ pub struct Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.view.is_over.store(true, Ordering::Relaxed);
+        self.view.session.devices().audio.set_listener(None);
         let _ = self.screen.take().map(JoinHandle::join);
         let _ = fs::remove_file(&self.socket);
     }
@@ -116,6 +124,14 @@ impl View {
             shared: Mutex::default(),
             is_over: AtomicBool::new(false),
         });
+        view.session.devices().audio.set_listener(Some(Box::new({
+            let (view, mut sound) = (view.clone(), Sound::new(domain()));
+            move |format, block| {
+                if let Some((flow, domain)) = sound.play(format, block) {
+                    view.shared.lock().unwrap().tell(Event::Sound { flow, domain });
+                }
+            }
+        })));
         let screen = Some(thread::spawn({
             let view = view.clone();
             move || view.show_screen()
@@ -210,6 +226,7 @@ impl View {
                 Access::Discard => Kept::Discard,
             })?,
             Request::SdEject => devices.sd_card.eject()?,
+            Request::Headphone(is_inserted) => devices.audio.insert_headphone(is_inserted),
         }
         Ok(())
     }
@@ -248,7 +265,7 @@ impl View {
             if let Some((width, height)) = devices.display.size()
                 && picture.as_ref().is_none_or(|picture| picture.size() != (width, height))
             {
-                let made = Picture::new(&env::temp_dir().join("devkit-simulator"), width, height);
+                let made = Picture::new(&domain(), width, height);
                 let (flow, domain) = (made.flow(), made.domain());
                 self.shared.lock().unwrap().tell(Event::Screen { width, height, flow, domain });
                 picture = Some(made);
@@ -270,6 +287,10 @@ impl View {
                 shared.tell(event);
             }
             shared.tell(Event::SdProblem(card.problem.unwrap_or_default()));
+            shared.tell(Event::Audio(devices.audio.is_used()));
+            shared.tell(Event::Headphone(devices.audio.has_headphone()));
+            let Heard { speaker, headphone } = devices.audio.heard();
+            shared.tell(Event::Heard { speaker, headphone });
             shared.tell(Event::Brightness(devices.display.brightness()));
         }
     }
@@ -401,6 +422,16 @@ mod tests {
         test.send(Request::SdInsert { access: Access::Discard, path: empty.clone() });
         test.wait_for(&Event::SdProblem(format!("{empty}: less than a block of 512 bytes")));
         assert_eq!(test.session.devices().sd_card.shown().choice.unwrap().path, Path::new(&empty));
+    }
+
+    #[test]
+    fn headphones_are_put_in_and_taken_out() {
+        let mut test = Test::new();
+        test.wait_for(&Event::Headphone(false));
+        test.send(Request::Headphone(true));
+        test.wait_for(&Event::Headphone(true));
+        test.session.execute("headphone_remove").unwrap();
+        test.wait_for(&Event::Headphone(false));
     }
 
     #[test]

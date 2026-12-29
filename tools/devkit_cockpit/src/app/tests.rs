@@ -537,6 +537,28 @@ fn a_card_is_chosen_and_ejected() {
 }
 
 #[test]
+fn headphones_and_the_volume_are_changed() {
+    let mut test = simulated();
+    test.simulator().say("heard on off");
+    assert_eq!(test.app.count("tab \"Audio\""), 0);
+    test.simulator().say("audio on");
+    test.wait_for("tab \"Audio\"");
+    test.app.find("tab 'Audio'").click();
+    test.wait_for("text \"Speaker\"");
+    test.app.find("switch 'Headphones'").click();
+    assert_eq!(test.simulator().hear(), "headphone on");
+    test.simulator().say("headphone on\nheard off on");
+    test.wait_for("text \"Headphones\"");
+    test.app.find("switch 'Headphones'").click();
+    assert_eq!(test.simulator().hear(), "headphone off");
+    test.wait_for("text \"100%\"");
+    test.app.find("slider 'Volume'").click();
+    test.wait_for("text \"50%\"");
+    test.app.find("button 'Mute'").click();
+    test.wait_for("button \"Unmute\"");
+}
+
+#[test]
 fn the_log_stays_below_a_tool() {
     let mut test = Test::new(With::default());
     test.output("kept\n");

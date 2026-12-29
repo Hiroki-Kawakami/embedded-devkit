@@ -38,6 +38,7 @@ mod rail;
 mod report;
 mod settings;
 mod simulator;
+mod sound;
 mod styled;
 
 const USAGE: &str = "\

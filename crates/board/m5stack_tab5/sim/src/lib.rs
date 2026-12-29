@@ -3,10 +3,12 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * M5Stack Tab5 in the simulator: its memories, its display, its touch
- * panel, its IMU and its slot for SD cards.
+ * panel, its IMU, its slot for SD cards and its audio output.
  */
 
 #![no_std]
+
+mod audio;
 
 pub use board_generic_sim::init_early;
 use devkit::device::block::BlockDevice;
@@ -35,6 +37,9 @@ pub async fn init() {
     }
     if let Err(error) = sd_card() {
         devkit::error!("SD card: {error:?}");
+    }
+    if let Err(error) = audio::init() {
+        devkit::error!("audio: {error:?}");
     }
 }
 

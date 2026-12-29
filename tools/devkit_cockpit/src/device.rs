@@ -8,9 +8,10 @@
 
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use lorius::kit::{
-    Theme, TooltipExt, button, choice, icons, meter, segmented, select, split, switch, tab, tabs, theme,
+    Theme, TooltipExt, button, choice, icons, meter, segmented, select, slider, split, switch, tab, tabs, theme,
 };
 use lorius::gesture::DragMove;
 use lorius::gfx::{Color, Point, Rect, Size};
@@ -19,9 +20,15 @@ use lorius::*;
 use crate::look::{HEADER, bold, icon_button};
 use crate::settings::Settings;
 use crate::simulator::{Access, Event, Lies, Request, Simulator};
+use crate::sound::Sound;
 
 const PADDING: f32 = 10.0;
 const FINGER: f32 = 26.0;
+const LEVEL_INTERVAL: Duration = Duration::from_millis(50);
+/// What the meters show at least.
+const LEVEL_DB: f32 = -60.0;
+/// Of a meter, in an interval.
+const LEVEL_FALL: f32 = 0.04;
 
 /// The picture around the screen, in pixels of that.
 #[derive(Clone, PartialEq)]
@@ -65,6 +72,25 @@ enum Part {
     Display,
     Imu,
     Card,
+    Audio,
+}
+
+/// What the sound of the board comes out of.
+#[derive(Clone, Copy, PartialEq, Default)]
+struct Heard {
+    speaker: bool,
+    headphone: bool,
+}
+
+impl Heard {
+    fn name(self) -> &'static str {
+        match (self.speaker, self.headphone) {
+            (true, true) => "Speaker and headphones",
+            (true, false) => "Speaker",
+            (false, true) => "Headphones",
+            (false, false) => "Nothing",
+        }
+    }
 }
 
 /// The SD card that was chosen last.
@@ -108,6 +134,13 @@ pub struct Device {
     /// Of the card, or for the next one.
     access: State<Access>,
     card_problem: State<String>,
+    sound: Sound,
+    has_audio: State<bool>,
+    has_headphone: State<bool>,
+    heard: State<Heard>,
+    /// Of the host, from 0 to 100.
+    pub volume: State<f32>,
+    pub is_muted: State<bool>,
     pub has_power: State<bool>,
     pub follows: State<bool>,
     pub is_newer: State<bool>,
@@ -131,7 +164,7 @@ pub struct Device {
 
 impl Device {
     pub fn new(simulator: Rc<Simulator>, case: Option<Case>, settings: &Settings) -> Self {
-        Self {
+        let device = Self {
             simulator,
             case,
             screen: state(None),
@@ -141,6 +174,12 @@ impl Device {
             card: state(None),
             access: state(Access::default()),
             card_problem: state(String::new()),
+            sound: Sound::default(),
+            has_audio: state(false),
+            has_headphone: state(false),
+            heard: state(Heard::default()),
+            volume: state(settings.volume),
+            is_muted: state(settings.is_muted),
             has_power: state(true),
             follows: state(true),
             is_newer: state(false),
@@ -155,7 +194,9 @@ impl Device {
             regions: state(vec![PaneState::new(400.0), PaneState::new(settings.controls)]),
             part: state(Part::Display),
             finger: state(None),
-        }
+        };
+        device.change_gain();
+        device
     }
 
     pub fn send(&self, request: Request) {
@@ -183,6 +224,21 @@ impl Device {
                 self.access.set(*access);
             }
             Event::SdProblem(why) => self.card_problem.set(why.clone()),
+            Event::Audio(has_audio) => {
+                self.has_audio.set(*has_audio);
+                if *has_audio {
+                    self.sound.open();
+                }
+            }
+            Event::Sound { flow, domain } => {
+                if let Ok(id) = flow.parse() {
+                    self.sound.play(domain, id);
+                }
+            }
+            Event::Headphone(is_inserted) => self.has_headphone.set(*is_inserted),
+            Event::Heard { speaker, headphone } => {
+                self.heard.set(Heard { speaker: *speaker, headphone: *headphone });
+            }
             Event::Power(has_power) => self.has_power.set(*has_power),
             Event::Follow(follows) => self.follows.set(*follows),
             Event::Newer(is_newer) => self.is_newer.set(*is_newer),
@@ -199,6 +255,12 @@ impl Device {
         if self.imu_turns.get() {
             self.send(Request::Turn(self.turn.get() as f32 * 90.0));
         }
+    }
+
+    /// Squared, as what is heard is not even in the gain.
+    fn change_gain(&self) {
+        let gain = if self.is_muted.get() { 0.0 } else { (self.volume.get() / 100.0).powi(2) };
+        self.sound.set_gain(gain);
     }
 
     fn insert(&self, path: String) {
@@ -227,6 +289,35 @@ impl Device {
         self.finger.set(Some(Point { x, y }));
         let (id, x, y) = (0, x as u32, y as u32);
         self.send(if is_first { Request::Down { id, x, y } } else { Request::Move { id, x, y } });
+    }
+}
+
+/// How loud the left and the right are.
+struct Levels(Sound);
+
+impl Component for Levels {
+    type State = State<[f32; 2]>;
+
+    fn init(&self, cx: &mut InitCx) -> Self::State {
+        let (levels, sound) = (state([0.0; 2]), self.0.clone());
+        let shown = levels.clone();
+        cx.interval(LEVEL_INTERVAL, move || {
+            let (peaks, last) = (sound.peaks(), shown.get());
+            let level = |channel: usize| {
+                let level = 1.0 - 20.0 * peaks[channel].log10() / LEVEL_DB;
+                level.max(last[channel] - LEVEL_FALL).clamp(0.0, 1.0)
+            };
+            let next = [level(0), level(1)];
+            if next != last {
+                shown.set(next);
+            }
+        });
+        levels
+    }
+
+    fn view(&self, levels: &Self::State, cx: &mut ViewCx) -> Element {
+        let [left, right] = cx.read(levels);
+        column([meter(left).label("Left"), meter(right).label("Right")]).gap(4.0)
     }
 }
 
@@ -361,6 +452,7 @@ impl DeviceView {
             Part::Display => true,
             Part::Imu => cx.read(&self.0.has_imu),
             Part::Card => cx.read(&self.0.has_card_slot),
+            Part::Audio => cx.read(&self.0.has_audio),
         };
         if is_there { part } else { Part::Display }
     }
@@ -376,6 +468,9 @@ impl DeviceView {
             let card = cx.read(&device.card).filter(|card| card.is_inserted);
             let value = card.map_or("None".into(), |card| card.name());
             parts.push((Part::Card, icons::DEVICE_SD_CARD, "SD Card", value));
+        }
+        if cx.read(&device.has_audio) {
+            parts.push((Part::Audio, icons::VOLUME, "Audio", cx.read(&device.heard).name().into()));
         }
         let chosen = device.part.clone();
         let shown = parts.into_iter().map(|(part, icon, name, value)| {
@@ -457,6 +552,32 @@ impl DeviceView {
                 let shown = shown.basis(0.0).grow(1.0).min_width(0.0);
                 let buttons = row([choose, shift]).gap(8.0);
                 ("SD Card", vec![labeled("Card", shown), labeled("Access", access), labeled("", buttons)])
+            }
+            Part::Audio => {
+                let (plugged, muting, turned) = (device.clone(), device.clone(), device.clone());
+                let headphones = switch(cx.read(&device.has_headphone))
+                    .label("Headphones")
+                    .on_change(move |is_in, _| plugged.send(Request::Headphone(is_in)));
+                let (is_muted, volume) = (cx.read(&device.is_muted), cx.read(&device.volume));
+                let (icon, name) = if is_muted { (icons::VOLUME_OFF, "Unmute") } else { (icons::VOLUME, "Mute") };
+                let mute = icon_button(icon, name).selected(is_muted).on_press(move |_| {
+                    muting.is_muted.set(!is_muted);
+                    muting.change_gain();
+                });
+                let shown = text(format!("{volume:.0}%")).text_style(theme.mono);
+                let volume = slider(volume, 0.0..=100.0).step(1.0).label("Volume").on_change(move |volume, _| {
+                    turned.volume.set(volume);
+                    turned.change_gain();
+                });
+                let volume = row([mute, volume.basis(0.0).grow(1.0), shown]).align(Align::Center).gap(8.0);
+                let levels = component(Levels(device.sound.clone()));
+                let levels = column([levels]).basis(0.0).grow(1.0);
+                let heard = row([text(cx.read(&device.heard).name()), levels]).align(Align::Center).gap(12.0);
+                ("Audio", vec![
+                    labeled("Headphones", headphones),
+                    labeled("Heard from", heard.basis(0.0).grow(1.0)),
+                    labeled("Volume here", volume.basis(0.0).grow(1.0)),
+                ])
             }
         };
         let mut shown: Vec<Element> = vec![text(name).text_style(bold(theme.text))];

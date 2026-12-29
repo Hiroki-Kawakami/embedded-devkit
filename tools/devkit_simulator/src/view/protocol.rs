@@ -31,6 +31,8 @@ pub enum Request {
     /// An SD card, in place of the one that is there: a file or a directory.
     SdInsert { access: Access, path: String },
     SdEject,
+    /// Whether headphones are in the jack.
+    Headphone(bool),
 }
 
 /// What becomes of what the program writes to an SD card.
@@ -60,10 +62,19 @@ pub enum Event {
     Screen { width: u32, height: u32, flow: String, domain: String },
     /// From 0 to 100. The frames are as they are at 100.
     Brightness(u32),
-    /// The program has set up a touch panel, an IMU, or a slot for SD cards.
+    /// The program has set up a touch panel, an IMU, a slot for SD cards, or an
+    /// audio output.
     Touch(bool),
     Imu(bool),
     SdSlot(bool),
+    Audio(bool),
+    /// The program plays sound of another format, which is in a flow of this
+    /// domain, as it is heard.
+    Sound { flow: String, domain: String },
+    /// Whether headphones are in the jack.
+    Headphone(bool),
+    /// What the sound comes out of.
+    Heard { speaker: bool, headphone: bool },
     /// The card that was chosen last, and whether it is in the slot.
     SdCard { is_inserted: bool, access: Access, path: String },
     /// Why it is not, or nothing.
@@ -121,6 +132,7 @@ impl fmt::Display for Request {
             Self::Shake => write!(f, "shake"),
             Self::SdInsert { access, path } => write!(f, "sd-insert {} {path}", name(&ACCESSES, access)),
             Self::SdEject => write!(f, "sd-eject"),
+            Self::Headphone(is_inserted) => write!(f, "headphone {}", on(*is_inserted)),
         }
     }
 }
@@ -152,6 +164,7 @@ impl FromStr for Request {
                     Self::SdInsert { access: named(&ACCESSES, access)?, path: path.into() }
                 }
                 "sd-eject" => Self::SdEject,
+                "headphone" => Self::Headphone(is_on(rest)?),
                 _ => return None,
             })
         };
@@ -167,6 +180,10 @@ impl fmt::Display for Event {
             Self::Touch(is_used) => write!(f, "touch {}", on(*is_used)),
             Self::Imu(is_used) => write!(f, "imu {}", on(*is_used)),
             Self::SdSlot(is_used) => write!(f, "sd-slot {}", on(*is_used)),
+            Self::Audio(is_used) => write!(f, "audio {}", on(*is_used)),
+            Self::Sound { flow, domain } => write!(f, "sound {flow} {domain}"),
+            Self::Headphone(is_inserted) => write!(f, "headphone {}", on(*is_inserted)),
+            Self::Heard { speaker, headphone } => write!(f, "heard {} {}", on(*speaker), on(*headphone)),
             Self::SdCard { is_inserted, access, path } => {
                 write!(f, "sd-card {} {} {path}", if *is_inserted { "in" } else { "out" }, name(&ACCESSES, access))
             }
@@ -198,6 +215,16 @@ impl FromStr for Event {
                 "touch" => Self::Touch(is_on(rest)?),
                 "imu" => Self::Imu(is_on(rest)?),
                 "sd-slot" => Self::SdSlot(is_on(rest)?),
+                "audio" => Self::Audio(is_on(rest)?),
+                "sound" => {
+                    let (flow, domain) = split(rest);
+                    Self::Sound { flow: flow.into(), domain: domain.into() }
+                }
+                "headphone" => Self::Headphone(is_on(rest)?),
+                "heard" => {
+                    let (speaker, headphone) = split(rest);
+                    Self::Heard { speaker: is_on(speaker)?, headphone: is_on(headphone)? }
+                }
                 "sd-card" => {
                     let (place, rest) = split(rest);
                     let (access, path) = rest.split_once(' ')?;
@@ -239,7 +266,7 @@ mod tests {
         requests.extend(LIES.map(|(lies, _)| Request::Lay(lies)));
         requests.extend(ACCESSES.map(|(access, _)| Request::SdInsert { access, path: "/a dir/ b.img".into() }));
         for on in [true, false] {
-            requests.extend([Request::Power(on), Request::Follow(on), Request::Hold(on)]);
+            requests.extend([Request::Power(on), Request::Follow(on), Request::Hold(on), Request::Headphone(on)]);
         }
         for request in requests {
             assert_eq!(request.to_string().parse(), Ok(request));
@@ -247,6 +274,7 @@ mod tests {
         let mut events = vec![
             Event::Screen { width: 720, height: 1280, flow: "a-b".into(), domain: "/a dir/b".into() },
             Event::Brightness(80),
+            Event::Sound { flow: "a-b".into(), domain: "/a dir/b".into() },
             Event::Loaded,
             Event::Failed("no file".into()),
             Event::SdProblem("in use".into()),
@@ -256,13 +284,16 @@ mod tests {
             events.extend([Event::Touch(on), Event::Imu(on), Event::Power(on), Event::Follow(on), Event::Newer(on)]);
             events.extend([
                 Event::SdSlot(on),
+                Event::Audio(on),
+                Event::Headphone(on),
+                Event::Heard { speaker: on, headphone: !on },
                 Event::SdCard { is_inserted: on, access: Access::ReadOnly, path: "/a dir/b".into() },
             ]);
         }
         for event in events {
             assert_eq!(event.to_string().parse(), Ok(event));
         }
-        for line in ["", "down 1", "down 256 1 1", "turn NaN", "power", "lay down", "jump", "sd-insert write"] {
+        for line in ["", "down 1", "down 256 1 1", "turn NaN", "power", "lay down", "jump", "sd-insert write", "headphone"] {
             assert!(line.parse::<Request>().is_err(), "{line}");
         }
     }

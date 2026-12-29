@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 devkit-console-protocol = { path = "../devkit_console/protocol" }
-lorius = { git = "https://github.com/Hiroki-Kawakami/Lorius", rev = "3791040aa79eff1e6331bd90d39a9107f60a2853", features = ["media-interposer"] }
+lorius = { git = "https://github.com/Hiroki-Kawakami/Lorius", rev = "3791040aa79eff1e6331bd90d39a9107f60a2853", features = ["audio", "media-interposer"] }
 
 [dev-dependencies]
 lorius = { git = "https://github.com/Hiroki-Kawakami/Lorius", rev = "3791040aa79eff1e6331bd90d39a9107f60a2853", features = ["automation"] }

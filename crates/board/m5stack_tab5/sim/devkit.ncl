@@ -2,7 +2,10 @@ fun devkit => devkit.board {
   name = "board_m5stack_tab5_sim",
   extends = "generic_sim",
   dependencies = [
+    "devkit_audio",
     "devkit_fs",
+    "driver_i2s_audio",
+    "driver_sim_audio",
     "driver_sim_directory_fs",
     "driver_sim_display",
     "driver_sim_imu",

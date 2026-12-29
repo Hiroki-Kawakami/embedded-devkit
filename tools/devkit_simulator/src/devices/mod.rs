@@ -13,6 +13,9 @@ use crate::part::{Part, Slot};
 use crate::protocol::{BLITTER, BLITTER_INTERRUPT, CONSOLE, CONSOLE_INTERRUPT, FLASH, RANDOM};
 use crate::saved::Saved;
 
+mod audio;
+#[path = "../../../../crates/driver/sim/audio/src/protocol.rs"]
+pub mod audio_protocol;
 mod blitter;
 mod console;
 mod display;
@@ -28,6 +31,7 @@ mod touch;
 #[path = "../../../../crates/driver/sim/touch/src/protocol.rs"]
 pub mod touch_protocol;
 
+pub use audio::{Audio, Format as AudioFormat, Heard, Listener};
 pub use blitter::Blitter;
 pub use console::{Console, Output};
 pub use display::{Display, Screen};
@@ -55,6 +59,7 @@ pub struct Devices {
     pub touch: Arc<Touch>,
     pub imu: Arc<Imu>,
     pub sd_card: Arc<SdCard>,
+    pub audio: Arc<Audio>,
     slots: Vec<Slot>,
 }
 
@@ -67,6 +72,7 @@ impl Devices {
         let touch = Arc::new(Touch::default());
         let imu = Arc::new(Imu::default());
         let sd_card = Arc::new(SdCard::new(saved));
+        let audio = Arc::new(Audio::default());
         let slot = |address, interrupt, part: Arc<dyn Part>| Slot { address, interrupt, part };
         let slots = vec![
             slot(CONSOLE, Some(CONSOLE_INTERRUPT), console.clone()),
@@ -77,8 +83,9 @@ impl Devices {
             slot(touch_protocol::ADDRESS, Some(touch_protocol::INTERRUPT), touch.clone()),
             slot(imu_protocol::ADDRESS, None, imu.clone()),
             slot(sd_card::protocol::ADDRESS, Some(sd_card::protocol::INTERRUPT), sd_card.clone()),
+            slot(audio_protocol::ADDRESS, Some(audio_protocol::INTERRUPT), audio.clone()),
         ];
-        Ok(Self { console, flash, display, touch, imu, sd_card, slots })
+        Ok(Self { console, flash, display, touch, imu, sd_card, audio, slots })
     }
 
     pub fn slots(&self) -> &[Slot] {

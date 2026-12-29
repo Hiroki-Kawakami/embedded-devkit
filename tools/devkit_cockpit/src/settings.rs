@@ -46,6 +46,9 @@ pub struct Settings {
     pub shows_case: bool,
     /// Whether a ring is where the screen is touched.
     pub shows_touches: bool,
+    /// Of the simulator's sound, from 0 to 100.
+    pub volume: f32,
+    pub is_muted: bool,
 }
 
 impl Default for Settings {
@@ -60,6 +63,8 @@ impl Default for Settings {
             action: Action::Run,
             shows_case: true,
             shows_touches: false,
+            volume: 100.0,
+            is_muted: false,
         }
     }
 }
@@ -96,6 +101,11 @@ impl Settings {
                 }
                 "case" => settings.shows_case = value == "true",
                 "touches" => settings.shows_touches = value == "true",
+                "volume" => {
+                    let volume = value.parse().ok().filter(|volume| (0.0..=100.0).contains(volume));
+                    settings.volume = volume.unwrap_or(settings.volume);
+                }
+                "muted" => settings.is_muted = value == "true",
                 _ => {}
             }
         }
@@ -103,11 +113,12 @@ impl Settings {
     }
 
     fn text(&self) -> String {
-        let Self { width, height, device, controls, log, has_log_below, action, shows_case, shows_touches } = self;
+        let Self { width, height, device, controls, log, has_log_below, action, .. } = self;
+        let Self { shows_case, shows_touches, volume, is_muted, .. } = self;
         let sizes = format!("width {width}\nheight {height}\ndevice {device}\ncontrols {controls}\nlog {log}\n");
         let action = action.name();
         let rest = format!("log-below {has_log_below}\naction {action}\ncase {shows_case}\ntouches {shows_touches}\n");
-        sizes + &rest
+        sizes + &rest + &format!("volume {volume}\nmuted {is_muted}\n")
     }
 
     pub fn save(&self) {
@@ -135,8 +146,11 @@ mod tests {
             action: Action::Reset,
             shows_case: false,
             shows_touches: true,
+            volume: 0.0,
+            is_muted: true,
         };
         assert_eq!(Settings::parse(&settings.text()), settings);
-        assert_eq!(Settings::parse("device wide\nlog NaN\naction Jump\nother 1\n"), Settings::default());
+        let wrong = "device wide\nlog NaN\naction Jump\nvolume 101\nother 1\n";
+        assert_eq!(Settings::parse(wrong), Settings::default());
     }
 }

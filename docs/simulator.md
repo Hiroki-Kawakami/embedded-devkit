@@ -153,6 +153,33 @@ The card is never full before the disk of the host is, and has no limit of 4 GB 
 a file. `BlockDevice::media` tells a size that means nothing, and that the card is
 not read-only, even if the directory is.
 
+## Audio
+
+What a program plays on a board with an audio output, such as that of the
+[M5Stack Tab5](../crates/board/m5stack_tab5/sim/README.md), is heard with the
+[window](cockpit.md#the-board-in-the-simulator). Without one, it is played all the
+same, in the same time, but not heard.
+
+Headphones are put in the jack and taken out by the window or by
+[commands](#commands), and stay there across a reset. As on a board, the program
+finds out, and they are only heard while they are in the jack.
+
+`record_start` and `record_stop` make a WAV file of what is heard, with the gain and
+the mute of the device, as the program plays it:
+
+```
+record_start
+tap 360 400
+wait 3000
+record_stop > click.wav
+```
+
+The file has the rate, the bits and the channels of what the program plays, and
+nothing of the time in which the device is closed. It is the same with
+[`--skip-idle`](#skipping-idle-time). It is an error if the format changes meanwhile,
+if nothing was played, or if there is more than fits in an answer of 16 MB, which are
+87 seconds of 48 kHz in stereo with 16 bits.
+
 ## Options
 
 The runner passes on what follows `--`, and sets `--flash`, `--state`,
@@ -202,6 +229,9 @@ the program, which may have its own.
 | `capture` | answers what the display shows as a JPEG file, for [`capture > screen.jpg`](console.md#files), with its size and brightness, which the picture leaves out |
 | `sd_insert [PATH] [ACCESS]` | puts in an [SD card](#sd-cards), in place of the one that is there: a file or a directory, as `write`, which it is if left out, `read-only` or `discard`; without `PATH`, the last one again |
 | `sd_eject` | takes the SD card out |
+| `headphone_insert`, `headphone_remove` | puts headphones in the jack, or takes them out |
+| `record_start` | records [what is heard](#audio) from now on |
+| `record_stop` | answers that as a WAV file, for `record_stop > sound.wav`, with how long it is and its format |
 | `reset` | starts the program again, and answers once it has started |
 | `quit` | ends the simulator, with exit status 0 |
 | `help [NAME]` | tells what the commands do, with those of the program that are none of these, or the one that is named |
@@ -347,15 +377,20 @@ registers. A board has those that it registers drivers for:
 | a touch panel of up to 10 fingers | [`driver_sim_touch`](../crates/driver/sim/touch/README.md) |
 | an IMU, for acceleration and angular rate | [`driver_sim_imu`](../crates/driver/sim/imu/README.md) |
 | a slot for [SD cards](#sd-cards) | [`driver_sim_sd_card`](../crates/driver/sim/sd_card/README.md) |
+| an [audio output](#audio) with a speaker and a headphone jack | [`driver_sim_audio`](../crates/driver/sim/audio/README.md) |
 
 ### The screen in a window
 
 The socket of `--view` is for one [window](cockpit.md) of the same version. Over it
 go touches, the power, how the board is turned, and what there is to know of the
-devices, in lines of text, which `src/view/protocol.rs` has. The pictures go
-through [Lorius](https://github.com/Hiroki-Kawakami/Lorius)'s `lorius-media-interposer`
-as a flow, whose name is in one of the lines. While a script runs, touches are
-errors.
+devices, in lines of text, which `src/view/protocol.rs` has. The pictures and the
+sound go through [Lorius](https://github.com/Hiroki-Kawakami/Lorius)'s
+`lorius-media-interposer`, each as a flow, whose name is in one of the lines. While a
+script runs, touches are errors.
+
+The flow of the sound has the format that the program plays, and there is another one
+for each other format. The window converts it for the host and keeps up with the
+speed of the simulator.
 
 ## Tests
 

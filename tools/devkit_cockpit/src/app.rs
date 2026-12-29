@@ -218,6 +218,8 @@ impl Model {
             settings.controls = device.regions.get()[1].size;
             settings.shows_case = device.shows_case.get();
             settings.shows_touches = device.shows_touches.get();
+            settings.volume = device.volume.get();
+            settings.is_muted = device.is_muted.get();
         }
         settings.save();
     }
