@@ -8,6 +8,7 @@
 pub mod flash;
 pub mod gpio;
 pub mod i2c;
+pub mod i2s;
 pub mod mipi_dsi;
 pub mod pwm;
 pub mod sdio;

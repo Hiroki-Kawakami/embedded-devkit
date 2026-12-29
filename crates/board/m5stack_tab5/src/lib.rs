@@ -9,6 +9,8 @@
 
 extern crate alloc;
 
+mod audio;
+
 use alloc::sync::Arc;
 
 pub use board_generic_esp32p4::{init_bootloader, init_early};
@@ -45,8 +47,10 @@ type Bus = Arc<SharedBus<I2c>>;
 
 const I2C: BusConfig = BusConfig { sda: 31, scl: 32, pull_up: true, timeout: Duration::from_millis(50) };
 
+const SPEAKER_ENABLE: u8 = 1;
 const LCD_RESET: u8 = 4;
 const TOUCH_RESET: u8 = 5;
+const HEADPHONE_DETECT: u8 = 7;
 const TOUCH_INT: usize = 23;
 
 const ST7121_VERSION: u8 = 1;
@@ -98,14 +102,24 @@ pub async fn init() {
     if let Err(error) = imu(&bus).await {
         devkit::error!("IMU: {error:?}");
     }
-    let (display, lcd) = match display(&bus, &expander).await {
+    let audio = async {
+        let codec = device(&bus, driver_es8388::ADDRESS_LOW, driver_es8388::MAX_FREQUENCY_HZ);
+        if let Err(error) = audio::init(codec, &expander).await {
+            devkit::error!("audio: {error:?}");
+        }
+    };
+    join!(screen(&bus, &expander), audio);
+}
+
+async fn screen(bus: &Bus, expander: &Arc<Pi4ioe<I2c>>) {
+    let (display, lcd) = match display(bus, expander).await {
         Ok(display) => display,
         Err(error) => {
             devkit::error!("display: {error:?}");
             return;
         }
     };
-    if let Err(error) = touch(&bus, lcd, &display).await {
+    if let Err(error) = touch(bus, lcd, &display).await {
         devkit::error!("touch: {error:?}");
     }
 }
@@ -119,13 +133,12 @@ enum Lcd {
 
 /// The first has the resets of the LCD, the touch panel and the camera, the
 /// speaker's amplifier and headphone detection; the second the power rails.
-/// The amplifier stays off.
 async fn io_expanders(bus: &Bus) -> hal::Result<Arc<Pi4ioe<I2c>>> {
     let device = |address| Device::new(bus, I2cConfig { address, frequency_hz: MAX_FREQUENCY_HZ });
     let output = |high| Mode::Output { high };
     let mut first = [Mode::default(); 8];
     first[0] = output(false);
-    first[1] = output(false);
+    first[usize::from(SPEAKER_ENABLE)] = output(false);
     first[2] = output(true);
     first[usize::from(LCD_RESET)] = output(true);
     first[usize::from(TOUCH_RESET)] = output(true);

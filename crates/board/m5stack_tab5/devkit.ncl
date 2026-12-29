@@ -2,9 +2,12 @@ fun devkit => devkit.board {
   name = "board_m5stack_tab5",
   extends = "generic_esp32p4",
   dependencies = [
+    "devkit_audio",
     "driver_bmi270",
+    "driver_es8388",
     "driver_esp_hosted",
     "driver_gt911",
+    "driver_i2s_audio",
     "driver_ili9881c",
     "driver_mipi_dsi_display",
     "driver_pi4ioe",

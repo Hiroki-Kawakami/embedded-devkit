@@ -23,6 +23,7 @@ addresses, clocks, pins and interrupts.
 | Stack guards | yes | by the stack pointer monitor of the Assist Debug module |
 | GPIO | yes | see [GPIO](#gpio); pins 0 to 54 |
 | I2C | partly | see [I2C](#i2c); I2C0 as a master, without DMA |
+| I2S | partly | see [I2S](#i2s); I2S0 as a master that sends on one line, mono or stereo |
 | UART | partly | see [UART](#uart); UART0 and UART1, no DMA, flow control or other formats than 8N1 |
 | USB Serial/JTAG | partly | transmitting on its serial port, for consoles |
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
@@ -41,7 +42,7 @@ addresses, clocks, pins and interrupts.
 
 `regs` defines the registers of the peripherals that this crate controls itself
 or does not support yet, of the revision of the target, in `regs/v1/`; those of
-`driver_espressif` are there, and those of `driver_synopsys` are not. GPIO, I2C, LEDC, MIPI DSI and SD/MMC implement the traits of
+`driver_espressif` are there, and those of `driver_synopsys` are not. GPIO, I2C, I2S, LEDC, MIPI DSI and SD/MMC implement the traits of
 [the HAL](../../devkit/README.md#hal); the rest of the APIs here are specific to
 this SoC and may change.
 
@@ -282,6 +283,33 @@ As on [the ESP32-C6](../esp32c6/README.md#i2c), with I2C0, whose clock and
 divider are in `HP_SYS_CLKRST`. It has been tested with targets that answer, and
 with addresses that nothing acknowledges. Data that is not acknowledged has not
 been tested yet.
+
+## I2S
+
+```rust
+let config = Config { mclk: Some(30), bclk: 27, ws: 29, mclk_multiple: 256, slot_bits: 32 };
+let bus = I2s::new(&config)?;
+let line = Transmitter::new(&bus, 26)?;
+```
+
+`i2s::I2s` is a bus of [the HAL](../../devkit/README.md#hal) on I2S0, on any pins
+through the GPIO matrix. It sends on one line, in the format of Philips with two
+slots: samples of 16, 24 or 32 bits that fit the slots, stereo, or mono in both.
+Receiving, I2S1, I2S2, TDM and PDM are not supported yet.
+
+- **Clocks.** MCLK is divided from the APLL, which runs while the line does: at
+  98.304 MHz or 90.3168 MHz for rates that divide them, and near 125 MHz for
+  others. Rates go from 8 kHz to 192 kHz, as far as MCLK stays within 62.5 MHz.
+  On the Tab5, 11 rates from 8 to 96 kHz were within 0.003 % of the CPU's timer.
+- **DMA.** A channel of the AHB GDMA, of which there are 3 for sending, reads the
+  ring through up to 16 descriptors in internal memory, and interrupts after each
+  block.
+- **Flash.** The interrupt handler runs from flash, so it waits while a sector is
+  erased, and so do the threads that write. A ring runs out if that takes longer
+  than what is queued, as when sectors are erased one after another. On the Tab5,
+  with a ring of 30 ms, formatting a partition of 6 sectors, in 137 ms,
+  interrupted the sound, and commits to NVS that erased nothing did not. Erasing
+  a single sector while playing has not been tested yet.
 
 ## UART
 

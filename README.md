@@ -143,6 +143,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 | [`driver_gpio_led`](crates/driver/generic/gpio_led/README.md) | an LED on a pin |
 | [`driver_gpio_button`](crates/driver/generic/gpio_button/README.md) | buttons on pins |
 | [`driver_sd_card`](crates/driver/generic/sd_card/README.md) | SD memory cards |
+| [`driver_i2s_audio`](crates/driver/generic/i2s_audio/README.md) | audio codecs on I2S, with the speakers and jacks behind them |
 | [`driver_sim_directory_fs`](crates/driver/sim/directory_fs/README.md) | the file system of cards of the simulator that are directories of the host |
 | [`driver_sim_display`](crates/driver/sim/display/README.md) | the display of the simulator |
 | [`driver_sim_sd_card`](crates/driver/sim/sd_card/README.md) | the slot for SD cards of the simulator |

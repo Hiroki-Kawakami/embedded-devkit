@@ -14,7 +14,8 @@ That of [`generic_esp32p4`](../generic_esp32p4/README.md#console).
 
 | | |
 |---|---|
-| GPIO31, GPIO32 | SDA and SCL of the I2C bus of the IO expanders (0x43 and 0x44), the touch controller, the IMU and other devices |
+| GPIO31, GPIO32 | SDA and SCL of the I2C bus of the IO expanders (0x43 and 0x44), the touch controller, the IMU, the audio codec and other devices |
+| GPIO30, GPIO27, GPIO29, GPIO26 | MCLK, BCLK, WS and the data to the audio codec, on I2S0 |
 | GPIO22 | the backlight, by PWM |
 | GPIO23 | the interrupt of the touch controller |
 | GPIO24, GPIO25 | USB |
@@ -27,7 +28,7 @@ That of [`generic_esp32p4`](../generic_esp32p4/README.md#console).
 | IO expander 0x43 | | IO expander 0x44 | |
 |---|---|---|---|
 | 0 | RF_INT_EXT_SWITCH, low | 0 | WLAN_PWR_EN, high |
-| 1 | SPK_EN, low | 3 | USB5V_EN, low |
+| 1 | SPK_EN, low until the speaker is used | 3 | USB5V_EN, low |
 | 2 | EXT5V_EN, high | 4 | PWROFF, low |
 | 4 | LCD_RST, high | 5 | CHG_QC_EN_N, low |
 | 5 | TP_RST, high | 6 | CHG_STAT, input |
@@ -40,8 +41,8 @@ The other pins are inputs.
 
 `init` moves the console to a [device](../../devkit/docs/device.md), sets up the
 IO expanders, resets the LCD and the touch panel, and registers the display, the
-touch panel, the IMU, the microSD slot and the Wi-Fi of the ESP32-C6 with its
-station's network interface.
+touch panel, the IMU, the audio output, the microSD slot and the Wi-Fi of the
+ESP32-C6 with its station's network interface.
 
 The body is upright in portrait, as the LCD's picture is before it is turned.
 
@@ -81,3 +82,16 @@ and to 1280.
 
 The IMU is [`driver_bmi270`](../../driver/device/bmi270/README.md) at 0x68, at
 400 kHz. Its X points left on the body, its Y up and its Z back.
+
+The audio output is [`driver_i2s_audio`](../../driver/generic/i2s_audio/README.md)
+with [`driver_es8388`](../../driver/device/es8388/README.md) at 0x10, from 8 to
+96 kHz, with a buffer of 30 ms. The headphone jack is on both outputs of the
+codec, and cannot be turned off; the speaker is on the left one, through an
+amplifier that SPK_EN turns on. HP_DET is read every 200 ms. The amplifier drops
+the first 150 ms after it is turned on, so opening the device for the speaker
+takes 200 ms.
+
+`init` sets up the [`Output`](../../lib/audio/README.md) of the device: its
+volume is in software, it stays open for 5 s after the last stream, as headphones
+click when the codec turns its outputs on or off, and its correction follows the
+jack: mono for the speaker, and an equalizer for headphones.

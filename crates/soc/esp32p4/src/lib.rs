@@ -9,6 +9,8 @@
 
 extern crate alloc;
 
+mod ahb_gdma;
+mod apll;
 mod cache;
 mod clocks;
 mod cores;
@@ -17,6 +19,7 @@ mod dw_gdma;
 pub mod flash;
 pub mod gpio;
 pub mod i2c;
+pub mod i2s;
 pub mod interrupt;
 pub mod jpeg;
 pub mod ldo;

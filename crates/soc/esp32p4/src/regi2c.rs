@@ -18,6 +18,7 @@ pub(crate) struct Block {
 pub(crate) const MPLL: Block = Block { id: 0x63, select: 1 << 9 };
 pub(crate) const CPLL: Block = Block { id: 0x67, select: 1 << 11 };
 pub(crate) const BIAS: Block = Block { id: 0x6a, select: 1 << 12 };
+pub(crate) const APLL: Block = Block { id: 0x6f, select: 1 << 8 };
 
 const WRITE: u32 = 1 << 24;
 const DATA_SHIFT: u32 = 16;

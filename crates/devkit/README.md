@@ -11,7 +11,7 @@ the devices that applications use.
 | `executor` | futures, tasks and timers ([design](docs/executor.md)) |
 | `time` | `Instant`, in microseconds since boot, `Duration`, and the [time of day](#time-of-day) |
 | `heap` | the global allocator, and memory with certain properties ([design](docs/heap.md)) |
-| `hal` | I2C and SD buses, GPIO pins, PWMs, MIPI DSI hosts and USB device controllers for drivers, whatever implements them ([HAL](#hal)) |
+| `hal` | I2C, I2S and SD buses, GPIO pins, PWMs, MIPI DSI hosts and USB device controllers for drivers, whatever implements them ([HAL](#hal)) |
 | `device` | the devices of a board, such as LEDs, buttons and displays, whatever drives them ([design](docs/device.md)) |
 | `cache` | memory that hardware reads or writes past the CPU's data caches ([caches](#caches)) |
 | `partition` | the [partitions](../../docs/partitions.md) of the flash |
@@ -340,6 +340,14 @@ board makes the concrete types and hands them to the drivers.
   devices share it, each as an `spi::Device` with its config and its chip
   select, a `SyncOutputPin` that is low while the device's transactions run, and
   high again if one is dropped.
+- **I2S.** An implementation of `i2s::Bus` is a set of clocks with the data
+  lines that send by them. The `new` of a bus returns it in an `i2s::SharedBus`,
+  and each line is an `i2s::Transmitter`. The first line to start sets the rate;
+  others can join at the same one, and get `InUse` at another; the clocks stop
+  with the last. Lines start on their own, so channels that have to stay in step
+  go on one line. A line plays an `i2s::Ring`: blocks of internal memory, over
+  and over, each silent again once it was played. `poll_write` fills it, and
+  starts nearly a whole ring ahead when nothing is queued.
 - **GPIO.** `OutputPin`, `InputPin` and `WaitPin` are async, as pins of an I/O
   expander take a transaction. `WaitPin` is for pins that can wait without
   polling. A wait for a level ends at once if the pin is at it; an edge counts
