@@ -35,7 +35,7 @@ impl Bus for FakeBus {
 fn chip(modes: [Mode; 8]) -> (Arc<Pi4ioe<FakeBus>>, StdArc<StdMutex<Chip>>) {
     let state = StdArc::default();
     let bus = SharedBus::new(FakeBus(StdArc::clone(&state)));
-    let device = Device::new(bus, Config { address: ADDRESS_LOW, frequency_hz: MAX_FREQUENCY_HZ });
+    let device = Device::new(&bus, Config { address: ADDRESS_LOW, frequency_hz: MAX_FREQUENCY_HZ });
     (block_on(Pi4ioe::new(device, modes)).unwrap(), state)
 }
 

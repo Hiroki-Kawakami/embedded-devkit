@@ -67,7 +67,7 @@ impl<H: Host> Card<H> {
     /// Brings the card up at 400 kHz on one data line, then switches it to the
     /// width and up to the frequency of `config` that it supports, also high
     /// speed above 25 MHz.
-    pub async fn init(host: Arc<SharedHost<H>>, config: Config) -> Result<Self> {
+    pub async fn init(host: &Arc<SharedHost<H>>, config: Config) -> Result<Self> {
         let slot = Slot::new(host, Config { width: Width::One, frequency_hz: PROBE_HZ, ..config });
         let mut card = Self { slot, functions: 0, block_sizes: [0; 8] };
         // A card that is not in SDIO mode yet does not answer.

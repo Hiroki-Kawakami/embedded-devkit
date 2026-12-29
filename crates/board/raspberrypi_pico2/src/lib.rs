@@ -43,7 +43,7 @@ mod wireless {
     use devkit::device::netif::Netif;
     use devkit::device::wireless::Wireless;
     use devkit::hal::Result;
-    use devkit::hal::spi::{Config, Device, Mode, SharedBus};
+    use devkit::hal::spi::{Config, Device, Mode};
     use devkit_config::soc::SYS_CLOCK_HZ;
     use driver_cyw43::{CYW43439_CLM, CYW43439_WIFI, Cyw43, Firmware};
     use driver_gpio_led::GpioLed;
@@ -61,8 +61,8 @@ mod wireless {
 
     /// The chip comes up on its own thread, after `init` returns.
     pub fn init() -> Result<()> {
-        let bus = SharedBus::new(HalfDuplexSpi::new(WL_CLOCK, WL_DATA)?);
-        let spi = Device::new(bus, SPI, Output::new(WL_CS, true)?);
+        let bus = HalfDuplexSpi::new(WL_CLOCK, WL_DATA)?;
+        let spi = Device::new(&bus, SPI, Output::new(WL_CS, true)?);
         let firmware = Firmware { wifi: CYW43439_WIFI, clm: CYW43439_CLM, nvram: NVRAM };
         let cyw43 = Cyw43::new(spi, Output::new(WL_ON, false)?, Reader::new(WL_DATA, None)?, firmware)?;
         Led::register(GpioLed::new(cyw43.gpio(LED)?, false));

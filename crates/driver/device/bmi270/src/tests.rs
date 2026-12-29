@@ -76,7 +76,7 @@ fn chip(id: u8) -> (Result<Bmi270<FakeBus>>, StdArc<StdMutex<Chip>>) {
     registers[usize::from(CHIP_ID)] = id;
     let state = StdArc::new(StdMutex::new(Chip { registers, config: Vec::new(), loads: 0, dead: false }));
     let bus = SharedBus::new(FakeBus(StdArc::clone(&state)));
-    let device = Device::new(bus, Config { address: ADDRESS_LOW, frequency_hz: 400_000 });
+    let device = Device::new(&bus, Config { address: ADDRESS_LOW, frequency_hz: 400_000 });
     (block_on(Bmi270::new(device, None)), state)
 }
 

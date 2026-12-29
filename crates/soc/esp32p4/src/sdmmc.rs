@@ -6,6 +6,7 @@
  * IO MUX, slot 1 on any pins through the GPIO matrix, from the 160 MHz PLL.
  */
 
+use alloc::sync::Arc;
 use core::cell::UnsafeCell;
 use core::ptr;
 
@@ -13,7 +14,7 @@ use devkit::IoBuffer;
 use devkit::cache;
 use devkit::claim::{Claim, Claims};
 use devkit::executor::sleep;
-use devkit::hal::sdmmc::{self, Bytes, Command, Config as SlotConfig, Data, Host, Response, Width};
+use devkit::hal::sdmmc::{self, Bytes, Command, Config as SlotConfig, Data, Host, Response, SharedHost, Width};
 use devkit::hal::{self, Error};
 use devkit::time::{Duration, Instant};
 use driver_synopsys::dw_mshc::{self, Controller, Descriptor, Descriptors, handler};
@@ -109,7 +110,7 @@ pub struct Sdmmc {
 
 impl Sdmmc {
     /// `InvalidArgument` if there are no such pins.
-    pub fn new(config: Config) -> hal::Result<Self> {
+    pub fn new(config: Config) -> hal::Result<Arc<SharedHost<Self>>> {
         let claim = CLAIMS.claim(0)?;
         let slot0 = config.slot0.is_some().then(|| slot(0, &SLOT0_PINS, config.pull_up)).transpose()?;
         let slot1 = config.slot1.as_ref().map(|pins| slot(1, pins, config.pull_up)).transpose()?;
@@ -151,7 +152,8 @@ impl Sdmmc {
             Descriptors { cpu: (table.addr() + NON_CACHEABLE) as *mut Descriptor, dma: table.addr() as u32, count: DESCRIPTOR_COUNT };
         interrupt.enable();
         let supply = config.slot0.and_then(|slot0| slot0.supply);
-        Ok(Self { slots: [slot0, slot1], _supply: supply, descriptors, _interrupt: interrupt, _claim: claim })
+        let slots = [slot0, slot1];
+        Ok(SharedHost::new(Self { slots, _supply: supply, descriptors, _interrupt: interrupt, _claim: claim }))
     }
 
     fn slot(&mut self, config: &SlotConfig) -> hal::Result<(usize, bool)> {

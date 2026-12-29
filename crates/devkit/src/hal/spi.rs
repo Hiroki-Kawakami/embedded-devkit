@@ -79,9 +79,9 @@ pub struct Device<B, P> {
 
 impl<B: Bus, P: SyncOutputPin> Device<B, P> {
     /// Deselects it.
-    pub fn new(bus: Arc<SharedBus<B>>, config: Config, select: P) -> Self {
+    pub fn new(bus: &Arc<SharedBus<B>>, config: Config, select: P) -> Self {
         select.set(true);
-        Self { bus, config, select }
+        Self { bus: bus.clone(), config, select }
     }
 
     pub fn config(&self) -> &Config {

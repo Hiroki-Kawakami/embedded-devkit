@@ -6,11 +6,12 @@
  * from the crystal.
  */
 
+use alloc::sync::Arc;
 use core::ptr;
 
 use devkit::claim::{Claim, Claims};
 use devkit::executor;
-use devkit::hal::i2c::{self, Bus, Operation};
+use devkit::hal::i2c::{self, Bus, Operation, SharedBus};
 use devkit::hal::{self, Error};
 use devkit::time::Duration;
 use driver_espressif::i2c::{Controller, Timing, handler};
@@ -55,7 +56,7 @@ pub struct I2c {
 
 impl I2c {
     /// `InvalidArgument` if there are no such pins.
-    pub fn new(config: &Config) -> hal::Result<Self> {
+    pub fn new(config: &Config) -> hal::Result<Arc<SharedBus<Self>>> {
         let claim = CLAIMS.claim(0)?;
         let mut sda = Pin::new(config.sda)?;
         let mut scl = Pin::new(config.scl)?;
@@ -79,7 +80,9 @@ impl I2c {
             GPIO.set_output_enable(pin.number(), true);
         }
         interrupt.enable();
-        Ok(Self { _sda: sda, _scl: scl, timeout: config.timeout, frequency_hz: None, _interrupt: interrupt, _claim: claim })
+        let timeout = config.timeout;
+        let bus = Self { _sda: sda, _scl: scl, timeout, frequency_hz: None, _interrupt: interrupt, _claim: claim };
+        Ok(SharedBus::new(bus))
     }
 
     fn set_frequency(&mut self, frequency_hz: u32) -> hal::Result<()> {

@@ -292,8 +292,8 @@ Serial/JTAG controller's, which the runners need.
 
 ```rust
 let config = Config { sda: 22, scl: 23, pull_up: true, timeout: Duration::from_millis(20) };
-let bus = SharedBus::new(I2c::new(&config)?);
-let target = Device::new(bus, i2c::Config { address: Address::seven(0x38), frequency_hz: 400_000 });
+let bus = I2c::new(&config)?;
+let target = Device::new(&bus, i2c::Config { address: Address::seven(0x38), frequency_hz: 400_000 });
 target.write_read(&[0x02], &mut data).await?;
 ```
 

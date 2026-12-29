@@ -275,7 +275,7 @@ Waiting for a pin has not been tested on hardware yet.
 
 ```rust
 let config = Config { sda: 31, scl: 32, pull_up: true, timeout: Duration::from_millis(20) };
-let bus = SharedBus::new(I2c::new(&config)?);
+let bus = I2c::new(&config)?;
 ```
 
 As on [the ESP32-C6](../esp32c6/README.md#i2c), with I2C0, whose clock and
@@ -446,8 +446,8 @@ the PPA, with 1 KB of the interrupt stack left.
 
 ```rust
 let pins = Pins { clk: 12, cmd: 13, data: [11, 10, 9, 8] };
-let host = SharedHost::new(Sdmmc::new(Config { slot0: None, slot1: Some(pins), pull_up: true })?);
-let card = sdio::Card::init(host, sdmmc::Config { slot: 1, width: Width::Four, frequency_hz: 40_000_000 }).await?;
+let host = Sdmmc::new(Config { slot0: None, slot1: Some(pins), pull_up: true })?;
+let card = sdio::Card::init(&host, sdmmc::Config { slot: 1, width: Width::Four, frequency_hz: 40_000_000 }).await?;
 ```
 
 `sdmmc::Sdmmc` is a host of [the HAL](../../devkit/README.md#hal), set up as

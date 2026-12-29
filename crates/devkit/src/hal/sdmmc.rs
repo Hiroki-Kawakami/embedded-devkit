@@ -135,8 +135,8 @@ pub struct Slot<H> {
 }
 
 impl<H: Host> Slot<H> {
-    pub fn new(host: Arc<SharedHost<H>>, config: Config) -> Self {
-        Self { host, config }
+    pub fn new(host: &Arc<SharedHost<H>>, config: Config) -> Self {
+        Self { host: host.clone(), config }
     }
 
     pub fn config(&self) -> &Config {

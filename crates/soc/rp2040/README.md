@@ -201,8 +201,8 @@ by one `Input` or `Reader` at a time.
 
 ```rust
 let config = Config { sda: 6, scl: 7, pull_up: true, timeout: Duration::from_millis(20), core: None, priority: 1 };
-let bus = SharedBus::new(I2c::new(I2cId::I2c1, &config)?);
-let target = Device::new(bus, i2c::Config { address: Address::seven(0x38), frequency_hz: 400_000 });
+let bus = I2c::new(I2cId::I2c1, &config)?;
+let target = Device::new(&bus, i2c::Config { address: Address::seven(0x38), frequency_hz: 400_000 });
 target.write_read(&[0x02], &mut data).await?;
 ```
 

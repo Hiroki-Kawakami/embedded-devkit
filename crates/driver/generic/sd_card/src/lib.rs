@@ -89,9 +89,9 @@ pub struct SdCard<H, D = NoDetect> {
 
 impl<H: Host> SdCard<H> {
     /// `config` has the most width and frequency to use.
-    pub fn new(host: Arc<SharedHost<H>>, config: Config) -> Self {
+    pub fn new(host: &Arc<SharedHost<H>>, config: Config) -> Self {
         let info = Info { kind: Kind::SdCard, removable: true };
-        Self { host, config, detect: NoDetect, info, card: Mutex::new(None), lost: Signal::new() }
+        Self { host: host.clone(), config, detect: NoDetect, info, card: Mutex::new(None), lost: Signal::new() }
     }
 
     /// `pin` is at the level of `active_high` while a card is in the slot.

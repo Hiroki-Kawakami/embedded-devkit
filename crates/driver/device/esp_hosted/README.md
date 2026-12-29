@@ -7,7 +7,7 @@ station. It works with the stock esp-hosted firmware of an ESP32-C6, and with
 firmware compatible with it. The host is an SD bus of [the HAL](../../../devkit/README.md#hal).
 
 ```rust
-let hosted = EspHosted::new(host, slot, reset);
+let hosted = EspHosted::new(&host, slot, reset);
 let station = Netif::register(hosted.station());
 Wireless::register(hosted.with_station(station.id()));
 ```

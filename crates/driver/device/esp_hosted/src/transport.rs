@@ -130,9 +130,9 @@ pub struct Transport<H, P> {
 }
 
 impl<H: Host, P: OutputPin> Transport<H, P> {
-    pub fn new(host: Arc<SharedHost<H>>, slot: Config, reset: P) -> Self {
+    pub fn new(host: &Arc<SharedHost<H>>, slot: Config, reset: P) -> Self {
         Self {
-            host,
+            host: host.clone(),
             slot,
             reset: Mutex::new(reset),
             card: Spinlock::new(None),
@@ -236,7 +236,7 @@ impl<H: Host, P: OutputPin> Transport<H, P> {
     }
 
     async fn init_card(&self) -> Result<Card<H>> {
-        let mut card = Card::init(self.host.clone(), self.slot).await?;
+        let mut card = Card::init(&self.host, self.slot).await?;
         card.enable_function(FUNCTION).await?;
         card.enable_interrupts(1 << FUNCTION).await?;
         card.set_block_size(0, BLOCK as u16).await?;

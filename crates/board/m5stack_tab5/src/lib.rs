@@ -73,7 +73,7 @@ const C6_RESET: usize = 15;
 pub async fn init() {
     board_generic_esp32p4::init().await;
     let bus = match I2c::new(&I2C) {
-        Ok(i2c) => SharedBus::new(i2c),
+        Ok(bus) => bus,
         Err(error) => {
             devkit::error!("I2C: {error:?}");
             return;
@@ -88,8 +88,8 @@ pub async fn init() {
     };
     match sd_host() {
         Ok(host) => {
-            BlockDevice::register(SdCard::new(host.clone(), SD_SLOT));
-            if let Err(error) = wireless(host) {
+            BlockDevice::register(SdCard::new(&host, SD_SLOT));
+            if let Err(error) = wireless(&host) {
                 devkit::error!("wireless: {error:?}");
             }
         }
@@ -121,7 +121,7 @@ enum Lcd {
 /// speaker's amplifier and headphone detection; the second the power rails.
 /// The amplifier stays off.
 async fn io_expanders(bus: &Bus) -> hal::Result<Arc<Pi4ioe<I2c>>> {
-    let device = |address| Device::new(bus.clone(), I2cConfig { address, frequency_hz: MAX_FREQUENCY_HZ });
+    let device = |address| Device::new(bus, I2cConfig { address, frequency_hz: MAX_FREQUENCY_HZ });
     let output = |high| Mode::Output { high };
     let mut first = [Mode::default(); 8];
     first[0] = output(false);
@@ -163,7 +163,7 @@ async fn display(bus: &Bus, expander: &Arc<Pi4ioe<I2c>>) -> hal::Result<(Display
 }
 
 fn device(bus: &Bus, address: Address, frequency_hz: u32) -> Device<I2c> {
-    Device::new(bus.clone(), I2cConfig { address, frequency_hz })
+    Device::new(bus, I2cConfig { address, frequency_hz })
 }
 
 async fn imu(bus: &Bus) -> device::Result<()> {
@@ -195,12 +195,12 @@ async fn touch(bus: &Bus, lcd: Lcd, display: &Display) -> device::Result<()> {
 /// For the SD card and the ESP32-C6.
 fn sd_host() -> hal::Result<Arc<SharedHost<Sdmmc>>> {
     let slot0 = Slot0 { supply: Some(Ldo::pass(SD_LDO)?) };
-    Ok(SharedHost::new(Sdmmc::new(SdmmcConfig { slot0: Some(slot0), slot1: Some(C6_PINS), pull_up: true })?))
+    Sdmmc::new(SdmmcConfig { slot0: Some(slot0), slot1: Some(C6_PINS), pull_up: true })
 }
 
 /// The ESP32-C6, powered by the second IO expander, stays in reset until its
 /// Wi-Fi starts.
-fn wireless(host: Arc<SharedHost<Sdmmc>>) -> hal::Result<()> {
+fn wireless(host: &Arc<SharedHost<Sdmmc>>) -> hal::Result<()> {
     let hosted = EspHosted::new(host, C6_SLOT, Output::new(C6_RESET, false)?);
     let station = Netif::register(hosted.station());
     Wireless::register(hosted.with_station(station.id()));

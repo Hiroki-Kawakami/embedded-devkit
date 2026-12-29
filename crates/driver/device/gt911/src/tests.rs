@@ -52,7 +52,7 @@ fn chip(config: &[u8]) -> (Gt911<FakeBus>, StdArc<StdMutex<Chip>>) {
     state.lock().unwrap().set(CONFIG, config);
     state.lock().unwrap().set(PRODUCT_ID, b"911\0\x60\x10");
     let bus = SharedBus::new(FakeBus(StdArc::clone(&state)));
-    let device = Device::new(bus, Config { address: ADDRESS_HIGH, frequency_hz: MAX_FREQUENCY_HZ });
+    let device = Device::new(&bus, Config { address: ADDRESS_HIGH, frequency_hz: MAX_FREQUENCY_HZ });
     (block_on(Gt911::new(device, None)).unwrap(), state)
 }
 

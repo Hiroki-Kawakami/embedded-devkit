@@ -5,7 +5,9 @@
  * An SPI bus with a single data line, on a state machine.
  */
 
-use devkit::hal::spi::{Bus, Config, Mode, Operation};
+use alloc::sync::Arc;
+
+use devkit::hal::spi::{Bus, Config, Mode, Operation, SharedBus};
 use devkit::hal::{self, Error};
 
 use super::{Builder, Chip, Label, Program, StateMachine, pio, pio_instr};
@@ -57,11 +59,14 @@ pub struct HalfDuplexSpi<C: Chip> {
 impl<C: Chip> HalfDuplexSpi<C> {
     /// Claims a state machine for the clock and the data line, both of which
     /// it drives low until the first transaction.
-    pub fn new(clock: usize, data: usize) -> hal::Result<Self> {
+    pub fn new(clock: usize, data: usize) -> hal::Result<Arc<SharedBus<Self>>>
+    where
+        StateMachine<C>: Send,
+    {
         let mut sm =
             Builder::<C>::new(&PROGRAM).side_set_pin(clock).out_pin(data).set_pin(data).in_pin(data).claim()?;
         sm.bypass_input_sync(data);
-        Ok(Self { sm, frequency_hz: 0 })
+        Ok(SharedBus::new(Self { sm, frequency_hz: 0 }))
     }
 
     fn configure(&mut self, config: &Config) -> hal::Result<()> {

@@ -365,7 +365,7 @@ impl Bench {
         START.call_once(|| devkit::device::start().unwrap());
         drop(buffer(0));
         let host = FakeHost::new(fake);
-        Self { device: register(SdCard::new(SharedHost::new(host.clone()), CONFIG)), host }
+        Self { device: register(SdCard::new(&SharedHost::new(host.clone()), CONFIG)), host }
     }
 
     /// Waits until there is a medium, or none.

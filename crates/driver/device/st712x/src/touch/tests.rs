@@ -61,7 +61,7 @@ fn valid_reports_are_read() {
     state.lock().unwrap().set(COORDINATES, &coordinates);
     state.lock().unwrap().set(VERSION, &[3, 0, 0, 0, 0, 0x02, 0xd0, 0x05, 0x00, 3]);
     let bus = SharedBus::new(FakeBus(StdArc::clone(&state)));
-    let device = Device::new(bus, Config { address: ADDRESS, frequency_hz: MAX_FREQUENCY_HZ });
+    let device = Device::new(&bus, Config { address: ADDRESS, frequency_hz: MAX_FREQUENCY_HZ });
     let touch = block_on(St712xTouch::new(device, None)).unwrap();
     assert_eq!(touch.info.size, Size::new(720, 1280));
     assert_eq!(touch.info.max_contacts, 3);

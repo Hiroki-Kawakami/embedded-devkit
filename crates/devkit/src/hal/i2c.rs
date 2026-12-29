@@ -103,8 +103,8 @@ pub struct Device<B> {
 }
 
 impl<B: Bus> Device<B> {
-    pub fn new(bus: Arc<SharedBus<B>>, config: Config) -> Self {
-        Self { bus, config }
+    pub fn new(bus: &Arc<SharedBus<B>>, config: Config) -> Self {
+        Self { bus: bus.clone(), config }
     }
 
     pub fn config(&self) -> &Config {

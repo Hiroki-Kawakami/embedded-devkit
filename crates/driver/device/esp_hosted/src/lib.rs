@@ -45,7 +45,7 @@ pub struct EspHosted<H, P> {
 
 impl<H: Host, P: OutputPin> EspHosted<H, P> {
     /// `reset` holds the coprocessor in reset while low.
-    pub fn new(host: Arc<SharedHost<H>>, slot: Config, reset: P) -> Self {
+    pub fn new(host: &Arc<SharedHost<H>>, slot: Config, reset: P) -> Self {
         let transport = Arc::new(Transport::new(host, slot, reset));
         let inner = Arc::new(Inner::new(transport.clone()));
         transport.set_receivers(inner.clone());

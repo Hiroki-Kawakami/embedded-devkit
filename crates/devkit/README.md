@@ -328,17 +328,18 @@ board makes the concrete types and hands them to the drivers.
 - **I2C.** An implementation has `i2c::Bus::transaction`. In a transaction,
   operations of the same kind follow each other directly, a repeated START
   comes where a write follows a read or a read a write, and a STOP ends it.
-  `i2c::SharedBus` lets targets share a bus, each as an `i2c::Device` with its
-  address and speed. `SharedBus::lock` keeps the others out, for transactions in
-  a row. An `i2c::Address` is always within its width: `seven` and `ten` are
-  for constants, and fail the build in a `const`; `try_seven` and `try_ten`
-  are for values from elsewhere.
+  The `new` of a bus returns it in an `i2c::SharedBus`, which lets targets share
+  it, each as an `i2c::Device` with its address and speed. `SharedBus::lock`
+  keeps the others out, for transactions in a row. An `i2c::Address` is always
+  within its width: `seven` and `ten` are for constants, and fail the build in a
+  `const`; `try_seven` and `try_ten` are for values from elsewhere.
 - **SPI.** An implementation has `spi::Bus::transaction`: the operations in
   turn, most significant bit first, at the `Config`'s frequency and mode. A bus
   with a single data line writes and reads, and fails with `Unsupported` for a
-  transfer. `spi::SharedBus` lets devices share a bus, each as an `spi::Device`
-  with its config and its chip select, a `SyncOutputPin` that is low while the
-  device's transactions run, and high again if one is dropped.
+  transfer. The `new` of a bus returns it in an `spi::SharedBus`, which lets
+  devices share it, each as an `spi::Device` with its config and its chip
+  select, a `SyncOutputPin` that is low while the device's transactions run, and
+  high again if one is dropped.
 - **GPIO.** `OutputPin`, `InputPin` and `WaitPin` are async, as pins of an I/O
   expander take a transaction. `WaitPin` is for pins that can wait without
   polling. A wait for a level ends at once if the pin is at it; an edge counts
@@ -377,11 +378,11 @@ board makes the concrete types and hands them to the drivers.
   command, as slots may share a clock. Data is a part of an
   [`IoBuffer`](#buffers-for-devices), up to the host's `max_len`.
   `card_interrupt` waits for an SDIO card's
-  interrupt without the host, while other commands run. `sdmmc::SharedHost`
-  lets slots share a host, each as an `sdmmc::Slot`. `sdio::Card` brings an SDIO
-  card up on a slot, from 400 kHz on one data line to the width and frequency
-  of its `Config`, with high speed above 25 MHz, and reads and writes its
-  registers and its functions' data.
+  interrupt without the host, while other commands run. The `new` of a host
+  returns it in an `sdmmc::SharedHost`, which lets slots share it, each as an
+  `sdmmc::Slot`. `sdio::Card` brings an SDIO card up on a slot, from 400 kHz on
+  one data line to the width and frequency of its `Config`, with high speed
+  above 25 MHz, and reads and writes its registers and its functions' data.
 - **WLAN.** A `wlan::Mac` is a soft MAC: it powers the radio, tunes a
   2.4 GHz channel of 20 MHz, or of 40 MHz with a `Secondary` one, receives
   the frames that its `Filter` lets in, and sends MPDUs at a non-HT, HT or

@@ -5,10 +5,11 @@
  * I2C0 and I2C1, DW_apb_i2cs, as buses of the HAL, from clk_peri.
  */
 
+use alloc::sync::Arc;
 use core::ptr;
 
 use devkit::claim::{Claim, Claims};
-use devkit::hal::i2c::{self, Address, Bus, Operation};
+use devkit::hal::i2c::{self, Address, Bus, Operation, SharedBus};
 use devkit::hal::{self, Error};
 use devkit::time::{Duration, Instant};
 use devkit_config::target::CORES;
@@ -82,7 +83,7 @@ pub struct I2c {
 impl I2c {
     /// The clocks must be set up. `InvalidArgument` if the pins do not suit
     /// this controller, or there is no such core or priority.
-    pub fn new(id: I2cId, config: &Config) -> hal::Result<Self> {
+    pub fn new(id: I2cId, config: &Config) -> hal::Result<Arc<SharedBus<Self>>> {
         let index = id as usize;
         let sda = config.sda % 2 == 0 && config.sda / 2 % 2 == index;
         let scl = config.scl % 2 == 1 && config.scl / 2 % 2 == index;
@@ -110,7 +111,9 @@ impl I2c {
         }
         interrupt.set_priority(config.priority);
         interrupt.enable();
-        Ok(Self { id, sda, scl, timeout: config.timeout, current: None, _interrupt: interrupt, _claim: claim })
+        let timeout = config.timeout;
+        let bus = Self { id, sda, scl, timeout, current: None, _interrupt: interrupt, _claim: claim };
+        Ok(SharedBus::new(bus))
     }
 
     fn configure(&mut self, config: &i2c::Config) -> hal::Result<()> {

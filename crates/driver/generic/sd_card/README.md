@@ -6,7 +6,7 @@ SDXC, by the SD Physical Layer Specification. SDUC and eMMC are not supported.
 
 ```rust
 let config = sdmmc::Config { slot: 0, width: Width::Four, frequency_hz: 40_000_000 };
-BlockDevice::register(SdCard::new(host, config));
+BlockDevice::register(SdCard::new(&host, config));
 ```
 
 `config` has the most that the slot can do. A card starts on one data line at

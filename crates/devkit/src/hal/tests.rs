@@ -63,7 +63,7 @@ fn a_device_passes_its_config_and_operations() {
     let bus = FakeBus::default();
     let (log, open) = (bus.log.clone(), bus.open.clone());
     open.store(true, Ordering::SeqCst);
-    let device = Device::new(SharedBus::new(bus), config(0x38));
+    let device = Device::new(&SharedBus::new(bus), config(0x38));
 
     let mut read = [0; 3];
     assert!(poll_once(pin!(device.write_read(&[0x02], &mut read))).is_ready());
@@ -80,8 +80,8 @@ fn devices_on_one_bus_keep_their_own_config() {
     let (log, open) = (bus.log.clone(), bus.open.clone());
     open.store(true, Ordering::SeqCst);
     let bus = SharedBus::new(bus);
-    let first = Device::new(bus.clone(), config(0x10));
-    let second = Device::new(bus, Config { address: Address::ten(0x2a0), frequency_hz: 100_000 });
+    let first = Device::new(&bus, config(0x10));
+    let second = Device::new(&bus, Config { address: Address::ten(0x2a0), frequency_hz: 100_000 });
 
     assert!(poll_once(pin!(first.write(&[1]))).is_ready());
     assert!(poll_once(pin!(second.write(&[2]))).is_ready());
@@ -94,8 +94,8 @@ fn a_transaction_keeps_the_bus_until_it_is_done() {
     let bus = FakeBus::default();
     let (log, open) = (bus.log.clone(), bus.open.clone());
     let bus = SharedBus::new(bus);
-    let first = Device::new(bus.clone(), config(0x10));
-    let second = Device::new(bus, config(0x20));
+    let first = Device::new(&bus, config(0x10));
+    let second = Device::new(&bus, config(0x20));
 
     let mut a = pin!(first.write(&[1]));
     let mut b = pin!(second.write(&[2]));
@@ -113,8 +113,8 @@ fn dropping_a_transaction_frees_the_bus() {
     let bus = FakeBus::default();
     let (log, open) = (bus.log.clone(), bus.open.clone());
     let bus = SharedBus::new(bus);
-    let first = Device::new(bus.clone(), config(0x10));
-    let second = Device::new(bus, config(0x20));
+    let first = Device::new(&bus, config(0x10));
+    let second = Device::new(&bus, config(0x20));
 
     {
         let a = pin!(first.write(&[1]));
@@ -142,7 +142,7 @@ fn a_constant_beyond_its_width_panics() {
 #[test]
 fn transactions_are_send() {
     let bus = FakeBus::default();
-    let device = Device::new(SharedBus::new(bus), config(0x10));
+    let device = Device::new(&SharedBus::new(bus), config(0x10));
     let mut read = [0; 1];
     assert_send(&device.write_read(&[0], &mut read));
     assert_send(&device.bus().lock());
@@ -203,7 +203,7 @@ mod spi {
         let selected = Arc::new(Mutex::new(Vec::new()));
         let open = Arc::new(AtomicBool::new(false));
         let bus = FakeBus { select: select.clone(), selected: selected.clone(), open: open.clone() };
-        (Device::new(SharedBus::new(bus), CONFIG, select.clone()), select, selected, open)
+        (Device::new(&SharedBus::new(bus), CONFIG, select.clone()), select, selected, open)
     }
 
     #[test]

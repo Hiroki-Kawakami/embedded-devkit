@@ -98,7 +98,7 @@ const CONFIG: Config = Config { slot: 1, width: Width::Four, frequency_hz: 40_00
 
 fn card() -> (Card<FakeHost>, StdArc<StdMutex<Vec<(Config, Command, Option<(usize, usize, bool)>)>>>) {
     let (host, log) = FakeHost::new();
-    let card = block_on(Card::init(SharedHost::new(host), CONFIG)).unwrap();
+    let card = block_on(Card::init(&SharedHost::new(host), CONFIG)).unwrap();
     (card, log)
 }
 
@@ -144,7 +144,7 @@ fn transfers_go_in_blocks_or_bytes() {
 fn flags_of_an_r5_are_errors() {
     let (host, _) = FakeHost::new();
     let host = SharedHost::new(host);
-    let card = block_on(Card::init(host.clone(), CONFIG)).unwrap();
+    let card = block_on(Card::init(&host, CONFIG)).unwrap();
     block_on(async {
         host.lock().await.flags = 1 << 8;
         assert_eq!(card.read_byte(1, 0).await, Err(Error::InvalidArgument));
