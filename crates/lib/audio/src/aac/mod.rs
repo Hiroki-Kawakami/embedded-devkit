@@ -171,6 +171,7 @@ struct Dec {
     noise_seed: u32,
     scratch: Box<A16<[i32; 3 * FRAME_LEN]>, Caps>,
     sbr: Option<Box<sbr::State, Caps>>,
+    tables: kernels::Tables,
     clock: Option<fn() -> u32>,
     prof_mark: u32,
     prof: [u64; PROFILE_STAGES],
@@ -512,6 +513,7 @@ impl AacDecoder {
                 noise_seed: 0x1f2e3d4c,
                 scratch,
                 sbr,
+                tables: kernels::Tables::new(sbr_on, caps)?,
                 clock: config.clock,
                 prof_mark: 0,
                 prof: [0; PROFILE_STAGES],
@@ -553,6 +555,7 @@ impl AacDecoder {
             b.pos = h.header_len * 8;
             b.end = h.frame_len * 8;
         }
+        kernels::prepare();
         d.prof_start();
         if let Some(s) = &mut d.sbr {
             s.frame_start();
@@ -568,7 +571,7 @@ impl AacDecoder {
         let scratch = d.scratch.as_mut_ptr();
         for c in &mut d.ch {
             let time = c.time.as_mut().map_or(core::ptr::null_mut(), |t| t.as_mut_ptr());
-            unsafe { filterbank::filterbank(c, scratch, time) };
+            unsafe { filterbank::filterbank(c, &d.tables, scratch, time) };
         }
         d.prof_stage(ProfileStage::Filterbank);
         let left = d.ch[0].time.as_ref().map_or(core::ptr::null(), |t| t.as_ptr());

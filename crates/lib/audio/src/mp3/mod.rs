@@ -306,6 +306,7 @@ impl Mp3Decoder {
         }
         s.frame[..bytes].copy_from_slice(&frame[..bytes]);
         s.frame[bytes..bytes + PAD].fill(0);
+        kernels::prepare();
         if f.h.layer == 2 {
             s.l2_decode(pcm);
         } else {

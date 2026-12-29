@@ -35,15 +35,19 @@ target produces the same samples.
   round alike everywhere.
 - HE-AAC touches about as much memory a frame as a cache of 128 KB holds. A table
   walked whole every frame therefore belongs in the decoder's memory and not in
-  flash, as the noise table does (4 KB), and a buffer added for speed has to
-  win back what the core and PS lose to the lines it evicts. `estimate`
+  flash, as the noise table does (4 KB) and, on the ESP32-P4 with the decoder in
+  external memory, those of the transforms (14 KB), and a buffer added for speed
+  has to win back what the core and PS lose to the lines it evicts. `estimate`
   converts each `x_low` sample once, and the helpers of HF generation that run
   once a frame are `#[optimize(size)]`, since their cost is the lines fetched.
 
 ## Kernels
 
-`src/aac/kernels.rs` has the loops over whole rows, in integers, laid out for
-vectors of four 32-bit lanes.
+The loops over whole rows, in integers, laid out for vectors of four 32-bit
+lanes. `src/aac/kernels/scalar.rs` has them for every chip, and
+`src/aac/kernels/esp32p4.S` for PIE of the ESP32-P4, with the same results.
+`dct4_128` in `src/aac/kernels.rs` is scalar everywhere, as short windows are
+rare.
 
 | kernel | use |
 |---|---|

@@ -11,7 +11,7 @@ use devkit::heap::{self, Caps};
 use devkit::math::ldexp;
 
 use super::filterbank::filterbank;
-use super::kernels::{dct4_64x4, pack, qmf_analysis, qmf_synthesis, split, syn_in4, syn_v4};
+use super::kernels::{Tables, dct4_64x4, pack, qmf_analysis, qmf_synthesis, split, syn_in4, syn_v4};
 use super::ps::Ps;
 use super::sbr_hf::{self, Hf};
 use super::tables::*;
@@ -752,7 +752,7 @@ fn dequant(s: &Sbr, ch: &mut [Ch; 2], channels: usize) {
     }
 }
 
-unsafe fn qmf_analysis_rows(c: &mut Ch, time: *const i32, bands: usize, tmp: *mut i32) {
+unsafe fn qmf_analysis_rows(c: &mut Ch, tables: &Tables, time: *const i32, bands: usize, tmp: *mut i32) {
     unsafe {
         let a = tmp;
         let work = tmp.add(256);
@@ -766,7 +766,7 @@ unsafe fn qmf_analysis_rows(c: &mut Ch, time: *const i32, bands: usize, tmp: *mu
         for g in (0..SLOTS).step_by(4) {
             for l in 0..4 {
                 let at = 32 * (g + l) + 256;
-                qmf_analysis(u, c.ana_hi.add(at), c.ana_lo.add(at), SBR_QMF_C2R.as_ptr());
+                qmf_analysis(u, c.ana_hi.add(at), c.ana_lo.add(at), tables);
                 *a.add(l) = (*u.add(63)).wrapping_mul(8);
                 *a.add(4 + l) = (*u.add(62)).wrapping_mul(8);
                 for k in 1..32 {
@@ -774,7 +774,7 @@ unsafe fn qmf_analysis_rows(c: &mut Ch, time: *const i32, bands: usize, tmp: *mu
                     *a.add(8 * k + 4 + l) = (*u.add(62 - k)).wrapping_mul(8);
                 }
             }
-            dct4_64x4(a, work);
+            dct4_64x4(a, work, tables);
             for l in 0..4 {
                 let out = c.x_low.add((HF_GEN + g + l) * 64);
                 for k in 0..bands {
@@ -788,14 +788,14 @@ unsafe fn qmf_analysis_rows(c: &mut Ch, time: *const i32, bands: usize, tmp: *mu
 
 // Four consecutive slots of 64 complex subbands, row `i` at `x[i]`, into
 // `acc[i * 64]`; `tmp` holds 768 words.
-unsafe fn qmf_synthesis_rows(c: &mut Ch, x: *const *const i32, acc: *mut i32, tmp: *mut i32) {
+unsafe fn qmf_synthesis_rows(c: &mut Ch, tables: &Tables, x: *const *const i32, acc: *mut i32, tmp: *mut i32) {
     unsafe {
         let a = tmp;
         let b = tmp.add(256);
         let work = tmp.add(512);
         syn_in4(a, b, x);
-        dct4_64x4(a, work);
-        dct4_64x4(b, work);
+        dct4_64x4(a, work, tables);
+        dct4_64x4(b, work, tables);
         if c.v_off < 512 {
             core::ptr::copy(c.v_hi.add(c.v_off), c.v_hi.add(V_LEN - 1152), 1152);
             core::ptr::copy(c.v_lo.add(c.v_off), c.v_lo.add(V_LEN - 1152), 1152);
@@ -804,7 +804,7 @@ unsafe fn qmf_synthesis_rows(c: &mut Ch, x: *const *const i32, acc: *mut i32, tm
         syn_v4(c.v_hi.add(c.v_off), c.v_lo.add(c.v_off), a, b);
         for l in 0..4 {
             c.v_off -= 128;
-            qmf_synthesis(acc.add(64 * l), c.v_hi.add(c.v_off), c.v_lo.add(c.v_off), SBR_QMF_C.as_ptr());
+            qmf_synthesis(acc.add(64 * l), c.v_hi.add(c.v_off), c.v_lo.add(c.v_off), tables);
         }
     }
 }
@@ -1040,11 +1040,11 @@ impl Dec {
     fn start_channel(&mut self, st: &mut State, ch: usize) -> usize {
         let scratch = self.scratch.as_mut_ptr();
         let time = unsafe { scratch.add(FRAME_LEN) };
-        unsafe { filterbank(&mut self.ch[ch], scratch, time) };
+        unsafe { filterbank(&mut self.ch[ch], &self.tables, scratch, time) };
         self.prof_stage(ProfileStage::Filterbank);
         let s = &*st.s;
         let c = &mut st.ch[ch];
-        unsafe { qmf_analysis_rows(c, time, s.kx.max(s.kx_prev) as usize, scratch) };
+        unsafe { qmf_analysis_rows(c, &self.tables, time, s.kx.max(s.kx_prev) as usize, scratch) };
         let kx_prev = s.kx_prev as usize;
         for l in 0..HF_GEN {
             unsafe { core::ptr::write_bytes(c.x_low.add(l * 64 + 2 * kx_prev), 0, (32 - kx_prev) * 2) };
@@ -1095,8 +1095,8 @@ impl Dec {
                 }
                 self.prof_stage(ProfileStage::Ps);
                 unsafe {
-                    qmf_synthesis_rows(&mut st.ch[0], r0.as_ptr(), acc0, tmp);
-                    qmf_synthesis_rows(&mut st.ch[1], r1.as_ptr(), acc1, tmp);
+                    qmf_synthesis_rows(&mut st.ch[0], &self.tables, r0.as_ptr(), acc0, tmp);
+                    qmf_synthesis_rows(&mut st.ch[1], &self.tables, r1.as_ptr(), acc1, tmp);
                     for i in 0..4 {
                         pack(out.add((l + i) * 128), acc0.add(64 * i), acc1.add(64 * i), 64, 7);
                     }
@@ -1122,7 +1122,7 @@ impl Dec {
                     }
                     self.prof_stage(ProfileStage::Sbr);
                     let acc = if ch == 0 { acc0 } else { acc1 };
-                    unsafe { qmf_synthesis_rows(&mut st.ch[ch], r.as_ptr(), acc, tmp) };
+                    unsafe { qmf_synthesis_rows(&mut st.ch[ch], &self.tables, r.as_ptr(), acc, tmp) };
                     self.prof_stage(ProfileStage::QmfSynthesis);
                 }
                 for i in 0..4 {

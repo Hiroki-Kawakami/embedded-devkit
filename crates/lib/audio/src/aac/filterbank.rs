@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use super::kernels::{dct4_128, dct4_1024, mul15};
+use super::kernels::{Tables, dct4_128, dct4_1024, mul15};
 use super::tables::*;
 use super::{Chan, EIGHT_SHORT, FRAME_LEN, LONG_START, LONG_STOP};
 
@@ -49,14 +49,14 @@ unsafe fn eight_short(c: &mut Chan, scratch: *mut i32, time: *mut i32, prev_win:
     }
 }
 
-/// `scratch` holds 3 * FRAME_LEN words; `time` receives FRAME_LEN words and may
-/// be `scratch + FRAME_LEN`.
-pub(super) unsafe fn filterbank(c: &mut Chan, scratch: *mut i32, time: *mut i32) {
+/// `scratch` holds 3 * FRAME_LEN words on a 16-byte boundary; `time` receives
+/// FRAME_LEN words and may be `scratch + FRAME_LEN`.
+pub(super) unsafe fn filterbank(c: &mut Chan, tables: &Tables, scratch: *mut i32, time: *mut i32) {
     let shape = c.ics.window_shape;
     let sequence = c.ics.window_sequence;
-    let long_win = if shape { &AAC_WIN_KBD_LONG } else { &AAC_WIN_SINE_LONG };
+    let long_win = tables.long_window(shape);
     let short_win = if shape { &AAC_WIN_KBD_SHORT } else { &AAC_WIN_SINE_SHORT };
-    let prev_long = if c.prev_shape { &AAC_WIN_KBD_LONG } else { &AAC_WIN_SINE_LONG };
+    let prev_long = tables.long_window(c.prev_shape);
     let prev_short = if c.prev_shape { &AAC_WIN_KBD_SHORT } else { &AAC_WIN_SINE_SHORT };
     c.prev_shape = shape;
 
@@ -68,7 +68,7 @@ pub(super) unsafe fn filterbank(c: &mut Chan, scratch: *mut i32, time: *mut i32)
     let z = c.spec.as_mut_ptr();
     let overlap = c.overlap.as_mut_ptr();
     unsafe {
-        dct4_1024(z, scratch);
+        dct4_1024(z, scratch, tables);
         let z = z.cast_const();
         if sequence != LONG_STOP {
             for h in 0..256 {

@@ -58,6 +58,25 @@ macro_rules! pie_instructions {
 .macro esp.vldbc.8.ip q, x, offset
     PIE_Q_X_OFFSET 0x0600203b, \q, \x, \offset
 .endm
+.macro esp.vldbc.32.ip q, x, offset
+    .4byte 0x0e00203b | PIE_\q << 10 | PIE_\x << 15 | ((\offset) >> 2 & 1) << 9 | ((\offset) >> 3 & 15) << 20 | ((\offset) >> 7 & 7) << 29
+.endm
+
+.macro PIE_Q_X_OFFSET_64 base, q, x, n
+    .4byte \base | PIE_\q << 10 | PIE_\x << 15 | ((\n) & 1) << 9 | ((\n) >> 1 & 15) << 20 | ((\n) >> 5 & 7) << 27
+.endm
+.macro esp.vld.l.64.ip q, x, offset
+    PIE_Q_X_OFFSET_64 0x0400203b, \q, \x, (\offset) >> 3
+.endm
+.macro esp.vld.h.64.ip q, x, offset
+    PIE_Q_X_OFFSET_64 0x4400203b, \q, \x, (\offset) >> 3
+.endm
+.macro esp.vst.l.64.ip q, x, offset
+    PIE_Q_X_OFFSET_64 0x8400203b, \q, \x, (\offset) >> 3
+.endm
+.macro esp.vst.h.64.ip q, x, offset
+    PIE_Q_X_OFFSET_64 0xc400203b, \q, \x, (\offset) >> 3
+.endm
 
 .macro PIE_QACC_OFFSET base, x, n
     .4byte \base | PIE_\x << 15 | ((\n) & 15) << 9 | ((\n) >> 4 & 15) << 20
@@ -118,8 +137,58 @@ macro_rules! pie_instructions {
 .macro esp.vadd.s16 d, a, b
     .4byte 0x0284065f | PIE_\d << 20 | PIE_\b << 26 | PIE_\a << 29
 .endm
+.macro esp.vadd.s32 d, a, b
+    .4byte 0x0284055f | PIE_\d << 20 | PIE_\b << 26 | PIE_\a << 29
+.endm
+.macro esp.vsub.s32 d, a, b
+    .4byte 0x028405df | PIE_\d << 20 | PIE_\b << 26 | PIE_\a << 29
+.endm
+.macro esp.vmul.s32.s16xs16 l, h, a, b
+    .4byte 0x0287045f | PIE_\l << 7 | PIE_\h << 20 | PIE_\b << 26 | PIE_\a << 29
+.endm
 .macro esp.vsld.16 d, a, b
     .4byte 0x0020005f | PIE_\d << 10 | PIE_\a << 26 | (PIE_\b & 3) << 24 | (PIE_\b >> 2) << 19
+.endm
+.macro esp.vsr.s32 d, a
+    .4byte 0x8004035b | PIE_\d << 10 | PIE_\a << 26
+.endm
+.macro esp.vsl.32 d, a
+    .4byte 0x8004005b | PIE_\d << 10 | PIE_\a << 26
+.endm
+.macro esp.vsat.s32 d, a, min, max
+    .4byte 0x1800543b | PIE_\d << 7 | PIE_\a << 29 | PIE_\min << 15 | PIE_\max << 20
+.endm
+.macro esp.zero.q d
+    .4byte 0x0040005b | PIE_\d << 7
+.endm
+
+.macro PIE_Q_Q base, a, b
+    .4byte \base | PIE_\b << 26 | PIE_\a << 29
+.endm
+.macro esp.vzip.16 a, b
+    PIE_Q_Q 0x0282005f, \a, \b
+.endm
+.macro esp.vzip.32 a, b
+    PIE_Q_Q 0x0280805f, \a, \b
+.endm
+.macro esp.vunzip.16 a, b
+    PIE_Q_Q 0x0286005f, \a, \b
+.endm
+.macro esp.vunzip.32 a, b
+    PIE_Q_Q 0x0284805f, \a, \b
+.endm
+
+.macro esp.zero.xacc
+    .4byte 0x0000005b
+.endm
+.macro esp.vmulas.s16.xacc a, b
+    PIE_Q_Q 0x02c3005f, \a, \b
+.endm
+.macro esp.vmulas.s16.xacc.ld.ip d, x, offset, a, b
+    .4byte 0x00c060bb | PIE_\d << 10 | PIE_\x << 15 | ((\offset) >> 4 & 1) << 9 | ((\offset) >> 5 & 7) << 19 | PIE_\b << 26 | PIE_\a << 29
+.endm
+.macro esp.srs.s.xacc d, x
+    .4byte 0x94f0005f | PIE_\d << 7 | PIE_\x << 15
 .endm
 
 .macro esp.zero.qacc

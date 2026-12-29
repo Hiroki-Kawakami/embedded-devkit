@@ -172,6 +172,10 @@ core::arch::global_asm!(soc::pie_instructions!(), include_str!("loops.S"));
 CFG and SAR keep what the thread last set, so code that depends on them, or on
 memory that is not aligned, sets them first.
 
+On revision 1, a scalar load right after a vector store can still see the old
+contents; a `fence` between them prevents that. `esp.vadd.s32` and `esp.vsub.s32`
+saturate.
+
 ## Core supply
 
 The cores start on a regulator in the chip, which is too weak for both of them

@@ -90,7 +90,8 @@ decoding stack stays under 2 KB.
 
 ## Kernels
 
-`src/mp3/kernels.rs`:
+`src/mp3/kernels/scalar.rs` has them for every chip, and
+`src/mp3/kernels/esp32p4.S` for PIE of the ESP32-P4, with the same results:
 
 | kernel | use |
 |---|---|
