@@ -11,14 +11,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 
-use devkit::device::serial::Serial;
 use devkit::executor;
 use devkit::hal;
 use devkit::sync::Signal;
 use devkit::time::Duration;
 pub use soc_rp2040::usb::Usb;
 use soc_rp2040::{flash, reboot};
-use usb_device::cdc::{Buffers, Cdc};
+use usb_device::cdc::{self, Buffers};
 use usb_device::{ConfigBuilder, Device, DeviceInfo, Function, Setup, Task};
 
 /// Those of pico-sdk's USB serial port, which picotool looks for.
@@ -53,11 +52,10 @@ pub fn device() -> hal::Result<Device<Usb>> {
 
 /// Adds the console's CDC ACM and the reset interface to `device`, and uses the
 /// CDC ACM as the console from now on, once the device runs. Panics if there is
-/// a console already, or no memory for its buffers.
+/// no memory for its buffers.
 pub fn add_console(device: &mut Device<Usb>) -> hal::Result<()> {
-    let cdc = device.add(Cdc::new(BUFFERS).expect("no memory for the console's buffers"))?;
+    cdc::add_console(device, BUFFERS)?;
     device.add(ResetInterface::new())?;
-    devkit::console::start(Serial::register(cdc.serial_port()));
     Ok(())
 }
 

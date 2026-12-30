@@ -70,6 +70,8 @@ kept, as `line_coding`, `dtr` and `rts`, and not acted on.
   Without an `rx` buffer, nothing is received.
 
 `serial_port` makes it a serial device driver, for `devkit::device::serial`.
+`cdc::add_console` adds one to a device and makes it
+[the console](../../../docs/console.md), in place of the one there is.
 
 MS OS 2.0 descriptors, and functions for HID, audio and vendor interfaces, are
 not here yet.

@@ -21,8 +21,11 @@ mod receive;
 #[doc(hidden)]
 pub mod record;
 
+use alloc::boxed::Box;
+use core::ptr::null_mut;
+use core::sync::atomic::{AtomicPtr, Ordering};
+
 use crate::device::serial::Serial;
-use crate::sync::OnceLock;
 
 #[cfg(devkit_console_format = "packet")]
 pub use crate::__commands as commands;
@@ -36,7 +39,12 @@ pub use input::{read, read_line};
 pub use output::print;
 pub use output::{Output, set_output, write_text};
 
-static SERIAL: OnceLock<Serial> = OnceLock::new();
+/// Leaked, so that it can be read without a lock, also on a panic.
+static SERIAL: AtomicPtr<Serial> = AtomicPtr::new(null_mut());
+
+fn serial() -> Option<&'static Serial> {
+    unsafe { SERIAL.load(Ordering::Acquire).as_ref() }
+}
 
 /// For boards, as an application starts and before there are devices.
 pub fn start_early(output: Output) {
@@ -48,12 +56,11 @@ pub fn start_early(output: Output) {
     }
 }
 
-/// For boards: uses `serial` for good. Panics if there is a console already.
+/// For boards, and whatever else offers a port: uses `serial` from now on, in
+/// place of the one before. A few bytes are kept for good at each call.
 pub fn start(serial: Serial) {
-    if SERIAL.set(serial.clone()).is_err() {
-        panic!("the console was set up twice");
-    }
-    set_output(|bytes| SERIAL.get().is_some_and(|serial| serial.write(bytes)));
+    SERIAL.store(Box::leak(Box::new(serial.clone())), Ordering::Release);
+    set_output(|bytes| self::serial().is_some_and(|serial| serial.write(bytes)));
     #[cfg(devkit_console_format = "packet")]
     {
         output::allow_records();
@@ -64,7 +71,7 @@ pub fn start(serial: Serial) {
 /// Bytes for the standard output, from anywhere. False if some of them were
 /// dropped.
 pub fn write(bytes: &[u8]) -> bool {
-    let Some(serial) = SERIAL.get() else { return false };
+    let Some(serial) = self::serial() else { return false };
     #[cfg(devkit_console_format = "packet")]
     return bytes.chunks(protocol::MAX_CONTENT).all(|chunk| {
         let mut frame = protocol::Frame::new(protocol::STDIO);

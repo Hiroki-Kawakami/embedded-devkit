@@ -20,5 +20,6 @@ fun devkit => devkit.board {
   config = {
     soc.psram_type = "ap-hex",
     board.console = "usb",
+    board.usb_pins = "gpio24_25",
   },
 }

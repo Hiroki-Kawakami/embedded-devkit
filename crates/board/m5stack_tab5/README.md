@@ -4,11 +4,18 @@ M5Stack Tab5, with an [ESP32-P4](../../soc/esp32p4/README.md) of revision 1.x,
 16 MB of flash, 32 MB of PSRAM in the SoC's package and a 40 MHz crystal. Its
 USB-C port is the SoC's USB Serial/JTAG controller. It extends
 [`generic_esp32p4`](../generic_esp32p4/README.md), with the size of the flash,
-`psram_type` set to `ap-hex` for the PSRAM, and `console` set to `usb`.
+`psram_type` set to `ap-hex` for the PSRAM, `console` set to `usb`, and
+`usb_pins` set to `gpio24_25`.
 
 ## Console
 
 That of [`generic_esp32p4`](../generic_esp32p4/README.md#console).
+
+## USB device
+
+`usb::device()`, that of
+[`generic_esp32p4`](../generic_esp32p4/README.md#usb-device), is on the USB-C
+port, which the USB Serial/JTAG controller loses while the device is connected.
 
 ## Pins
 

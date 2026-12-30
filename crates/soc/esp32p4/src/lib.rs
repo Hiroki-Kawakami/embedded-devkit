@@ -42,12 +42,23 @@ mod supply;
 mod sync;
 mod time;
 pub mod uart;
+pub mod usb;
 pub mod usb_serial_jtag;
 pub mod wdt;
 
-/// Called first by the bootloader: the L2 cache, time, the supply of the cores,
-/// and the clocks, also of the flash.
+/// The MAC address of the chip, from its eFuses.
+pub fn mac_address() -> [u8; 6] {
+    let low = regs::EFUSE.rd_mac_sys_0().read().mac_0();
+    let high = regs::EFUSE.rd_mac_sys_1().read().mac_1();
+    let [_, _, a, b, c, d, e, f] = (u64::from(high) << 32 | u64::from(low)).to_be_bytes();
+    [a, b, c, d, e, f]
+}
+
+/// Called first by the bootloader: the USB PHYs, the L2 cache, time, the supply
+/// of the cores, and the clocks, also of the flash.
 pub fn init_bootloader() {
+    // A USB device before the reset may still have the console's PHY.
+    usb::restore_phys();
     // The bootloader runs from SRAM below what this frees, and has not used the
     // flash yet.
     unsafe { flash::shrink_l2_cache() };

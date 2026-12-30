@@ -15,6 +15,7 @@ crystal, and nothing else, with the defaults of ESP-IDF. Boards with an ESP32-P4
 | setting | values | default | |
 |---|---|---|---|
 | `board.console` | `usb`, `uart0` | `uart0` | where logs and panics go; cfg `generic_esp32p4_console` |
+| `board.usb_pins` | `gpio24_25`, `gpio26_27` | `gpio26_27` | where the connector of [the USB device](#usb-device) is; cfg `generic_esp32p4_usb_pins` |
 
 ## Console
 
@@ -36,3 +37,23 @@ then the report.
 
 Once the devices start, the console keeps the port. Applications get `InUse` for
 its interrupt, and with `uart0` for `Uart0`, GPIO37 and GPIO38.
+
+## USB device
+
+For an application's own functions, on the full-speed
+[USB OTG controller](../../soc/esp32p4/README.md#usb-otg):
+
+```rust
+let mut device = board::usb::device()?;
+usb_device::cdc::add_console(&mut device, Buffers { tx: 4096, rx: 256 })?;
+device.add(MyFunction::new())?;
+let running = device.start()?;
+```
+
+`usb::device()` is a [`usb_device`](../../lib/usb_device/README.md) device with
+Espressif's vendor ID (`303a:4001`), the strings "Espressif" and "ESP32-P4", and
+the MAC address as the serial number. `usb_device::cdc::add_console` is for
+logs: without it, and with `console = "usb"` on a connector that the device
+takes, nothing reaches the host while the device runs. With it, the CDC ACM is
+the console from then on, also after `stop`; a panic is not reported there.
+`devkit` does not find that port by itself: name it with `--console-port`.

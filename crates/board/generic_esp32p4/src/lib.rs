@@ -8,7 +8,10 @@
 
 #![no_std]
 
+extern crate alloc;
+
 mod console;
+pub mod usb;
 
 /// Called by the bootloader after the soc's `init_bootloader`.
 pub fn init_bootloader() {

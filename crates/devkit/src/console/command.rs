@@ -61,7 +61,8 @@ impl Command {
 
 static COMMANDS: Mutex<Vec<&'static [Command]>> = Mutex::new(Vec::new());
 static ADDED: Signal<()> = Signal::new();
-static REQUEST: Signal<(u8, Bytes)> = Signal::new();
+/// With the port that it came from, which the answer goes to.
+static REQUEST: Signal<(u8, Bytes, Serial)> = Signal::new();
 
 const BUILT_IN: &[Command] = super::commands![help];
 
@@ -108,14 +109,14 @@ fn names(commands: &[&Command]) -> String {
     commands.iter().map(|command| command.name).collect::<Vec<_>>().join(", ")
 }
 
-pub(super) fn request(number: u8, call: Bytes) {
-    REQUEST.signal((number, call));
+pub(super) fn request(number: u8, call: Bytes, serial: Serial) {
+    REQUEST.signal((number, call, serial));
 }
 
-pub(super) async fn run(serial: Serial) {
+pub(super) async fn run() {
     let mut next = None;
     loop {
-        let (number, call) = match next.take() {
+        let (number, call, serial) = match next.take() {
             Some(request) => request,
             None => REQUEST.wait_async().await,
         };

@@ -14,7 +14,7 @@ mod screen;
 
 use alloc::sync::Arc;
 
-pub use board_generic_esp32p4::{init_bootloader, init_early};
+pub use board_generic_esp32p4::{init_bootloader, init_early, usb};
 use devkit::device::block::BlockDevice;
 use devkit::device::netif::Netif;
 use devkit::device::sensor::Sensor;

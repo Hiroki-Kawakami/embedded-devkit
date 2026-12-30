@@ -183,7 +183,8 @@ return itself as a `WriteAtOnce`, a `WriteAfterStop` or a `Read`, or `None` by
 default.
 
 Boards register the port of their console as a serial device, and give it to
-`devkit::console::start`.
+`devkit::console::start`. Calling it again moves the console to another port:
+what is sent and received goes over that one from then on.
 
 ## Display
 

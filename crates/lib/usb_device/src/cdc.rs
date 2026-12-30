@@ -16,9 +16,9 @@ use devkit::device::serial;
 use devkit::executor::join;
 use devkit::sync::{Signal, Spinlock};
 use devkit::time::Duration;
-use devkit::RingBuffer;
+use devkit::{RingBuffer, console, hal};
 
-use crate::{ConfigBuilder, DeviceController, Endpoint, EndpointType, Function, Setup, Speed, Task};
+use crate::{ConfigBuilder, Device, DeviceController, Endpoint, EndpointType, Function, Setup, Speed, Task};
 
 /// How long a full buffer is waited for before output is dropped.
 const TIMEOUT: Duration = Duration::from_millis(50);
@@ -306,6 +306,16 @@ impl<C: DeviceController> Function<C> for Cdc<C> {
             _ => None,
         }
     }
+}
+
+/// Adds a CDC ACM to `device`, and makes it the console from now on, in place
+/// of the one there is: what is logged before the host configures the device is
+/// dropped. Panics if there is no memory for its buffers. The console reads
+/// what the host sends, so do not read the returned one.
+pub fn add_console<C: DeviceController>(device: &mut Device<C>, buffers: Buffers) -> hal::Result<Arc<Cdc<C>>> {
+    let cdc = device.add(Cdc::new(buffers).expect("no memory for the console's buffers"))?;
+    console::start(serial::Serial::register(cdc.serial_port()));
+    Ok(cdc)
 }
 
 /// A `Cdc` as a serial device driver: `write` is `Cdc::write`.

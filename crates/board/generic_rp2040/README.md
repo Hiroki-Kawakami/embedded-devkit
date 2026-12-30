@@ -64,10 +64,9 @@ the flash as the serial number, by which picotool finds the board in BOOTSEL
 mode too.
 `usb::add_console(&mut device)` adds a CDC ACM function with a buffer of 1 KB
 to the host and one of 256 bytes from it, and `usb::ResetInterface`, and the CDC
-ACM is the console from then on.
+ACM is the console from then on, in place of the one there is.
 With `console = "usb"`, `init` does just that and starts the device; with
-`none`, an application does, with functions of its own, in `main`. Calling it
-with another console panics.
+`none`, an application does, with functions of its own, in `main`.
 
 The console's output is dropped while the host has not configured the device,
 and after waiting 50 ms for room while the host does not read, as when no

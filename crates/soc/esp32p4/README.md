@@ -26,6 +26,7 @@ addresses, clocks, pins and interrupts.
 | I2S | partly | see [I2S](#i2s); I2S0 as a master that sends on one line, mono or stereo |
 | UART | partly | see [UART](#uart); UART0 and UART1, no DMA, flow control or other formats than 8N1 |
 | USB Serial/JTAG | partly | transmitting on its serial port, for consoles |
+| USB OTG | partly | see [USB OTG](#usb-otg); the full-speed controller as a device |
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
 | TCM | yes | for [code](#code-placement) |
 | PSRAM | yes | see [PSRAM](#psram); in the heap, at 20 or 200 MHz |
@@ -123,7 +124,8 @@ of the boot ROM's format: a header for chip 18, revisions 0.0 to 1.99 and DIO at
 40 MHz, the segments, a checksum and a SHA-256 hash. The
 [bootloader](../esp/boot/README.md)
 
-1. stops the watchdogs that the boot ROM started, and makes the super watchdog,
+1. gives the USB PHYs back to [the USB Serial/JTAG controller](#usb-otg), and
+   stops the watchdogs that the boot ROM started, and makes the super watchdog,
    which cannot be stopped, feed itself,
 2. makes the L2 cache 128 KB,
 3. starts the SYSTIMER, moves the cores to [their supply](#core-supply), and
@@ -325,6 +327,28 @@ console of the Tab5 on its M5-Bus.
 ## USB Serial/JTAG
 
 As on [the ESP32-C6](../esp32c6/README.md#usb-serialjtag), at `0x500d2000`.
+
+## USB OTG
+
+`usb::Usb` is the full-speed controller, at `0x50040000`, as a
+`hal::usb::DeviceController`: [`driver_synopsys`](../../driver/ip/synopsys/README.md#dwc2)
+in buffer DMA mode, with 4 KB of internal memory, its endpoints 1 to 6 and four
+TX FIFOs for IN endpoints besides EP0. Isochronous endpoints are not supported,
+nor is the high-speed controller.
+
+The chip has two full-speed PHYs, on GPIO24 and GPIO25 and on GPIO26 and GPIO27.
+From reset, the USB Serial/JTAG controller has the first one. `Usb::new` takes
+the `Pins` of the device. With GPIO24 and GPIO25, `connect` moves the USB
+Serial/JTAG controller to the other PHY, so that until `disconnect` or the drop
+the host does not see it: its console, `devkit flash` and the debugger are gone.
+`connect` and `disconnect` leave the pads without a device for 100 ms, or the
+host would not notice the change.
+
+The setting of the PHYs, `LP_SYS.usb_ctrl`, stays through resets of the chip,
+also by a watchdog. The bootloader therefore restores it, and after a reset
+the port is back until the application connects again. An application that
+hangs right after connecting, or that hangs with the device connected, cannot be
+written over USB: hold the reset button to enter the download mode.
 
 ## Flash
 

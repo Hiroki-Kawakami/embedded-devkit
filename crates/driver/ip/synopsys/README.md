@@ -11,6 +11,7 @@ and interrupts, and owns them; see [the shared IPs](../../../../docs/architectur
 | `dw_axi_dmac` | the AXI DMA controller: one block from memory to a peripheral |
 | `dw_mipi_dsi` | the MIPI DSI host and its PHY: commands and video |
 | `dw_mshc` | the mobile storage host: SD commands and their data by its internal DMA |
+| `dwc2` | the USB 2.0 OTG controller (DWC_otg): `device` is a full-speed device, by its internal DMA |
 
 ## Layout
 
@@ -70,6 +71,20 @@ SDIO interrupt, which may have come meanwhile.
 `wait_card_interrupt` waits for the edge of an SDIO interrupt after
 `clear_card_interrupt`; a card that already holds DAT1 low makes no edge, which
 the SoC checks on the pin.
+
+## DWC2
+
+`dwc2` has what the modes of the controller share, and `dwc2::device` the device.
+There is no host.
+
+`device::Controller` has the registers, the state of the endpoints and the
+signals that its handler, `handler`, wakes. The SoC resets and clocks it, and
+gives `init` memory that the DMA reaches and the CPU accesses without its caches.
+Data is copied through that memory, so the buffers of the callers can be
+anywhere. The FIFO memory and the DMA memory are divided as endpoints open, anew
+after each bus reset; `open` fails with `Unsupported` when either runs out, and
+for isochronous endpoints. VBUS is taken to be there: without the host, the bus
+is only suspended.
 
 ## MIPI DSI
 
