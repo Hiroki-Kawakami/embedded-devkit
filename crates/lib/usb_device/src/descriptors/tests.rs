@@ -6,7 +6,7 @@
 use std::boxed::Box;
 use std::future::pending;
 use std::string::String;
-use std::sync::{Arc, Once};
+use std::sync::Once;
 use std::vec;
 use std::vec::Vec;
 
@@ -14,7 +14,7 @@ use super::*;
 use crate::cdc::{Buffers, Cdc};
 use crate::Setup;
 use devkit::hal::Result;
-use devkit::hal::usb::Event;
+use devkit::hal::usb::{DeviceController, Event};
 use devkit::heap::{Caps, HeapRegion, add_region};
 
 struct Fake<const HIGH: bool>;
@@ -55,8 +55,8 @@ impl<const HIGH: bool> DeviceController for Fake<HIGH> {
 /// One vendor interface with a bulk IN endpoint.
 struct Vendor;
 
-impl<C: DeviceController> Function<C> for Vendor {
-    fn describe(&mut self, config: &mut ConfigBuilder<'_, C>) {
+impl Function for Vendor {
+    fn describe(&mut self, config: &mut ConfigBuilder<'_>) {
         config.interface(0xff, 0x00, 0x01, "Reset");
         config.endpoint(EndpointType::Bulk, true, 64, 0);
     }
@@ -73,7 +73,7 @@ fn info() -> DeviceInfo {
     }
 }
 
-fn cdc<C: DeviceController>() -> Cdc<C> {
+fn cdc() -> Cdc {
     static HEAP: Once = Once::new();
     HEAP.call_once(|| {
         let memory = Box::leak(vec![0u64; 4096].into_boxed_slice());
@@ -90,7 +90,7 @@ fn cdc<C: DeviceController>() -> Cdc<C> {
 
 #[test]
 fn single_interface_without_association() {
-    let controller = Arc::new(Fake::<false>);
+    let controller = Controller::new(Fake::<false>);
     let mut descriptors = Descriptors::new(info());
     assert!(descriptors.describe(&mut Vendor, 0, &controller));
 
@@ -111,9 +111,9 @@ fn single_interface_without_association() {
 
 #[test]
 fn cdc_after_another_function_gets_an_association() {
-    let controller = Arc::new(Fake::<false>);
+    let controller = Controller::new(Fake::<false>);
     let mut descriptors = Descriptors::new(info());
-    assert!(descriptors.describe(&mut cdc::<Fake<false>>(), 0, &controller));
+    assert!(descriptors.describe(&mut cdc(), 0, &controller));
     assert!(descriptors.describe(&mut Vendor, 1, &controller));
 
     let config = descriptors.config(Speed::Full, DESC_CONFIG);
@@ -130,9 +130,9 @@ fn cdc_after_another_function_gets_an_association() {
 
 #[test]
 fn high_speed_controllers_have_both_configurations() {
-    let controller = Arc::new(Fake::<true>);
+    let controller = Controller::new(Fake::<true>);
     let mut descriptors = Descriptors::new(info());
-    assert!(descriptors.describe(&mut cdc::<Fake<true>>(), 0, &controller));
+    assert!(descriptors.describe(&mut cdc(), 0, &controller));
 
     let bulk = |speed: Speed| {
         descriptors.configs[speed as usize].endpoints.iter().find(|e| e.address == 0x82).unwrap().max_packet
@@ -145,7 +145,7 @@ fn high_speed_controllers_have_both_configurations() {
 
 #[test]
 fn strings_are_utf16_and_shared() {
-    let controller = Arc::new(Fake::<false>);
+    let controller = Controller::new(Fake::<false>);
     let mut info = info();
     info.serial = String::from("é😀");
     let mut descriptors = Descriptors::new(info);
@@ -163,12 +163,12 @@ fn strings_are_utf16_and_shared() {
 #[test]
 fn endpoints_without_an_interface_are_refused() {
     struct Broken;
-    impl<C: DeviceController> Function<C> for Broken {
-        fn describe(&mut self, config: &mut ConfigBuilder<'_, C>) {
+    impl Function for Broken {
+        fn describe(&mut self, config: &mut ConfigBuilder<'_>) {
             config.endpoint(EndpointType::Bulk, true, 64, 0);
         }
     }
-    let controller = Arc::new(Fake::<false>);
+    let controller = Controller::new(Fake::<false>);
     let mut descriptors = Descriptors::new(info());
     assert!(!descriptors.describe(&mut Broken, 0, &controller));
 }

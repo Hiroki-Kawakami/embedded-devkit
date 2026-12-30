@@ -129,7 +129,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 | [`devkit_ui`](crates/lib/ui/README.md) | user interfaces from components, with layout, touch, themes and transitions |
 | [`devkit_harness`](crates/lib/harness/README.md) | commands of the console that touch the screen and reset the board, for scripts |
 | [`unicode`](crates/lib/unicode/README.md) | properties of Unicode characters |
-| [`usb_device`](crates/lib/usb_device/README.md) | a USB device stack on the controllers of the HAL, with CDC ACM |
+| [`usb_device`](crates/lib/usb_device/README.md) | a USB device stack on the USB ports of a board, with CDC ACM |
 | [`arch_armv6m`](crates/arch/armv6m/README.md) | ARMv6-M: startup, interrupts, thread switching, atomics |
 | [`arch_armv8m`](crates/arch/armv8m/README.md) | ARMv8-M Mainline with the FPU: startup, interrupts, thread switching, stack limits |
 | [`arch_riscv`](crates/arch/riscv/README.md) | RISC-V: startup, traps, thread switching, for the crates of each ISA |

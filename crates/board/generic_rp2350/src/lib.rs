@@ -24,7 +24,9 @@ pub fn init_early() {
 }
 
 /// Awaited by `devkit::entry!` once the device thread runs, before the
-/// application's `main`: moves the console to a serial device.
+/// application's `main`: registers the USB port, and moves the console to a
+/// serial device, which may be on it.
 pub async fn init() {
+    usb::register();
     console::start();
 }

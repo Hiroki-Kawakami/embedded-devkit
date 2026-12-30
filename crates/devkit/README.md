@@ -379,7 +379,8 @@ board makes the concrete types and hands them to the drivers.
   stage, or a stall; a SETUP or a reset that comes first ends the transfer with
   `Closed`. Other endpoints are opened by address, and `write` and `read` move
   whole transfers of packets, one at a time per endpoint, from any task. They
-  end with `Closed` while the endpoint is not open, such as after a reset. The
+  end with `Closed` while the endpoint is not open, such as after a reset.
+  Applications take one from a [USB port](docs/device.md#usb-ports), and the
   stack on top is [`usb_device`](../lib/usb_device/README.md).
 - **SD buses.** An `sdmmc::Host` runs a `Command` on one of its slots, with
   the slot's `Config`: its width and frequency, which it sets up for each

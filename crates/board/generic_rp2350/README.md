@@ -10,8 +10,8 @@ it and use its crate.
 |---|---|
 | `init_bootloader` | for the bootloader: starts the console |
 | `init_early` | for `entry!`, before the SoC: logs to the bootloader's console |
-| `init` | for `entry!`, once the [device](../../devkit/docs/device.md) thread runs: moves the console to a serial device |
-| `usb` | the USB device, and the console on it ([USB](#usb)) |
+| `init` | for `entry!`, once the [device](../../devkit/docs/device.md) thread runs: registers the USB port, and moves the console to a serial device |
+| `usb` | the console on the USB port ([USB](#usb)) |
 
 ## Settings
 

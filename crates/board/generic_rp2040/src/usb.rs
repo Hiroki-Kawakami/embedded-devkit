@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * The USB device, and the console on it: CDC ACM, and the reset interface that
+ * The USB port, and the console on it: CDC ACM, and the reset interface that
  * picotool reboots the chip into BOOTSEL mode with.
  */
 
@@ -11,14 +11,16 @@ use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 
+use devkit::device::usb::{Controller, DeviceInfo, DevicePort, DeviceRole, Driver, Info, UsbPort};
 use devkit::executor;
 use devkit::hal;
+use devkit::hal::usb::Speed;
 use devkit::sync::Signal;
 use devkit::time::Duration;
-pub use soc_rp2040::usb::Usb;
+use soc_rp2040::usb::Usb;
 use soc_rp2040::{flash, reboot};
 use usb_device::cdc::{self, Buffers};
-use usb_device::{ConfigBuilder, Device, DeviceInfo, Function, Setup, Task};
+use usb_device::{ConfigBuilder, Device, Function, Setup, Task};
 
 /// Those of pico-sdk's USB serial port, which picotool looks for.
 const VENDOR_ID: u16 = 0x2e8a;
@@ -34,26 +36,36 @@ const REQ_TYPE_MASK: u8 = 0x60;
 /// Long enough for the status stage of the request to go out first.
 const REBOOT_DELAY: Duration = Duration::from_millis(10);
 
-/// A device on the USB controller, with pico-sdk's vendor and product IDs, and
-/// the serial number that picotool finds the board by, also in BOOTSEL mode. The
-/// clocks must be set up.
-pub fn device() -> hal::Result<Device<Usb>> {
-    let info = DeviceInfo {
-        vendor_id: VENDOR_ID,
-        product_id: PRODUCT_ID,
-        bcd_device: 0x0100,
-        manufacturer: String::from("Raspberry Pi"),
-        product: String::from("RP2040"),
-        serial: format!("{:016X}", flash::unique_id()),
-        ..DeviceInfo::default()
-    };
-    Ok(Device::new(Usb::new()?, info))
+struct Port;
+
+impl Driver for Port {
+    fn info(&self) -> &Info {
+        &Info { device: Some(DeviceRole { speed: Speed::Full }) }
+    }
+
+    fn device(&self) -> hal::Result<DevicePort> {
+        let info = DeviceInfo {
+            vendor_id: VENDOR_ID,
+            product_id: PRODUCT_ID,
+            bcd_device: 0x0100,
+            manufacturer: String::from("Raspberry Pi"),
+            product: String::from("RP2040"),
+            // picotool finds the board by it, as it is that of BOOTSEL mode, too.
+            serial: format!("{:016X}", flash::unique_id()),
+            ..DeviceInfo::default()
+        };
+        Ok(DevicePort { controller: Controller::new(Usb::new()?), info })
+    }
+}
+
+pub(crate) fn register() {
+    UsbPort::register(Port);
 }
 
 /// Adds the console's CDC ACM and the reset interface to `device`, and uses the
 /// CDC ACM as the console from now on, once the device runs. Panics if there is
 /// no memory for its buffers.
-pub fn add_console(device: &mut Device<Usb>) -> hal::Result<()> {
+pub fn add_console(device: &mut Device) -> hal::Result<()> {
     cdc::add_console(device, BUFFERS)?;
     device.add(ResetInterface::new())?;
     Ok(())
@@ -83,8 +95,8 @@ impl Default for ResetInterface {
     }
 }
 
-impl Function<Usb> for ResetInterface {
-    fn describe(&mut self, config: &mut ConfigBuilder<'_, Usb>) {
+impl Function for ResetInterface {
+    fn describe(&mut self, config: &mut ConfigBuilder<'_>) {
         config.interface(CLASS_VENDOR, RESET_SUBCLASS, RESET_PROTOCOL, "Reset");
     }
 

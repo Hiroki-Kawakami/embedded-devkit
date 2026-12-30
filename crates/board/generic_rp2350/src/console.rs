@@ -5,8 +5,12 @@
 
 #[cfg(generic_rp2350_console = "uart0")]
 use devkit::device::serial::Serial;
+#[cfg(generic_rp2350_console = "usb")]
+use devkit::device::usb::UsbPort;
 #[cfg(generic_rp2350_console = "uart0")]
 use soc_rp2350::uart::{BufferConfig, Config, SerialPort, Uart, UartId};
+#[cfg(generic_rp2350_console = "usb")]
+use usb_device::Device;
 
 #[cfg(generic_rp2350_console = "uart0")]
 const UART: UartId = UartId::Uart0;
@@ -47,7 +51,8 @@ pub(crate) fn start() {
     }
     #[cfg(generic_rp2350_console = "usb")]
     {
-        let mut device = crate::usb::device().expect("the console's USB controller is in use");
+        let port = UsbPort::first().unwrap().device().expect("the console's USB port cannot be used");
+        let mut device = Device::new(port);
         crate::usb::add_console(&mut device).unwrap();
         // It runs for good.
         let _ = device.start().unwrap();

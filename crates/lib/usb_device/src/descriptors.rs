@@ -4,10 +4,11 @@
  */
 
 use alloc::string::String;
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::{DeviceController, DeviceInfo, Endpoint, EndpointType, Function, Speed};
+use devkit::device::usb::Controller;
+
+use crate::{DeviceInfo, Endpoint, EndpointType, Function, Speed};
 
 pub(crate) const DESC_DEVICE: u8 = 0x01;
 pub(crate) const DESC_CONFIG: u8 = 0x02;
@@ -60,14 +61,14 @@ pub(crate) struct SpeedConfig {
 /// What a function declares in `describe`. Interfaces, endpoints and strings
 /// are numbered here, and lengths and counts filled in. A function with more
 /// than one interface gets an interface association in front.
-pub struct ConfigBuilder<'a, C> {
+pub struct ConfigBuilder<'a> {
     speed: Speed,
     config: &'a mut SpeedConfig,
     strings: &'a mut Vec<String>,
-    controller: &'a Arc<C>,
+    controller: &'a Controller,
 }
 
-impl<C: DeviceController> ConfigBuilder<'_, C> {
+impl ConfigBuilder<'_> {
     pub fn speed(&self) -> Speed {
         self.speed
     }
@@ -93,7 +94,7 @@ impl<C: DeviceController> ConfigBuilder<'_, C> {
     }
 
     /// An endpoint of the alternate declared last, with the next free number.
-    pub fn endpoint(&mut self, kind: EndpointType, input: bool, max_packet: u16, interval: u8) -> Endpoint<C> {
+    pub fn endpoint(&mut self, kind: EndpointType, input: bool, max_packet: u16, interval: u8) -> Endpoint {
         let config = &mut *self.config;
         let next = if input { &mut config.next_in } else { &mut config.next_out };
         if config.interfaces == 0 || *next > MAX_ENDPOINT_NUMBER {
@@ -177,8 +178,8 @@ pub(crate) struct Descriptors {
     pub has_association: bool,
 }
 
-pub(crate) fn speeds<C: DeviceController>() -> &'static [Speed] {
-    match C::SPEED {
+fn speeds(fastest: Speed) -> &'static [Speed] {
+    match fastest {
         Speed::Full => &[Speed::Full],
         Speed::High => &[Speed::Full, Speed::High],
     }
@@ -196,14 +197,9 @@ impl Descriptors {
 
     /// Has `function`, the one of index `owner`, declare itself at each speed.
     /// `false` if it declared something wrong.
-    pub fn describe<C: DeviceController>(
-        &mut self,
-        function: &mut dyn Function<C>,
-        owner: usize,
-        controller: &Arc<C>,
-    ) -> bool {
+    pub fn describe(&mut self, function: &mut dyn Function, owner: usize, controller: &Controller) -> bool {
         let mut counts = [0; 2];
-        for &speed in speeds::<C>() {
+        for &speed in speeds(controller.speed()) {
             let config = &mut self.configs[speed as usize];
             let start = config.bytes.len();
             let first = config.interfaces;
@@ -226,7 +222,7 @@ impl Descriptors {
             config.bytes.splice(start..start, iad);
             self.has_association = true;
         }
-        if C::SPEED == Speed::High && counts[0] != counts[1] {
+        if controller.speed() == Speed::High && counts[0] != counts[1] {
             devkit::error!("a function declared different interfaces at each speed");
             return false;
         }

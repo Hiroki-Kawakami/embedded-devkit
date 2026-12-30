@@ -9,8 +9,8 @@ RP2040 [extend](../../../docs/configuration.md) it and use its crate.
 |---|---|
 | `init_bootloader` | for the bootloader: starts the console |
 | `init_early` | for `entry!`, before the SoC: logs to the bootloader's console |
-| `init` | for `entry!`, once the [device](../../devkit/docs/device.md) thread runs: moves the console to a serial device |
-| `usb` | the USB device, and the console on it ([USB](#usb)) |
+| `init` | for `entry!`, once the [device](../../devkit/docs/device.md) thread runs: registers the USB port, and moves the console to a serial device |
+| `usb` | the console on the USB port ([USB](#usb)) |
 
 ## Settings
 
@@ -50,23 +50,25 @@ Once the devices start, the console keeps the UART. Applications get `InUse` for
 ## USB
 
 ```rust
-let mut device = board::usb::device()?;
+let port = UsbPort::first().unwrap();
+let mut device = usb_device::Device::new(port.device()?);
 device.info_mut().product = String::from("Thing");
 board::usb::add_console(&mut device)?;
 device.add(MyFunction::new())?;
 let running = device.start()?;
 ```
 
-`usb::device()` is a [`usb_device`](../../lib/usb_device/README.md) device on the
-USB controller, with pico-sdk's vendor and product IDs (`2e8a:000a`), which
-picotool looks for, the strings "Raspberry Pi" and "RP2040", and the number of
-the flash as the serial number, by which picotool finds the board in BOOTSEL
-mode too.
+`init` registers the [USB port](../../devkit/docs/device.md#usb-ports), for
+[`usb_device`](../../lib/usb_device/README.md). Its `DeviceInfo` has pico-sdk's
+vendor and product IDs (`2e8a:000a`), which picotool looks for, the strings
+"Raspberry Pi" and "RP2040", and the number of the flash as the serial number,
+by which picotool finds the board in BOOTSEL mode too.
 `usb::add_console(&mut device)` adds a CDC ACM function with a buffer of 1 KB
 to the host and one of 256 bytes from it, and `usb::ResetInterface`, and the CDC
 ACM is the console from then on, in place of the one there is.
-With `console = "usb"`, `init` does just that and starts the device; with
-`none`, an application does, with functions of its own, in `main`.
+With `console = "usb"`, `init` takes the port, does just that and starts the
+device, and applications get `InUse` for the port; with `none`, an application
+does, with functions of its own, in `main`.
 
 The console's output is dropped while the host has not configured the device,
 and after waiting 50 ms for room while the host does not read, as when no

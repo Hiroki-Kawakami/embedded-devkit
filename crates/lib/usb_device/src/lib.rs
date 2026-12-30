@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * A USB device stack on the controllers of the HAL: functions composed into
- * one configuration, run by a thread of their own.
+ * A USB device stack on the USB ports of a board: functions composed into one
+ * configuration, run by a thread of their own.
  */
 
 #![cfg_attr(target_os = "none", no_std)]
@@ -15,51 +15,25 @@ mod descriptors;
 mod device;
 
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::sync::Arc;
 use core::future::Future;
 use core::pin::Pin;
 
 pub use descriptors::ConfigBuilder;
-pub use devkit::hal::usb::{DeviceController, EndpointType, Setup, Speed};
+use devkit::device::usb::Controller;
+pub use devkit::device::usb::DeviceInfo;
+pub use devkit::hal::usb::{EndpointType, Setup, Speed};
 pub use device::{Device, Running};
-
-#[derive(Clone, Debug)]
-pub struct DeviceInfo {
-    pub vendor_id: u16,
-    pub product_id: u16,
-    pub bcd_device: u16,
-    pub manufacturer: String,
-    pub product: String,
-    pub serial: String,
-    pub max_power_ma: u16,
-    pub self_powered: bool,
-}
-
-impl Default for DeviceInfo {
-    fn default() -> Self {
-        Self {
-            vendor_id: 0,
-            product_id: 0,
-            bcd_device: 0,
-            manufacturer: String::new(),
-            product: String::new(),
-            serial: String::new(),
-            max_power_ma: 100,
-            self_powered: false,
-        }
-    }
-}
 
 pub type Task = Pin<Box<dyn Future<Output = ()>>>;
 
 /// A part of the device with interfaces of its own. Everything but `describe`
 /// runs on the device's thread.
-pub trait Function<C: DeviceController>: Send + Sync + 'static {
+pub trait Function: Send + Sync + 'static {
     /// Called once for each speed the controller runs at, before the function
     /// is shared, so it must declare the same interfaces and endpoints in the
     /// same order every time.
-    fn describe(&mut self, config: &mut ConfigBuilder<'_, C>);
+    fn describe(&mut self, config: &mut ConfigBuilder<'_>);
 
     /// Runs on the device's thread from `start` until the device stops.
     fn run(self: Arc<Self>) -> Option<Task> {
@@ -96,23 +70,23 @@ pub trait Function<C: DeviceController>: Send + Sync + 'static {
 
 /// An endpoint of a function, for one transfer at a time. Transfers fail with
 /// `Closed` while it is not in the active configuration.
-pub struct Endpoint<C> {
-    controller: Arc<C>,
+pub struct Endpoint {
+    controller: Controller,
     address: u8,
 }
 
-impl<C: DeviceController> Endpoint<C> {
+impl Endpoint {
     /// With bit 7 set for IN.
     pub fn address(&self) -> u8 {
         self.address
     }
 
-    /// See `DeviceController::write`.
+    /// See `hal::usb::DeviceController::write`.
     pub async fn write(&self, data: &[u8], zlp: bool) -> devkit::hal::Result<()> {
         self.controller.write(self.address, data, zlp).await
     }
 
-    /// See `DeviceController::read`.
+    /// See `hal::usb::DeviceController::read`.
     pub async fn read(&self, buffer: &mut [u8]) -> devkit::hal::Result<usize> {
         self.controller.read(self.address, buffer).await
     }

@@ -11,6 +11,7 @@ use core::pin::pin;
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use core::task::Poll;
 
+use devkit::device::usb::{Controller, DevicePort};
 use devkit::hal::usb::Event;
 use devkit::hal::{self, Error};
 use devkit::sync::Signal;
@@ -22,7 +23,7 @@ use crate::descriptors::{
     DESC_CONFIG, DESC_DEVICE, DESC_DEVICE_QUALIFIER, DESC_OTHER_SPEED_CONFIG, DESC_STRING, Descriptors,
     EP0_MAX_PACKET, EndpointInfo, has_alternate,
 };
-use crate::{DeviceController, DeviceInfo, Function, Setup, Speed};
+use crate::{DeviceInfo, Function, Setup, Speed};
 
 const MIN_CONTROL_BYTES: usize = 1024;
 /// Long enough for the host to see the device gone, so that it enumerates
@@ -51,15 +52,16 @@ const REQ_RECIPIENT_INTERFACE: u8 = 0x01;
 const REQ_RECIPIENT_ENDPOINT: u8 = 0x02;
 
 /// A device being put together: functions are added, then it starts.
-pub struct Device<C: DeviceController> {
-    controller: Arc<C>,
+pub struct Device {
+    controller: Controller,
     descriptors: Descriptors,
-    functions: Vec<Arc<dyn Function<C>>>,
+    functions: Vec<Arc<dyn Function>>,
 }
 
-impl<C: DeviceController> Device<C> {
-    pub fn new(controller: C, info: DeviceInfo) -> Self {
-        Self { controller: Arc::new(controller), descriptors: Descriptors::new(info), functions: Vec::new() }
+impl Device {
+    /// With the `DeviceInfo` of the board.
+    pub fn new(port: DevicePort) -> Self {
+        Self { controller: port.controller, descriptors: Descriptors::new(port.info), functions: Vec::new() }
     }
 
     pub fn info(&self) -> &DeviceInfo {
@@ -74,7 +76,7 @@ impl<C: DeviceController> Device<C> {
 
     /// Functions are described in the order they are added. Returns it shared
     /// with the device. `InvalidArgument` if it declared something wrong.
-    pub fn add<F: Function<C>>(&mut self, mut function: F) -> hal::Result<Arc<F>> {
+    pub fn add<F: Function>(&mut self, mut function: F) -> hal::Result<Arc<F>> {
         if self.functions.is_empty() {
             self.descriptors = Descriptors::new(self.descriptors.info.clone());
         }
@@ -148,10 +150,10 @@ impl Running {
     }
 }
 
-struct State<C: DeviceController> {
-    controller: Arc<C>,
+struct State {
+    controller: Controller,
     descriptors: Descriptors,
-    functions: Vec<Arc<dyn Function<C>>>,
+    functions: Vec<Arc<dyn Function>>,
     interfaces: usize,
     alternates: Vec<u8>,
     control: Vec<u8>,
@@ -159,7 +161,7 @@ struct State<C: DeviceController> {
     shared: Arc<Shared>,
 }
 
-impl<C: DeviceController> State<C> {
+impl State {
     async fn run(mut self) {
         let spawner = executor::local_spawner().await;
         for function in &self.functions {
@@ -226,7 +228,7 @@ impl<C: DeviceController> State<C> {
     async fn get_descriptor(&mut self, setup: &Setup) -> bool {
         let [index, kind] = setup.value.to_le_bytes();
         let other = if self.speed == Speed::High { Speed::Full } else { Speed::High };
-        let high_speed_controller = C::SPEED == Speed::High;
+        let high_speed_controller = self.controller.speed() == Speed::High;
         match kind {
             DESC_DEVICE => {
                 let device = self.descriptors.device();

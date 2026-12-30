@@ -16,6 +16,7 @@ by which driver or how many there are.
 | `netif` | network interfaces, which send and receive frames |
 | `wireless` | radio modules and chips, with the wireless protocols that each has |
 | `audio` | outputs that play PCM, with the speakers and jacks behind them |
+| `usb` | USB ports, with the roles that each can have |
 
 ## Devices
 
@@ -530,6 +531,30 @@ driver, which starts muted, then turns the outputs on, then unmutes it, and clos
 it in the opposite order. `run` reports what is connected through the `Jack` it
 gets; by an interrupt or by polling is up to the driver. An output that fails to
 switch is tried again.
+
+## USB ports
+
+A USB port is a connector of the board, not the controller behind it. Its `Info`
+has what the port is in each role that it can have: `device`, with the fastest
+speed that it runs at, is `None` if it cannot be a device to a host.
+
+```rust
+let port = UsbPort::first().unwrap().device()?;
+let mut device = usb_device::Device::new(port);
+```
+
+`device` takes the port in that role, and returns a `DevicePort`: the
+`Controller`, which is any `DeviceController` of [the HAL](../README.md#hal), and
+the `DeviceInfo` of the board, which an application may change.
+[`usb_device`](../../lib/usb_device/README.md) runs a device on it. The port is
+taken until the last clone of the `Controller` is dropped; until then, `device`
+returns `InUse`. The hardware is not touched before a port is taken, so what else
+uses the connector keeps working.
+
+### Drivers
+
+A driver has `info`, and `device` if the port can be one: it makes the
+controller, not connected yet, and returns `InUse` while there is one.
 
 ## Tests
 

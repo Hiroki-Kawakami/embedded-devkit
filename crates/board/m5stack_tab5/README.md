@@ -13,9 +13,9 @@ That of [`generic_esp32p4`](../generic_esp32p4/README.md#console).
 
 ## USB device
 
-`usb::device()`, that of
-[`generic_esp32p4`](../generic_esp32p4/README.md#usb-device), is on the USB-C
-port, which the USB Serial/JTAG controller loses while the device is connected.
+The USB port, that of [`generic_esp32p4`](../generic_esp32p4/README.md#usb-device),
+is USB-C, which the USB Serial/JTAG controller loses while the device is
+connected.
 
 ## Pins
 

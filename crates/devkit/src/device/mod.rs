@@ -20,6 +20,7 @@ pub mod sensor;
 pub mod serial;
 mod service;
 pub mod touch;
+pub mod usb;
 pub mod wireless;
 
 pub use error::{Error, Result};

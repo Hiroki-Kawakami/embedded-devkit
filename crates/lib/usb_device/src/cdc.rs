@@ -18,10 +18,12 @@ use devkit::sync::{Signal, Spinlock};
 use devkit::time::Duration;
 use devkit::{RingBuffer, console, hal};
 
-use crate::{ConfigBuilder, Device, DeviceController, Endpoint, EndpointType, Function, Setup, Speed, Task};
+use crate::{ConfigBuilder, Device, Endpoint, EndpointType, Function, Setup, Speed, Task};
 
 /// How long a full buffer is waited for before output is dropped.
 const TIMEOUT: Duration = Duration::from_millis(50);
+/// More than a packet at full speed, as each transfer costs an allocation.
+const TX_TRANSFER: usize = 512;
 
 const CLASS_COMM: u8 = 0x02;
 const SUBCLASS_ACM: u8 = 0x02;
@@ -68,9 +70,9 @@ pub struct Buffers {
     pub rx: usize,
 }
 
-pub struct Cdc<C> {
-    out: Option<Endpoint<C>>,
-    input: Option<Endpoint<C>>,
+pub struct Cdc {
+    out: Option<Endpoint>,
+    input: Option<Endpoint>,
     packet: usize,
     configured: AtomicBool,
     dropping: AtomicBool,
@@ -87,7 +89,7 @@ pub struct Cdc<C> {
     readable: Signal<()>,
 }
 
-impl<C: DeviceController> Cdc<C> {
+impl Cdc {
     /// `None` if there is no memory for the buffers.
     pub fn new(buffers: Buffers) -> Option<Self> {
         let rx = match buffers.rx {
@@ -113,7 +115,7 @@ impl<C: DeviceController> Cdc<C> {
     }
 
     /// A serial device driver for it, for `devkit::device::serial`.
-    pub fn serial_port(self: &Arc<Self>) -> SerialPort<C> {
+    pub fn serial_port(self: &Arc<Self>) -> SerialPort {
         SerialPort(self.clone())
     }
 
@@ -208,9 +210,9 @@ impl<C: DeviceController> Cdc<C> {
 
     async fn transmit(&self) {
         let Some(input) = &self.input else { return };
-        let mut packet = vec![0; self.packet];
+        let mut data = vec![0; TX_TRANSFER];
         loop {
-            let len = if self.is_configured() { self.tx.with(|tx| tx.read(&mut packet)) } else { 0 };
+            let len = if self.is_configured() { self.tx.with(|tx| tx.read(&mut data)) } else { 0 };
             if len == 0 {
                 self.to_send.wait_async().await;
                 continue;
@@ -221,7 +223,7 @@ impl<C: DeviceController> Cdc<C> {
             // is followed by an empty one.
             let last = self.tx.with(|tx| tx.is_empty());
             // Fails only as the configuration goes, which takes the data with it.
-            let _ = input.write(&packet[..len], last).await;
+            let _ = input.write(&data[..len], last).await;
         }
     }
 
@@ -242,8 +244,8 @@ impl<C: DeviceController> Cdc<C> {
     }
 }
 
-impl<C: DeviceController> Function<C> for Cdc<C> {
-    fn describe(&mut self, config: &mut ConfigBuilder<'_, C>) {
+impl Function for Cdc {
+    fn describe(&mut self, config: &mut ConfigBuilder<'_>) {
         let high_speed = config.speed() == Speed::High;
         self.packet = if high_speed { 512 } else { 64 };
         // 16 ms, in frames at full speed and in 2^(n - 1) microframes at high.
@@ -312,16 +314,16 @@ impl<C: DeviceController> Function<C> for Cdc<C> {
 /// of the one there is: what is logged before the host configures the device is
 /// dropped. Panics if there is no memory for its buffers. The console reads
 /// what the host sends, so do not read the returned one.
-pub fn add_console<C: DeviceController>(device: &mut Device<C>, buffers: Buffers) -> hal::Result<Arc<Cdc<C>>> {
+pub fn add_console(device: &mut Device, buffers: Buffers) -> hal::Result<Arc<Cdc>> {
     let cdc = device.add(Cdc::new(buffers).expect("no memory for the console's buffers"))?;
     console::start(serial::Serial::register(cdc.serial_port()));
     Ok(cdc)
 }
 
 /// A `Cdc` as a serial device driver: `write` is `Cdc::write`.
-pub struct SerialPort<C>(Arc<Cdc<C>>);
+pub struct SerialPort(Arc<Cdc>);
 
-impl<C: DeviceController> serial::Driver for SerialPort<C> {
+impl serial::Driver for SerialPort {
     fn info(&self) -> &serial::Info {
         &serial::Info {}
     }
@@ -339,13 +341,13 @@ impl<C: DeviceController> serial::Driver for SerialPort<C> {
     }
 }
 
-impl<C: DeviceController> serial::WriteAtOnce for SerialPort<C> {
+impl serial::WriteAtOnce for SerialPort {
     fn try_write(&self, bytes: &[u8]) -> bool {
         self.0.is_configured() && self.0.try_write_all(bytes)
     }
 }
 
-impl<C: DeviceController> serial::Read for SerialPort<C> {
+impl serial::Read for SerialPort {
     fn poll_read(&self, cx: &mut Context, buffer: &mut [u8]) -> Poll<usize> {
         loop {
             match self.0.try_read(buffer) {

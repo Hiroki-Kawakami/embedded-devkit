@@ -1,30 +1,31 @@
 # usb_device
 
-A USB device stack on the `usb::DeviceController` of [the HAL](../../devkit/README.md#hal).
-Functions are composed into one configuration, and a thread of the device's own
-answers the host and runs them.
+A USB device stack on the [USB ports](../../devkit/docs/device.md#usb-ports) of a
+board. Functions are composed into one configuration, and a thread of the
+device's own answers the host and runs them.
 
 ```rust
-let mut device = Device::new(controller, DeviceInfo { vendor_id, product_id, ..DeviceInfo::default() });
+let port = UsbPort::first().unwrap();
+let mut device = Device::new(port.device()?);
+device.info_mut().product = String::from("Thing");
 let cdc = device.add(Cdc::new(Buffers { tx: 1024, rx: 256 }).unwrap())?;
 device.add(MyFunction::new())?;
 let running = device.start()?;
 cdc.write(b"hello\n");
 ```
 
-Boards make the controller, and some have a device with their console ready, as
-[`generic_rp2040`](../../board/generic_rp2040/README.md#usb).
-
 ## Devices
 
+A device starts with the board's `DeviceInfo`: the IDs, the strings and the
+power it takes. `info_mut` changes it, before the first function is added.
 `Device::add` has the function describe itself, and returns it as an `Arc`
-shared with the device. `info_mut` changes the `DeviceInfo` before the first
-function. `start` spawns the thread and connects. The setting `usb_device.thread`
-is its [stack, priority and core](../../../docs/configuration.md#threads), by
-default 4096 bytes and priority 6, for the threads of all devices. `Running`
-tells whether the host configured or suspended the device, and `stop`
-disconnects, ends the thread and the functions' tasks, and returns 100 ms later,
-so that the host has seen the device gone.
+shared with the device. `start` spawns the thread and connects. The setting
+`usb_device.thread` is its
+[stack, priority and core](../../../docs/configuration.md#threads), by default
+4096 bytes and priority 6, for the threads of all devices. `Running` tells
+whether the host configured or suspended the device, and `stop` disconnects,
+ends the thread and the functions' tasks, and returns 100 ms later, so that the
+host has seen the device gone.
 
 The thread answers the standard requests: descriptors, the address, the
 configuration and alternates, and the halt of endpoints. When the host selects
@@ -61,7 +62,8 @@ at high speed. The line coding and the control lines that the host sets are
 kept, as `line_coding`, `dtr` and `rts`, and not acted on.
 
 - **To the host**, `write` puts data in the `tx` buffer, which a task sends in
-  packets, with a zero-length packet after a full one that empties it. Output
+  transfers of what is there, up to 512 bytes, with a zero-length packet after a
+  full one that empties it. Output
   is dropped while the host has not configured the device, and after waiting
   50 ms for room while it does not read, until it reads again. `try_write` takes
   what fits.

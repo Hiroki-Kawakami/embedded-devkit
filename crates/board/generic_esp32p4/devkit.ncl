@@ -1,6 +1,6 @@
 fun devkit => devkit.board {
   name = "board_generic_esp32p4",
-  dependencies = ["soc_esp32p4", "usb_device"],
+  dependencies = ["soc_esp32p4"],
   soc = "esp32p4",
   memory.flash.length = 0x200000,
   options = {
