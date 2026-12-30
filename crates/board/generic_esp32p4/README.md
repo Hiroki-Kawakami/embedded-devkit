@@ -42,20 +42,20 @@ its interrupt, and with `uart0` for `Uart0`, GPIO37 and GPIO38.
 
 The [USB port](../../devkit/docs/device.md#usb-ports) is that of the full-speed
 [USB OTG controller](../../soc/esp32p4/README.md#usb-otg), for an application's
-own functions with [`usb_device`](../../lib/usb_device/README.md):
+own functions with [`devkit_usb`](../../lib/usb/README.md):
 
 ```rust
 let port = UsbPort::first().unwrap();
-let mut device = usb_device::Device::new(port.device()?);
+let mut device = devkit_usb::device::Device::new(port.device()?);
 device.info_mut().product = String::from("Thing");
-usb_device::cdc::add_console(&mut device, Buffers { tx: 4096, rx: 256 })?;
+devkit_usb::cdc::device::add_console(&mut device, Buffers { tx: 4096, rx: 256 })?;
 device.add(MyFunction::new())?;
 let running = device.start()?;
 ```
 
 Its `DeviceInfo` has Espressif's vendor ID (`303a:4001`), the strings "Espressif"
 and "ESP32-P4", and the MAC address as the serial number.
-`usb_device::cdc::add_console` is for logs: without it, and with
+`cdc::device::add_console` is for logs: without it, and with
 `console = "usb"` on a connector that the device takes, nothing reaches the host
 while the device runs. With it, the CDC ACM is the console from then on, also
 after `stop`; a panic is not reported there. `devkit` does not find that port by

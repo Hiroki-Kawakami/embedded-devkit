@@ -2,17 +2,12 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * A USB device stack on the USB ports of a board: functions composed into one
- * configuration, run by a thread of their own.
+ * A port as a device: functions composed into one configuration, run by a
+ * thread of their own.
  */
 
-#![cfg_attr(target_os = "none", no_std)]
-
-extern crate alloc;
-
-pub mod cdc;
 mod descriptors;
-mod device;
+mod stack;
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -22,8 +17,9 @@ use core::pin::Pin;
 pub use descriptors::ConfigBuilder;
 use devkit::device::usb::Controller;
 pub use devkit::device::usb::DeviceInfo;
-pub use devkit::hal::usb::{EndpointType, Setup, Speed};
-pub use device::{Device, Running};
+pub use stack::{Device, Running};
+
+use crate::Setup;
 
 pub type Task = Pin<Box<dyn Future<Output = ()>>>;
 

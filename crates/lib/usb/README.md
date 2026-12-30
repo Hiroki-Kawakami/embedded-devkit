@@ -1,10 +1,15 @@
-# usb_device
+# devkit_usb
 
-A USB device stack on the [USB ports](../../devkit/docs/device.md#usb-ports) of a
-board. Functions are composed into one configuration, and a thread of the
-device's own answers the host and runs them.
+USB on the [ports](../../devkit/docs/device.md#usb-ports) of a board. `device`
+runs a port as a device, whose functions are composed into one configuration, and
+which a thread of its own answers the host for. A class, such as `cdc`, has a
+module for each role next to what they share; so are `descriptor` and `request`,
+the standard descriptors and requests.
 
 ```rust
+use devkit_usb::cdc::device::{Buffers, Cdc};
+use devkit_usb::device::Device;
+
 let port = UsbPort::first().unwrap();
 let mut device = Device::new(port.device()?);
 device.info_mut().product = String::from("Thing");
@@ -20,7 +25,7 @@ A device starts with the board's `DeviceInfo`: the IDs, the strings and the
 power it takes. `info_mut` changes it, before the first function is added.
 `Device::add` has the function describe itself, and returns it as an `Arc`
 shared with the device. `start` spawns the thread and connects. The setting
-`usb_device.thread` is its
+`usb.device_thread` is its
 [stack, priority and core](../../../docs/configuration.md#threads), by default
 4096 bytes and priority 6, for the threads of all devices. `Running` tells
 whether the host configured or suspended the device, and whether there is one, if
@@ -57,7 +62,7 @@ one to the host, it fills the buffer and returns the length. `None` stalls.
 
 ## CDC ACM
 
-`cdc::Cdc` is a serial port of the host: a communication interface with an
+`cdc::device::Cdc` is a serial port of the host: a communication interface with an
 interrupt endpoint, and a data interface with bulk endpoints of 64 bytes, or 512
 at high speed. The line coding and the control lines that the host sets are
 kept, as `line_coding`, `dtr` and `rts`, and not acted on.
@@ -73,7 +78,7 @@ kept, as `line_coding`, `dtr` and `rts`, and not acted on.
   Without an `rx` buffer, nothing is received.
 
 `serial_port` makes it a serial device driver, for `devkit::device::serial`.
-`cdc::add_console` adds one to a device and makes it
+`cdc::device::add_console` adds one to a device and makes it
 [the console](../../../docs/console.md), in place of the one there is.
 
 MS OS 2.0 descriptors, and functions for HID, audio and vendor interfaces, are

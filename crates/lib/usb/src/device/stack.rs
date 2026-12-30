@@ -19,11 +19,11 @@ use devkit::thread::{self, JoinHandle};
 use devkit::time::Duration;
 use devkit::{executor, info};
 
-use crate::descriptors::{
-    DESC_CONFIG, DESC_DEVICE, DESC_DEVICE_QUALIFIER, DESC_OTHER_SPEED_CONFIG, DESC_STRING, Descriptors,
-    EP0_MAX_PACKET, EndpointInfo, has_alternate,
-};
-use crate::{DeviceInfo, Function, Setup, Speed};
+use super::descriptors::{Descriptors, EP0_MAX_PACKET, EndpointInfo, has_alternate};
+use super::{DeviceInfo, Function};
+use crate::descriptor::*;
+use crate::request::*;
+use crate::{Setup, Speed};
 
 const MIN_CONTROL_BYTES: usize = 1024;
 /// Long enough for the host to see the device gone, so that it enumerates
@@ -32,24 +32,6 @@ const DISCONNECT_HOLD: Duration = Duration::from_millis(100);
 const CONFIGURATION_VALUE: u8 = 1;
 const STATUS_SELF_POWERED: u8 = 0x01;
 const STATUS_HALTED: u8 = 0x01;
-const FEATURE_ENDPOINT_HALT: u16 = 0x00;
-
-const REQ_GET_STATUS: u8 = 0x00;
-const REQ_CLEAR_FEATURE: u8 = 0x01;
-const REQ_SET_FEATURE: u8 = 0x03;
-const REQ_SET_ADDRESS: u8 = 0x05;
-const REQ_GET_DESCRIPTOR: u8 = 0x06;
-const REQ_GET_CONFIGURATION: u8 = 0x08;
-const REQ_SET_CONFIGURATION: u8 = 0x09;
-const REQ_GET_INTERFACE: u8 = 0x0a;
-const REQ_SET_INTERFACE: u8 = 0x0b;
-
-const REQ_TYPE_MASK: u8 = 0x60;
-const REQ_TYPE_STANDARD: u8 = 0x00;
-const REQ_RECIPIENT_MASK: u8 = 0x1f;
-const REQ_RECIPIENT_DEVICE: u8 = 0x00;
-const REQ_RECIPIENT_INTERFACE: u8 = 0x01;
-const REQ_RECIPIENT_ENDPOINT: u8 = 0x02;
 
 /// A device being put together: functions are added, then it starts.
 pub struct Device {
@@ -110,7 +92,7 @@ impl Device {
         };
         let thread = thread::Builder::new()
             .name("usb")
-            .config(devkit_config::usb_device::THREAD)
+            .config(devkit_config::usb::DEVICE_THREAD)
             .spawn(move || executor::block_on(state.run()))?;
         Ok(Running { controller, shared, thread })
     }

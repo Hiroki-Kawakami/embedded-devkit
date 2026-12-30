@@ -11,8 +11,8 @@ use std::vec;
 use std::vec::Vec;
 
 use super::*;
-use crate::cdc::{Buffers, Cdc};
 use crate::Setup;
+use crate::cdc::device::{Buffers, Cdc};
 use devkit::hal::Result;
 use devkit::hal::usb::{DeviceController, Event};
 use devkit::heap::{Caps, HeapRegion, add_region};

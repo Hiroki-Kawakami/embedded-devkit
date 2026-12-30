@@ -542,13 +542,13 @@ gone. If not, a host that is gone looks as one that suspended the device.
 
 ```rust
 let port = UsbPort::first().unwrap().device()?;
-let mut device = usb_device::Device::new(port);
+let mut device = devkit_usb::device::Device::new(port);
 ```
 
 `device` takes the port in that role, and returns a `DevicePort`: the
 `Controller`, which is any `DeviceController` of [the HAL](../README.md#hal), and
 the `DeviceInfo` of the board, which an application may change.
-[`usb_device`](../../lib/usb_device/README.md) runs a device on it. The port is
+[`devkit_usb`](../../lib/usb/README.md) runs a device on it. The port is
 taken until the last clone of the `Controller` is dropped; until then, `device`
 returns `InUse`. The hardware is not touched before a port is taken, so what else
 uses the connector keeps working.

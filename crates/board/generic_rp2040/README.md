@@ -51,7 +51,7 @@ Once the devices start, the console keeps the UART. Applications get `InUse` for
 
 ```rust
 let port = UsbPort::first().unwrap();
-let mut device = usb_device::Device::new(port.device()?);
+let mut device = devkit_usb::device::Device::new(port.device()?);
 device.info_mut().product = String::from("Thing");
 board::usb::add_console(&mut device)?;
 device.add(MyFunction::new())?;
@@ -59,7 +59,7 @@ let running = device.start()?;
 ```
 
 `init` registers the [USB port](../../devkit/docs/device.md#usb-ports), for
-[`usb_device`](../../lib/usb_device/README.md). Its `DeviceInfo` has pico-sdk's
+[`devkit_usb`](../../lib/usb/README.md). Its `DeviceInfo` has pico-sdk's
 vendor and product IDs (`2e8a:000a`), which picotool looks for, the strings
 "Raspberry Pi" and "RP2040", and the number of the flash as the serial number,
 by which picotool finds the board in BOOTSEL mode too.

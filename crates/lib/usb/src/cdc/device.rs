@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * CDC ACM: a serial port of the host, with buffers both ways.
+ * A serial port of the host, with buffers both ways.
  */
 
 use alloc::boxed::Box;
@@ -18,49 +18,19 @@ use devkit::sync::{Signal, Spinlock};
 use devkit::time::Duration;
 use devkit::{RingBuffer, console, hal};
 
-use crate::{ConfigBuilder, Device, Endpoint, EndpointType, Function, Setup, Speed, Task};
+use super::*;
+use crate::device::{ConfigBuilder, Device, Endpoint, Function, Task};
+use crate::request::{REQ_TYPE_CLASS, REQ_TYPE_MASK};
+use crate::{EndpointType, Setup, Speed};
 
 /// How long a full buffer is waited for before output is dropped.
 const TIMEOUT: Duration = Duration::from_millis(50);
 /// More than a packet at full speed, as each transfer costs an allocation.
 const TX_TRANSFER: usize = 512;
 
-const CLASS_COMM: u8 = 0x02;
-const SUBCLASS_ACM: u8 = 0x02;
-const CLASS_DATA: u8 = 0x0a;
-const CS_INTERFACE: u8 = 0x24;
-const FUNCTIONAL_HEADER: u8 = 0x00;
-const FUNCTIONAL_CALL_MANAGEMENT: u8 = 0x01;
-const FUNCTIONAL_ACM: u8 = 0x02;
-const FUNCTIONAL_UNION: u8 = 0x06;
 /// SET_LINE_CODING, GET_LINE_CODING, SET_CONTROL_LINE_STATE and SERIAL_STATE.
 const ACM_LINE_REQUESTS: u8 = 0x02;
 const NOTIFY_MAX_PACKET: u16 = 8;
-
-const REQ_TYPE_MASK: u8 = 0x60;
-const REQ_TYPE_CLASS: u8 = 0x20;
-const SET_LINE_CODING: u8 = 0x20;
-const GET_LINE_CODING: u8 = 0x21;
-const SET_CONTROL_LINE_STATE: u8 = 0x22;
-const SEND_BREAK: u8 = 0x23;
-
-/// What the host set for the port, which only matters to a bridge to a UART.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct LineCoding {
-    pub baud_rate: u32,
-    /// 0 for 1 stop bit, 1 for 1.5, 2 for 2.
-    pub stop_bits: u8,
-    /// 0 none, 1 odd, 2 even, 3 mark, 4 space.
-    pub parity: u8,
-    pub data_bits: u8,
-}
-
-impl LineCoding {
-    fn to_bytes(self) -> [u8; 7] {
-        let [a, b, c, d] = self.baud_rate.to_le_bytes();
-        [a, b, c, d, self.stop_bits, self.parity, self.data_bits]
-    }
-}
 
 /// The sizes of the buffers: `tx` to the host, which is not 0, and `rx` from
 /// it. Without `rx`, what the host sends is never taken.
@@ -297,9 +267,7 @@ impl Function for Cdc {
         }
         match request.request {
             SET_LINE_CODING => {
-                let bytes: [u8; 7] = data.get(..7)?.try_into().ok()?;
-                let baud_rate = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-                let coding = LineCoding { baud_rate, stop_bits: bytes[4], parity: bytes[5], data_bits: bytes[6] };
+                let coding = LineCoding::from_bytes(data.get(..7)?.try_into().ok()?);
                 self.line.with(|line| *line = coding);
                 Some(0)
             }

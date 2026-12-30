@@ -7,10 +7,10 @@
 use devkit::device::serial::Serial;
 #[cfg(generic_rp2350_console = "usb")]
 use devkit::device::usb::UsbPort;
+#[cfg(generic_rp2350_console = "usb")]
+use devkit_usb::device::Device;
 #[cfg(generic_rp2350_console = "uart0")]
 use soc_rp2350::uart::{BufferConfig, Config, SerialPort, Uart, UartId};
-#[cfg(generic_rp2350_console = "usb")]
-use usb_device::Device;
 
 #[cfg(generic_rp2350_console = "uart0")]
 const UART: UartId = UartId::Uart0;

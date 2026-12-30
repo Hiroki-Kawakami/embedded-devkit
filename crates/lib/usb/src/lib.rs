@@ -1,0 +1,18 @@
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Hiroki Kawakami
+ *
+ * USB on the ports of a board. What a class has for each role is next to what
+ * both share.
+ */
+
+#![cfg_attr(target_os = "none", no_std)]
+
+extern crate alloc;
+
+pub mod cdc;
+pub mod descriptor;
+pub mod device;
+pub mod request;
+
+pub use devkit::hal::usb::{EndpointType, Setup, Speed};

@@ -382,7 +382,7 @@ board makes the concrete types and hands them to the drivers.
   whole transfers of packets, one at a time per endpoint, from any task. They
   end with `Closed` while the endpoint is not open, such as after a reset.
   Applications take one from a [USB port](docs/device.md#usb-ports), and the
-  stack on top is [`usb_device`](../lib/usb_device/README.md).
+  stack on top is [`devkit_usb`](../lib/usb/README.md).
 - **SD buses.** An `sdmmc::Host` runs a `Command` on one of its slots, with
   the slot's `Config`: its width and frequency, which it sets up for each
   command, as slots may share a clock. Data is a part of an

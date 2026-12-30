@@ -1,6 +1,6 @@
 fun devkit => devkit.app {
   name = "usb",
-  dependencies = ["usb_device"],
+  dependencies = ["devkit_usb"],
   default_target = "sim",
   targets = {
     pico = { board = "raspberrypi_pico" },

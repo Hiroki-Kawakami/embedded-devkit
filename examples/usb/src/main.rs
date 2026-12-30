@@ -18,8 +18,8 @@ use devkit::device::usb::UsbPort;
 use devkit::info;
 use devkit::thread::{self, sleep};
 use devkit::time::Duration;
-use usb_device::Device;
-use usb_device::cdc::{Buffers, Cdc};
+use devkit_usb::cdc::device::{Buffers, Cdc};
+use devkit_usb::device::Device;
 
 devkit::entry!(main);
 

@@ -8,22 +8,13 @@ use alloc::vec::Vec;
 
 use devkit::device::usb::Controller;
 
-use crate::{DeviceInfo, Endpoint, EndpointType, Function, Speed};
-
-pub(crate) const DESC_DEVICE: u8 = 0x01;
-pub(crate) const DESC_CONFIG: u8 = 0x02;
-pub(crate) const DESC_STRING: u8 = 0x03;
-const DESC_INTERFACE: u8 = 0x04;
-const DESC_ENDPOINT: u8 = 0x05;
-pub(crate) const DESC_DEVICE_QUALIFIER: u8 = 0x06;
-pub(crate) const DESC_OTHER_SPEED_CONFIG: u8 = 0x07;
-const DESC_INTERFACE_ASSOCIATION: u8 = 0x0b;
+use super::{DeviceInfo, Endpoint, Function};
+use crate::descriptor::*;
+use crate::{EndpointType, Speed};
 
 pub(crate) const EP0_MAX_PACKET: u8 = 64;
 const BCD_USB: u16 = 0x0200;
 const MAX_ENDPOINT_NUMBER: u8 = 15;
-const INTERFACE_DESC_BYTES: usize = 9;
-const CONFIG_DESC_BYTES: usize = 9;
 const IAD_BYTES: usize = 8;
 const STRING_DESC_MAX_BYTES: usize = 254;
 const CLASS_MISC: u8 = 0xef;

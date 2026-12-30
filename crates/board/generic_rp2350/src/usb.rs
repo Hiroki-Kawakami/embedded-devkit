@@ -17,10 +17,11 @@ use devkit::hal;
 use devkit::hal::usb::Speed;
 use devkit::sync::Signal;
 use devkit::time::Duration;
+use devkit_usb::Setup;
+use devkit_usb::cdc::device::{self as cdc, Buffers};
+use devkit_usb::device::{ConfigBuilder, Device, Function, Task};
 use soc_rp2350::reboot;
 use soc_rp2350::usb::Usb;
-use usb_device::cdc::{self, Buffers};
-use usb_device::{ConfigBuilder, Device, Function, Setup, Task};
 
 /// Those of pico-sdk's USB serial port, which picotool looks for.
 const VENDOR_ID: u16 = 0x2e8a;
