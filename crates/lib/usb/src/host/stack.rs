@@ -119,8 +119,10 @@ impl Watch {
 
 impl Shared {
     async fn run(&self) {
-        self.controller.start();
-        {
+        if let Err(error) = self.controller.start().await {
+            error!("usb: the port does not start: {error:?}");
+            self.stop.wait_async().await;
+        } else {
             let mut events = pin!(self.follow());
             let mut stop = pin!(self.stop.wait_async());
             poll_fn(|cx| match stop.as_mut().poll(cx) {
@@ -129,7 +131,7 @@ impl Shared {
             })
             .await;
         }
-        self.controller.stop();
+        self.controller.stop().await;
         self.leave();
     }
 

@@ -149,11 +149,22 @@ pub enum HostEvent {
     Disconnected,
 }
 
-/// An endpoint of a device at the port, and how to reach it.
+/// The high-speed hub that talks to a slower device for the host.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Split {
+    pub hub: u8,
+    /// Of the hub, from 1.
+    pub port: u8,
+}
+
+/// An endpoint of a device at the port or behind hubs, and how to reach it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct PipeConfig {
     pub address: u8,
     pub speed: Speed,
+    /// For a device of a lower speed than the bus of the port: the high-speed
+    /// hub closest to it.
+    pub split: Option<Split>,
     /// With bit 7 set for IN, but for the endpoint 0.
     pub endpoint: u8,
     pub kind: EndpointType,
@@ -189,11 +200,12 @@ pub trait HostController: Send + Sync + 'static {
     /// The fastest it runs at.
     const SPEED: Speed;
 
-    /// Begins to look for devices.
-    fn start(&self);
+    /// Powers the port and begins to look for devices.
+    fn start(&self) -> impl Future<Output = Result<()>> + Send;
 
-    /// Lets go of the device that is there. All transfers end with `Closed`.
-    fn stop(&self);
+    /// Lets go of the device that is there, and takes the power from the port.
+    /// All transfers end with `Closed`.
+    fn stop(&self) -> impl Future<Output = ()> + Send;
 
     /// The next event. Those that came while none was awaited are kept, but for
     /// a device that came and went meanwhile. Dropping this loses none.

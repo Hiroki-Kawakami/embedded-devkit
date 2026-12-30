@@ -42,6 +42,7 @@ const SPEAKER_ENABLE: u8 = 1;
 const LCD_RESET: u8 = 4;
 const TOUCH_RESET: u8 = 5;
 const HEADPHONE_DETECT: u8 = 7;
+const USB_5V_ENABLE: u8 = 3;
 
 const IMU_MOUNT: Mount = Mount::new(Direction::Left, Direction::Up, Direction::Back);
 const IMU_FREQUENCY_HZ: u32 = 400_000;
@@ -62,13 +63,17 @@ pub async fn init() {
             return;
         }
     };
-    let expander = match io_expanders(&bus).await {
-        Ok(expander) => expander,
+    let (expander, power) = match io_expanders(&bus).await {
+        Ok(expanders) => expanders,
         Err(error) => {
             devkit::error!("I/O expanders: {error:?}");
             return;
         }
     };
+    match power.output(USB_5V_ENABLE) {
+        Ok(pin) => board_generic_esp32p4::usb::set_high_speed_supply(pin),
+        Err(error) => devkit::error!("5 V of USB-A: {error:?}"),
+    }
     match sd_host() {
         Ok(host) => {
             BlockDevice::register(SdCard::new(&host, SD_SLOT));
@@ -92,7 +97,7 @@ pub async fn init() {
 
 /// The first has the resets of the LCD, the touch panel and the camera, the
 /// speaker's amplifier and headphone detection; the second the power rails.
-async fn io_expanders(bus: &Bus) -> hal::Result<Arc<Pi4ioe<I2c>>> {
+async fn io_expanders(bus: &Bus) -> hal::Result<(Arc<Pi4ioe<I2c>>, Arc<Pi4ioe<I2c>>)> {
     let device = |address| Device::new(bus, I2cConfig { address, frequency_hz: MAX_FREQUENCY_HZ });
     let output = |high| Mode::Output { high };
     let mut first = [Mode::default(); 8];
@@ -104,13 +109,11 @@ async fn io_expanders(bus: &Bus) -> hal::Result<Arc<Pi4ioe<I2c>>> {
     first[6] = output(true);
     let mut second = [Mode::default(); 8];
     second[0] = output(true);
-    second[3] = output(false);
+    second[usize::from(USB_5V_ENABLE)] = output(false);
     second[4] = output(false);
     second[5] = output(false);
     second[7] = output(false);
-    let first = Pi4ioe::new(device(ADDRESS_LOW), first).await?;
-    Pi4ioe::new(device(ADDRESS_HIGH), second).await?;
-    Ok(first)
+    Ok((Pi4ioe::new(device(ADDRESS_LOW), first).await?, Pi4ioe::new(device(ADDRESS_HIGH), second).await?))
 }
 
 fn device(bus: &Bus, address: Address, frequency_hz: u32) -> Device<I2c> {

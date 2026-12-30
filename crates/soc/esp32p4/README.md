@@ -26,7 +26,7 @@ addresses, clocks, pins and interrupts.
 | I2S | partly | see [I2S](#i2s); I2S0 as a master that sends on one line, mono or stereo |
 | UART | partly | see [UART](#uart); UART0 and UART1, no DMA, flow control or other formats than 8N1 |
 | USB Serial/JTAG | partly | transmitting on its serial port, for consoles |
-| USB OTG | partly | see [USB OTG](#usb-otg); the full-speed controller as a device |
+| USB OTG | partly | see [USB OTG](#usb-otg); both controllers, each as a device or a host, without isochronous endpoints |
 | Flash | yes | see [Flash](#flash); running code, reading, writing and erasing |
 | TCM | yes | for [code](#code-placement) |
 | PSRAM | yes | see [PSRAM](#psram); in the heap, at 20 or 200 MHz |
@@ -330,19 +330,31 @@ As on [the ESP32-C6](../esp32c6/README.md#usb-serialjtag), at `0x500d2000`.
 
 ## USB OTG
 
-`usb::Usb` is the full-speed controller, at `0x50040000`, as a
-`hal::usb::DeviceController`: [`driver_synopsys`](../../driver/ip/synopsys/README.md#dwc2)
-in buffer DMA mode, with 4 KB of internal memory, its endpoints 1 to 6 and four
-TX FIFOs for IN endpoints besides EP0. Isochronous endpoints are not supported,
-nor is the high-speed controller.
+There are two controllers. Each is a `usb::UsbDevice`, a
+`hal::usb::DeviceController`, or a `usb::UsbHost`, a `hal::usb::HostController`,
+one at a time: the other is `InUse` until the first is dropped. Both roles are
+[`driver_synopsys`](../../driver/ip/synopsys/README.md#dwc2) in buffer DMA mode.
+Isochronous endpoints are not supported.
 
-The chip has two full-speed PHYs, on GPIO24 and GPIO25 and on GPIO26 and GPIO27.
-From reset, the USB Serial/JTAG controller has the first one. `Usb::new` takes
-the `Pins` of the device. With GPIO24 and GPIO25, `connect` moves the USB
-Serial/JTAG controller to the other PHY, so that until `disconnect` or the drop
-the host does not see it: its console, `devkit flash` and the debugger are gone.
-`connect` and `disconnect` leave the pads without a device for 100 ms, or the
-host would not notice the change.
+| | full speed | high speed |
+|---|---|---|
+| made by | `full_speed`, with the `Pins` | `high_speed` |
+| address | `0x50040000` | `0x50000000` |
+| PHY | one of the two full-speed ones | a UTMI one, with pins of its own |
+| endpoints of a device besides EP0 | 1 to 6, four of them IN | 1 to 15, seven of them IN |
+| internal memory of a device | 4 KB | 16 KB |
+| channels of a host | 8 | 16 |
+
+A device takes its memory from the heap until it is dropped. The chip does not
+switch the 5 V that a host gives to devices: a host takes a `usb::Supply`, whose
+pin, if the board gives it one, is high from `start` to `stop`.
+
+The full-speed PHYs are on GPIO24 and GPIO25 and on GPIO26 and GPIO27. From
+reset, the USB Serial/JTAG controller has the first one. With GPIO24 and GPIO25,
+`connect` of a device and `start` of a host move the USB Serial/JTAG controller to
+the other PHY, so that until `disconnect`, `stop` or the drop a PC there does not
+see it: its console, `devkit flash` and the debugger are gone. All of them leave
+the pads without a device for 100 ms, or the PC would not notice the change.
 
 The setting of the PHYs, `LP_SYS.usb_ctrl`, stays through resets of the chip,
 also by a watchdog. The bootloader therefore restores it, and after a reset

@@ -2,16 +2,17 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * Tells what is plugged in. A serial port that sends back what it gets, such as
- * that of examples/usb, is tried out. The test of the simulator's USB uses it,
- * too.
+ * Tells what is plugged in at the high-speed port. A serial port that sends back
+ * what it gets, such as that of examples/usb, is tried out. The test of the
+ * simulator's USB uses it, too.
  */
 
 #![no_std]
 #![no_main]
 
-use devkit::device::usb::UsbPort;
+use devkit::device::usb::{Info, UsbPort};
 use devkit::executor::block_on;
+use devkit::hal::usb::Speed;
 use devkit::{IoBuffer, info};
 use devkit_usb::Setup;
 use devkit_usb::host::{Device, Event, Host, Result};
@@ -27,7 +28,8 @@ const LENGTHS: [usize; 7] = [1, 63, 64, 511, 512, 513, 2048];
 devkit::entry!(main);
 
 fn main() -> ! {
-    let port = UsbPort::find(|info| info.host.is_some()).next().expect("the board has no USB host");
+    let is_high_speed_host = |info: &Info| info.host.as_ref().is_some_and(|host| host.speed == Speed::High);
+    let port = UsbPort::find(is_high_speed_host).next().expect("the board has no high-speed USB host");
     let host = Host::start(port.host().expect("the USB port cannot be used")).unwrap();
     let mut watch = host.watch();
     block_on(async {

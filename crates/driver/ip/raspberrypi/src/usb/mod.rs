@@ -47,6 +47,8 @@ struct State {
     done: u32,
     open: u32,
     pid: u32,
+    /// Closed since the transfer began, even if open again.
+    closed: u32,
     address: Option<u8>,
     next_buffer: u16,
     slots: [Slot; SLOTS],
@@ -84,6 +86,7 @@ impl Controller {
                 done: 0,
                 open: 0,
                 pid: 0,
+                closed: 0,
                 address: None,
                 next_buffer: FIRST_BUFFER,
                 slots: [Slot { buffer: 0, size: 0, max_packet: 0 }; SLOTS],
@@ -286,6 +289,7 @@ impl Controller {
             self.endpoint_control(address).write(|w| w.0 = 0);
             self.buffer_control(slot).write(|w| w.0 = 0);
             state.open &= !(1 << slot);
+            state.closed |= 1 << slot;
         });
         self.wakes[slot].signal(());
     }
@@ -327,6 +331,7 @@ impl Controller {
         if address & 0x80 == 0 {
             return Err(Error::InvalidArgument);
         }
+        self.state.with(|state| state.closed &= !(1 << slot));
         let mut offset = 0;
         loop {
             let len = self.start(slot, |this, entry| {
@@ -352,7 +357,10 @@ impl Controller {
 
     pub async fn read(&self, address: u8, buffer: &mut [u8]) -> Result<usize> {
         let slot = slot(address);
-        let max_packet = self.state.with(|state| state.slots[slot].max_packet as usize);
+        let max_packet = self.state.with(|state| {
+            state.closed &= !(1 << slot);
+            state.slots[slot].max_packet as usize
+        });
         if address & 0x80 != 0 || max_packet == 0 || buffer.is_empty() || !buffer.len().is_multiple_of(max_packet) {
             return Err(if max_packet == 0 { Error::Closed } else { Error::InvalidArgument });
         }
@@ -482,7 +490,7 @@ fn ep0_aborted(state: &State, _slot: usize) -> bool {
 }
 
 fn endpoint_aborted(state: &State, slot: usize) -> bool {
-    state.open & (1 << slot) == 0
+    state.open & !state.closed & (1 << slot) == 0
 }
 
 /// # Safety

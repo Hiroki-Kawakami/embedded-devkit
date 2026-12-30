@@ -6,6 +6,7 @@
  */
 
 pub mod device;
+pub mod host;
 pub mod regs;
 
 use devkit::hal::{Error, Result};
@@ -21,10 +22,21 @@ const FORCE_MODE_DELAY: Duration = Duration::from_millis(25);
 const SPIN_LIMIT: u32 = 100_000;
 /// The core that clears its reset bit by itself no longer.
 const CORE_REV_4_20A: u32 = 0x4f54_420a;
+const TIMEOUT_CALIBRATION: u32 = 5;
+
+/// The transceiver that the SoC has connected to the controller.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phy {
+    /// The dedicated one for full and low speed, at 48 MHz.
+    FullSpeed,
+    /// One for all speeds, by UTMI+ with 16 bits.
+    Utmi16,
+}
 
 /// What the SoC's controller was made with.
 #[derive(Clone, Copy)]
 pub struct Parameters {
+    pub phy: Phy,
     /// Endpoint numbers, with 0.
     pub endpoints: usize,
     /// TX FIFOs, with that of EP0.
@@ -41,6 +53,18 @@ pub struct Memory {
     pub cpu: *mut u8,
     pub dma: u32,
     pub len: usize,
+}
+
+/// Before the core is reset, which needs the clock of the PHY, and after it.
+fn select_phy(regs: Dwc2, phy: Phy) {
+    regs.gusbcfg().modify(|w| {
+        w.set_full_speed_phy(phy == Phy::FullSpeed);
+        if phy == Phy::Utmi16 {
+            w.set_ulpi(false);
+            w.set_utmi_16_bits(true);
+            w.set_timeout_calibration(TIMEOUT_CALIBRATION);
+        }
+    });
 }
 
 /// Spins until `done`, for what the core does at once.

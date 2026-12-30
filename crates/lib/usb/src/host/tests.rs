@@ -121,11 +121,12 @@ impl Fake {
 impl HostController for Fake {
     const SPEED: Speed = Speed::Full;
 
-    fn start(&self) {
+    async fn start(&self) -> hal::Result<()> {
         self.change(|state| state.is_started = true);
+        Ok(())
     }
 
-    fn stop(&self) {
+    async fn stop(&self) {
         self.change(|state| (state.is_started, state.is_connected) = (false, false));
     }
 

@@ -387,7 +387,8 @@ board makes the concrete types and hands them to the drivers.
   `usb::HostEvent`s that a device came or went, resets the bus, and moves whole
   transfers through `Pipe`s, each of which is an endpoint of a device: `control`,
   `write` and `read` with slices of an `IoBuffer`. A transfer that is dropped is
-  cancelled. Enumeration is up to the stack, which is the same crate.
+  cancelled. The `split` of a pipe names the hub that a slower device is behind.
+  Enumeration is up to the stack, which is the same crate.
 - **SD buses.** An `sdmmc::Host` runs a `Command` on one of its slots, with
   the slot's `Config`: its width and frequency, which it sets up for each
   command, as slots may share a clock. Data is a part of an

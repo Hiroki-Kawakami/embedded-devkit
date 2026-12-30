@@ -11,7 +11,7 @@ and interrupts, and owns them; see [the shared IPs](../../../../docs/architectur
 | `dw_axi_dmac` | the AXI DMA controller: one block from memory to a peripheral |
 | `dw_mipi_dsi` | the MIPI DSI host and its PHY: commands and video |
 | `dw_mshc` | the mobile storage host: SD commands and their data by its internal DMA |
-| `dwc2` | the USB 2.0 OTG controller (DWC_otg): `device` is a full-speed device, by its internal DMA |
+| `dwc2` | the USB 2.0 OTG controller (DWC_otg) as a `device` or a `host`, up to high speed, by its internal DMA |
 
 ## Layout
 
@@ -74,8 +74,9 @@ the SoC checks on the pin.
 
 ## DWC2
 
-`dwc2` has what the modes of the controller share, and `dwc2::device` the device.
-There is no host.
+`dwc2` has what the modes of the controller share, `dwc2::device` the device and
+`dwc2::host` the host. Both are told the `Phy`, the dedicated one for full and low
+speed or one with UTMI+ of 16 bits for all.
 
 `device::Controller` has the registers, the state of the endpoints and the
 signals that its handler, `handler`, wakes. The SoC resets and clocks it, and
@@ -85,6 +86,20 @@ anywhere. The FIFO memory and the DMA memory are divided as endpoints open, anew
 after each bus reset; `open` fails with `Unsupported` when either runs out, and
 for isochronous endpoints. VBUS is taken to be there: without the host, the bus
 is only suspended.
+
+The SoC resets and clocks a `host::Controller`, routes its interrupt to
+`host::handler`, and pulls the data lines down if the core does not. The DMA takes
+the buffers of the callers, which have to start at a multiple of 4 bytes; only the
+packets that do not fit, or whose size is no multiple of 4, are copied. Each of
+the 32 pipes has one transfer at a time, and the others wait. A transfer has a
+channel of the core while it runs, and an interrupt transfer only for each of its
+transactions, so there can be more pipes than channels; bulk transfers leave the
+last four to the others.
+
+Devices of full and low speed behind a high-speed hub are reached by split
+transactions, for control, bulk and interrupt endpoints. Isochronous endpoints
+are `Unsupported`. Once a device is gone, the core is reset before
+`HostEvent::Connected` can come again.
 
 ## MIPI DSI
 

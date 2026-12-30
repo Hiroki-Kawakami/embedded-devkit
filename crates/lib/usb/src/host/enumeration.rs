@@ -53,8 +53,15 @@ impl Enumerator {
     }
 
     fn open(&self, address: u8, speed: Speed, max_packet: u16) -> Result<ControlPipe> {
-        let config =
-            PipeConfig { address, speed, endpoint: 0, kind: EndpointType::Control, max_packet, interval: 0 };
+        let config = PipeConfig {
+            address,
+            speed,
+            split: None,
+            endpoint: 0,
+            kind: EndpointType::Control,
+            max_packet,
+            interval: 0,
+        };
         Ok(ControlPipe::new(self.controller.clone(), self.controller.open(&config)?))
     }
 

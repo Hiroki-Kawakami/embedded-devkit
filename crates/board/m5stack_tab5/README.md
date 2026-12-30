@@ -11,11 +11,15 @@ USB-C port is the SoC's USB Serial/JTAG controller. It extends
 
 That of [`generic_esp32p4`](../generic_esp32p4/README.md#console).
 
-## USB device
+## USB
 
-The USB port, that of [`generic_esp32p4`](../generic_esp32p4/README.md#usb-device),
-is USB-C, which the USB Serial/JTAG controller loses while the device is
-connected.
+The ports are those of [`generic_esp32p4`](../generic_esp32p4/README.md#usb): the
+full-speed one is USB-C, and the high-speed one USB-A.
+
+- **USB-C** cannot supply 5 V. As a host, it needs them from elsewhere. The USB
+  Serial/JTAG controller loses it while a device is connected or a host started.
+- **USB-A** supplies 5 V only while its host is started. Do not plug in what
+  supplies 5 V itself then: the switch does not block it while it is on.
 
 ## Pins
 
@@ -35,7 +39,7 @@ connected.
 | IO expander 0x43 | | IO expander 0x44 | |
 |---|---|---|---|
 | 0 | RF_INT_EXT_SWITCH, low | 0 | WLAN_PWR_EN, high |
-| 1 | SPK_EN, low until the speaker is used | 3 | USB5V_EN, low |
+| 1 | SPK_EN, low until the speaker is used | 3 | USB5V_EN, low until the USB host starts |
 | 2 | EXT5V_EN, high | 4 | PWROFF, low |
 | 4 | LCD_RST, high | 5 | CHG_QC_EN_N, low |
 | 5 | TP_RST, high | 6 | CHG_STAT, input |

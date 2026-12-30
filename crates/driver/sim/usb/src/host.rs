@@ -148,11 +148,12 @@ impl Drop for Transfer {
 impl HostController for SimHostController {
     const SPEED: Speed = Speed::High;
 
-    fn start(&self) {
+    async fn start(&self) -> Result<()> {
         ENABLE.write_value(1);
+        Ok(())
     }
 
-    fn stop(&self) {
+    async fn stop(&self) {
         ENABLE.write_value(0);
     }
 

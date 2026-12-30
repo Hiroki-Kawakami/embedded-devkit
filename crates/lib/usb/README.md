@@ -103,7 +103,7 @@ loop {
 ```
 
 `Host::start` spawns a thread for the port, with the setting `usb.host_thread`, by
-default 4096 bytes and priority 6. It enumerates a device that is plugged in, up to
+default 6144 bytes and priority 6. It enumerates a device that is plugged in, up to
 three times if that fails, and selects its first configuration. `devices` are those
 that are there, and `watch` tells of them and then of what comes and goes, in order.
 `stop` lets go of them; the port is free once the last `Device` is dropped.

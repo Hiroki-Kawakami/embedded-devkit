@@ -4,5 +4,6 @@ fun devkit => devkit.app {
   default_target = "sim",
   targets = {
     sim = { board = "generic_sim" },
+    tab5 = { board = "m5stack_tab5" },
   },
 }

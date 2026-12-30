@@ -29,8 +29,8 @@ pub struct AnyHostController(Arc<dyn DynHostController>);
 
 trait DynHostController: Send + Sync {
     fn speed(&self) -> Speed;
-    fn start(&self);
-    fn stop(&self);
+    fn start(&self) -> Operation<'_, hal::Result<()>>;
+    fn stop(&self) -> Operation<'_, ()>;
     fn event(&self) -> Operation<'_, HostEvent>;
     fn is_connected(&self) -> bool;
     fn reset(&self) -> Operation<'_, hal::Result<Speed>>;
@@ -49,12 +49,12 @@ impl<C: HostController> DynHostController for Bound<C> {
         C::SPEED
     }
 
-    fn start(&self) {
-        self.0.start();
+    fn start(&self) -> Operation<'_, hal::Result<()>> {
+        Box::pin(self.0.start())
     }
 
-    fn stop(&self) {
-        self.0.stop();
+    fn stop(&self) -> Operation<'_, ()> {
+        Box::pin(self.0.stop())
     }
 
     fn event(&self) -> Operation<'_, HostEvent> {
@@ -104,12 +104,12 @@ impl AnyHostController {
         self.0.speed()
     }
 
-    pub fn start(&self) {
-        self.0.start();
+    pub async fn start(&self) -> hal::Result<()> {
+        self.0.start().await
     }
 
-    pub fn stop(&self) {
-        self.0.stop();
+    pub async fn stop(&self) {
+        self.0.stop().await;
     }
 
     pub async fn event(&self) -> HostEvent {

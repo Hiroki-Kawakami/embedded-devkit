@@ -8,14 +8,15 @@ crystal, and nothing else, with the defaults of ESP-IDF. Boards with an ESP32-P4
 |---|---|
 | `init_bootloader` | for the bootloader: starts the console |
 | `init_early` | for `entry!`, before the SoC: logs to the bootloader's console |
-| `init` | for `entry!`, once the [device](../../devkit/docs/device.md) thread runs: moves the console to a serial device, and registers the USB port |
+| `init` | for `entry!`, once the [device](../../devkit/docs/device.md) thread runs: moves the console to a serial device, and registers the USB ports |
+| `usb::set_full_speed_supply`, `usb::set_high_speed_supply` | for the `init` of a board that can switch the 5 V of [a USB port](#usb) |
 
 ## Settings
 
 | setting | values | default | |
 |---|---|---|---|
 | `board.console` | `usb`, `uart0` | `uart0` | where logs and panics go; cfg `generic_esp32p4_console` |
-| `board.usb_pins` | `gpio24_25`, `gpio26_27` | `gpio26_27` | where the connector of [the USB device](#usb-device) is; cfg `generic_esp32p4_usb_pins` |
+| `board.usb_pins` | `gpio24_25`, `gpio26_27` | `gpio26_27` | where the connector of [the full-speed USB port](#usb) is; cfg `generic_esp32p4_usb_pins` |
 
 ## Console
 
@@ -38,11 +39,24 @@ then the report.
 Once the devices start, the console keeps the port. Applications get `InUse` for
 its interrupt, and with `uart0` for `Uart0`, GPIO37 and GPIO38.
 
-## USB device
+## USB
 
-The [USB port](../../devkit/docs/device.md#usb-ports) is that of the full-speed
-[USB OTG controller](../../soc/esp32p4/README.md#usb-otg), for an application's
-own functions with [`devkit_usb`](../../lib/usb/README.md):
+Each [USB OTG controller](../../soc/esp32p4/README.md#usb-otg) has a
+[USB port](../../devkit/docs/device.md#usb-ports), the full-speed one first. Both
+can be a device or a host, whichever an application takes, with
+[`devkit_usb`](../../lib/usb/README.md). They are told apart by their speed:
+
+```rust
+let port = UsbPort::find(|info| info.host.as_ref().is_some_and(|host| host.speed == Speed::High)).next().unwrap();
+let host = devkit_usb::host::Host::start(port.host()?)?;
+```
+
+The 5 V for the devices at a host are up to the board. One that can switch them
+gives the pin to `usb::set_full_speed_supply` or `usb::set_high_speed_supply`,
+which has it high from the start of the host to its stop, and never for a device.
+Without it, the host runs all the same, for devices that are powered otherwise.
+
+A device has an application's own functions:
 
 ```rust
 let port = UsbPort::first().unwrap();

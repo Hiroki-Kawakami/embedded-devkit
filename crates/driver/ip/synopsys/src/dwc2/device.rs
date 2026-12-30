@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * The DWC2 as a full-speed device, moving data by its internal DMA.
+ * The DWC2 as a device, moving data by its internal DMA.
  */
 
 use core::ptr;
@@ -13,7 +13,9 @@ use devkit::hal::{Error, Result};
 use devkit::sync::{Signal, Spinlock};
 
 use super::regs::*;
-use super::{ALL_TX_FIFOS, Memory, Parameters, flush_rx, flush_tx, force_mode, reset_core, settle};
+use super::{
+    ALL_TX_FIFOS, Memory, Parameters, Phy, flush_rx, flush_tx, force_mode, reset_core, select_phy, settle,
+};
 
 /// What the DMA memory holds besides the buffers of the endpoints: SETUP
 /// packets, then the data of EP0.
@@ -22,7 +24,10 @@ const EP0_BUFFER: usize = 64;
 const FIRST_BUFFER: usize = 128;
 const BUFFER_ALIGN: usize = 64;
 /// What a bulk endpoint moves between two interrupts, if there is room.
-const BULK_CHUNK: usize = 512;
+const FULL_SPEED_CHUNK: usize = 512;
+const HIGH_SPEED_CHUNK: usize = 4096;
+const FULL_SPEED_MAX_PACKET: usize = 64;
+const HIGH_SPEED_MAX_PACKET: usize = 1024;
 const EP0_MAX_PACKET: usize = 64;
 const MAX_ENDPOINTS: usize = 16;
 const SLOTS: usize = 2 * MAX_ENDPOINTS;
@@ -31,8 +36,10 @@ const EP0_OUT: usize = 1;
 
 const TX_FIFO_MIN_WORDS: usize = 16;
 const SETUP_COUNT: u32 = 3;
-const FULL_SPEED_48MHZ: u32 = 3;
+const SPEED_HIGH: u32 = 0;
+const SPEED_FULL_48MHZ: u32 = 3;
 const BURST_INCR4: u32 = 3;
+/// For both PHYs.
 const TURNAROUND: u32 = 5;
 
 const PENDING_RESET: u8 = 1 << 0;
@@ -65,6 +72,8 @@ struct State {
     /// By slot: transfers done, endpoints open.
     done: u32,
     open: u32,
+    /// Closed since the transfer began, even if open again.
+    closed: u32,
     next_buffer: usize,
     rx_words: usize,
     /// The TX FIFOs are taken from the top of the FIFO memory down.
@@ -108,6 +117,7 @@ impl Controller {
                 status_in: false,
                 done: 0,
                 open: 0,
+                closed: 0,
                 next_buffer: FIRST_BUFFER,
                 rx_words: 0,
                 tx_bottom: 0,
@@ -122,10 +132,12 @@ impl Controller {
 
     /// Sets up the controller that the SoC has just reset and clocked, as a
     /// device that is not connected. From a thread. `memory` is at least 1 KB;
-    /// 4 KB lets bulk endpoints move several packets at once.
+    /// 4 KB, or 16 KB at high speed, let a few bulk endpoints move several
+    /// packets at once.
     pub fn init(&self, memory: Memory) -> Result<()> {
         let regs = self.regs;
-        assert!(memory.len >= FIRST_BUFFER + BULK_CHUNK);
+        let phy = self.parameters.phy;
+        assert!(memory.len >= FIRST_BUFFER + FULL_SPEED_CHUNK);
         self.state.with(|state| {
             state.memory = memory;
             state.pending = 0;
@@ -134,13 +146,11 @@ impl Controller {
             state.done = 0;
             state.slots = [NO_SLOT; SLOTS];
         });
-        regs.gusbcfg().modify(|w| w.set_full_speed_phy(true));
+        select_phy(regs, phy);
         reset_core(regs)?;
         regs.pcgcctl().write(|w| w.0 = 0);
-        regs.gusbcfg().modify(|w| {
-            w.set_full_speed_phy(true);
-            w.set_turnaround(TURNAROUND);
-        });
+        select_phy(regs, phy);
+        regs.gusbcfg().modify(|w| w.set_turnaround(TURNAROUND));
         force_mode(regs, false);
         regs.dctl().modify(|w| w.set_soft_disconnect(true));
         // Without VBUS sensing, the core is told that VBUS is there.
@@ -149,7 +159,7 @@ impl Controller {
             w.set_bvalid_override(true);
         });
         regs.dcfg().modify(|w| {
-            w.set_speed(FULL_SPEED_48MHZ);
+            w.set_speed(if phy == Phy::Utmi16 { SPEED_HIGH } else { SPEED_FULL_48MHZ });
             w.set_stall_nonzero_status(true);
         });
         self.state.with(|state| self.reset_fifos(state));
@@ -272,23 +282,28 @@ impl Controller {
         self.regs.dcfg().modify(|w| w.set_address(address.into()));
     }
 
-    /// `Unsupported` for isochronous endpoints, or without FIFO or DMA memory
-    /// left for it.
+    /// `Unsupported` for isochronous endpoints and more than one packet in a
+    /// microframe, or without FIFO or DMA memory left for it.
     pub fn open(&self, address: u8, kind: EndpointType, max_packet: u16) -> Result<()> {
         let n = address as usize & 0x7f;
         let max_packet = usize::from(max_packet);
         if n == 0 || n >= self.parameters.endpoints || kind == EndpointType::Control || max_packet == 0 {
             return Err(Error::InvalidArgument);
         }
-        if kind == EndpointType::Isochronous || max_packet > EP0_MAX_PACKET {
-            return Err(Error::Unsupported);
-        }
         let index = slot(address);
         let input = address & 0x80 != 0;
         self.state.with(|state| {
+            let (limit, chunk) = if state.speed == Speed::High {
+                (HIGH_SPEED_MAX_PACKET, HIGH_SPEED_CHUNK)
+            } else {
+                (FULL_SPEED_MAX_PACKET, FULL_SPEED_CHUNK)
+            };
+            if kind == EndpointType::Isochronous || max_packet > limit {
+                return Err(Error::Unsupported);
+            }
             let mut entry = state.slots[index];
             if entry.size < max_packet {
-                let chunk = if kind == EndpointType::Bulk { BULK_CHUNK } else { max_packet };
+                let chunk = if kind == EndpointType::Bulk { chunk } else { max_packet };
                 let left = state.memory.len - state.next_buffer;
                 let size = [chunk, max_packet]
                     .map(|size| size.next_multiple_of(BUFFER_ALIGN))
@@ -395,6 +410,7 @@ impl Controller {
         if address & 0x80 == 0 || n == 0 || n >= self.parameters.endpoints {
             return Err(Error::InvalidArgument);
         }
+        self.state.with(|state| state.closed &= !(1 << index));
         let mut offset = 0;
         loop {
             let started = self.state.with(|state| {
@@ -429,7 +445,10 @@ impl Controller {
         if address & 0x80 != 0 || n == 0 || n >= self.parameters.endpoints || buffer.is_empty() {
             return Err(Error::InvalidArgument);
         }
-        let max_packet = self.state.with(|state| state.slots[index].max_packet);
+        let max_packet = self.state.with(|state| {
+            state.closed &= !(1 << index);
+            state.slots[index].max_packet
+        });
         if max_packet == 0 {
             return Err(Error::Closed);
         }
@@ -622,6 +641,7 @@ impl Controller {
             self.regs.doepint(n).write(|w| w.0 = u32::MAX);
         }
         state.open &= !(1 << index);
+        state.closed |= 1 << index;
     }
 
     fn bus_reset(&self, state: &mut State) {
@@ -717,7 +737,7 @@ fn ep0_aborted(state: &State, _slot: usize) -> bool {
 }
 
 fn endpoint_aborted(state: &State, slot: usize) -> bool {
-    state.open & (1 << slot) == 0
+    state.open & !state.closed & (1 << slot) == 0
 }
 
 fn copy_in(memory: Memory, offset: usize, data: &[u8]) {

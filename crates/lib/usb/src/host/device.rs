@@ -114,6 +114,7 @@ impl Inner {
             let config = PipeConfig {
                 address: self.identity.address,
                 speed: self.identity.speed,
+                split: None,
                 endpoint: endpoint.address,
                 kind: endpoint.kind(),
                 max_packet: endpoint.max_packet,

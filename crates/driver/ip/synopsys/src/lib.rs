@@ -6,7 +6,7 @@
  * control. The SoC's crate gives them addresses, clocks, pins and interrupts.
  */
 
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 
 pub mod dw_apb_i2c;
 pub mod dw_apb_ssi;
