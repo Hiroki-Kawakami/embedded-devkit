@@ -27,14 +27,19 @@ const ISOCHRONOUS_PACKET: usize = 16;
 const HEADER: usize = 48;
 const PATH: usize = 256;
 const BUS_ID: usize = 32;
+/// What there is about a device, from its path on.
+const RECORD: usize = 312;
 
 /// Before there is a buffer of a size that may be wrong.
 const MAX_LENGTH: usize = 16 << 20;
 
-const SPEED_FULL: u32 = 2;
-const SPEED_HIGH: u32 = 3;
+pub const SPEED_LOW: u32 = 1;
+pub const SPEED_FULL: u32 = 2;
+pub const SPEED_HIGH: u32 = 3;
 
 /// Of Linux, negative in `Reply::Submit`.
+pub const ENOENT: i32 = 2;
+pub const ENODEV: i32 = 19;
 pub const EPIPE: i32 = 32;
 pub const EPROTO: i32 = 71;
 pub const EOVERFLOW: i32 = 75;
@@ -79,7 +84,7 @@ pub enum Reply {
     Unlink { sequence: u32, status: i32 },
 }
 
-fn invalid(what: String) -> io::Error {
+pub fn invalid(what: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what)
 }
 
@@ -167,15 +172,19 @@ pub fn write_import(stream: &mut impl Write, exported: Option<&Exported>) -> io:
     stream.write_all(&out)
 }
 
-/// `None` once the client is gone.
-pub fn read_command(stream: &mut impl Read) -> io::Result<Option<Command>> {
+/// `None` once the other side is gone.
+fn read_header(stream: &mut impl Read) -> io::Result<Option<[u8; HEADER]>> {
     let mut header = [0; HEADER];
     match stream.read_exact(&mut header) {
-        Err(error) if matches!(error.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset) => {
-            return Ok(None);
-        }
-        result => result?,
+        Ok(()) => Ok(Some(header)),
+        Err(error) if matches!(error.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset) => Ok(None),
+        Err(error) => Err(error),
     }
+}
+
+/// `None` once the client is gone.
+pub fn read_command(stream: &mut impl Read) -> io::Result<Option<Command>> {
+    let Some(header) = read_header(stream)? else { return Ok(None) };
     let sequence = word(&header, 4);
     match word(&header, 0) {
         SUBMIT => {
@@ -220,4 +229,81 @@ pub fn write_reply(stream: &mut impl Write, reply: &Reply) -> io::Result<()> {
     out.resize(HEADER, 0);
     out.extend(data);
     stream.write_all(&out)
+}
+
+/// A device that was imported, as the server tells.
+pub struct Imported {
+    /// What commands are for.
+    pub id: u32,
+    pub speed: u32,
+}
+
+/// The import of a device by a client. `None` if the server refuses it.
+pub fn import(stream: &mut (impl Read + Write), bus_id: &str) -> io::Result<Option<Imported>> {
+    if bus_id.len() >= BUS_ID {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("there is no bus id `{bus_id}`")));
+    }
+    let mut out = header(REQUEST_IMPORT, true);
+    out.extend(padded(bus_id, BUS_ID));
+    stream.write_all(&out)?;
+    let mut reply = [0; 8];
+    stream.read_exact(&mut reply)?;
+    if (half(&reply, 0), half(&reply, 2)) != (VERSION, REPLY_IMPORT) {
+        return Err(invalid(format!("not a server of USB/IP: {reply:02x?}")));
+    }
+    if word(&reply, 4) != 0 {
+        return Ok(None);
+    }
+    let mut record = [0; RECORD];
+    stream.read_exact(&mut record)?;
+    let [bus, device, speed] = [0, 4, 8].map(|at| word(&record, PATH + BUS_ID + at));
+    Ok(Some(Imported { id: bus << 16 | device, speed }))
+}
+
+fn command(words: [u32; 9], setup: [u8; 8]) -> Vec<u8> {
+    [&words.map(u32::to_be_bytes).concat()[..], &[0; 4], &setup].concat()
+}
+
+pub fn submit(id: u32, submit: &Submit) -> Vec<u8> {
+    let &Submit { sequence, endpoint, is_in, length, zero_packet, setup, ref data, .. } = submit;
+    let direction = if is_in { DIRECTION_IN } else { 0 };
+    let flags = if zero_packet { ZERO_PACKET } else { 0 };
+    let start_frame = 0;
+    let words = [SUBMIT, sequence, id, direction, endpoint.into(), flags, length as u32, start_frame, NOT_ISOCHRONOUS];
+    let mut out = command(words, setup);
+    out.extend(data);
+    out
+}
+
+pub fn unlink(id: u32, sequence: u32, target: u32) -> Vec<u8> {
+    command([UNLINK, sequence, id, 0, 0, target, 0, 0, 0], [0; 8])
+}
+
+pub struct ReplyHeader {
+    pub is_unlink: bool,
+    pub sequence: u32,
+    pub status: i32,
+    /// The data follows if the transfer was to the host.
+    pub length: usize,
+}
+
+/// `None` once the server is gone.
+pub fn read_reply_header(stream: &mut impl Read) -> io::Result<Option<ReplyHeader>> {
+    let Some(header) = read_header(stream)? else { return Ok(None) };
+    let is_unlink = match word(&header, 0) {
+        RET_SUBMIT => false,
+        RET_UNLINK => true,
+        command => return Err(invalid(format!("there is no answer {command}"))),
+    };
+    let length = if is_unlink { 0 } else { word(&header, 24) as usize };
+    if length > MAX_LENGTH {
+        return Err(invalid(format!("a transfer of {length} bytes")));
+    }
+    Ok(Some(ReplyHeader { is_unlink, sequence: word(&header, 4), status: word(&header, 20) as i32, length }))
+}
+
+pub fn read_data(stream: &mut impl Read, length: usize) -> io::Result<Vec<u8>> {
+    let mut data = vec![0; length];
+    stream.read_exact(&mut data)?;
+    Ok(data)
 }

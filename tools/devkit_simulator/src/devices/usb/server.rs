@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use super::Port;
+use super::device::Port;
 use super::usbip::{self, Command, Exported, Reply, Request, Submit};
 
 /// Of the only device.

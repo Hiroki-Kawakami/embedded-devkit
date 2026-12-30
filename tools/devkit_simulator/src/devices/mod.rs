@@ -30,9 +30,7 @@ mod sd_card;
 mod touch;
 #[path = "../../../../crates/driver/sim/touch/src/protocol.rs"]
 pub mod touch_protocol;
-mod usb;
-#[path = "../../../../crates/driver/sim/usb/src/protocol.rs"]
-pub mod usb_protocol;
+pub mod usb;
 
 pub use audio::{Audio, Format as AudioFormat, Heard, Listener};
 pub use blitter::Blitter;
@@ -43,7 +41,7 @@ pub use imu::{Imu, Lies};
 pub use random::Random;
 pub use sd_card::{Access, Choice, SdCard, Shown as ShownSdCard};
 pub use touch::Touch;
-pub use usb::Usb;
+pub use usb::{UsbDevice, UsbHost};
 
 /// Of the host, for what stays after the simulator ends. Nothing does without
 /// them.
@@ -64,7 +62,8 @@ pub struct Devices {
     pub imu: Arc<Imu>,
     pub sd_card: Arc<SdCard>,
     pub audio: Arc<Audio>,
-    pub usb: Arc<Usb>,
+    pub usb_device: Arc<UsbDevice>,
+    pub usb_host: Arc<UsbHost>,
     slots: Vec<Slot>,
 }
 
@@ -78,7 +77,8 @@ impl Devices {
         let imu = Arc::new(Imu::default());
         let sd_card = Arc::new(SdCard::new(saved));
         let audio = Arc::new(Audio::default());
-        let usb = Arc::new(Usb::default());
+        let usb_device = Arc::new(UsbDevice::default());
+        let usb_host = Arc::new(UsbHost::default());
         let slot = |address, interrupt, part: Arc<dyn Part>| Slot { address, interrupt, part };
         let slots = vec![
             slot(CONSOLE, Some(CONSOLE_INTERRUPT), console.clone()),
@@ -90,9 +90,10 @@ impl Devices {
             slot(imu_protocol::ADDRESS, None, imu.clone()),
             slot(sd_card::protocol::ADDRESS, Some(sd_card::protocol::INTERRUPT), sd_card.clone()),
             slot(audio_protocol::ADDRESS, Some(audio_protocol::INTERRUPT), audio.clone()),
-            slot(usb_protocol::ADDRESS, Some(usb_protocol::INTERRUPT), usb.clone()),
+            slot(usb::device_protocol::ADDRESS, Some(usb::device_protocol::INTERRUPT), usb_device.clone()),
+            slot(usb::host_protocol::ADDRESS, Some(usb::host_protocol::INTERRUPT), usb_host.clone()),
         ];
-        Ok(Self { console, flash, display, touch, imu, sd_card, audio, usb, slots })
+        Ok(Self { console, flash, display, touch, imu, sd_card, audio, usb_device, usb_host, slots })
     }
 
     pub fn slots(&self) -> &[Slot] {

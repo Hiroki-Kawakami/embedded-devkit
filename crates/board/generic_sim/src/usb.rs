@@ -7,7 +7,7 @@ use alloc::string::String;
 
 use devkit::device::usb::{DeviceInfo, DeviceRole, UsbPort};
 use devkit::hal::usb::Speed;
-use driver_sim_usb::SimUsb;
+use driver_sim_usb::{SimUsb, SimUsbHost};
 
 /// That of pid.codes for tests.
 const VENDOR_ID: u16 = 0x1209;
@@ -29,4 +29,7 @@ pub(crate) fn register() {
         ..DeviceInfo::default()
     };
     UsbPort::register(SimUsb::new(ROLE, info));
+    if cfg!(generic_sim_usb_host) {
+        UsbPort::register(SimUsbHost::new());
+    }
 }

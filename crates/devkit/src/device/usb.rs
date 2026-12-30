@@ -17,10 +17,16 @@ use super::{Device, DeviceClass, Error, Result};
 use crate::hal;
 use crate::hal::usb::{DeviceController, EndpointType, Event, Speed};
 
+mod host;
+
+pub use host::{AnyHostController, HostPort, HostRole};
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Info {
     /// What the port is as a device to a host, if it can be one.
     pub device: Option<DeviceRole>,
+    /// What it is as a host to devices, if it can be one.
+    pub host: Option<HostRole>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -66,6 +72,12 @@ pub trait Driver: Any + Send + Sync {
     /// Takes the port as a device, not connected yet, until the controller is
     /// dropped. `InUse` while it is taken. From a thread.
     fn device(&self) -> hal::Result<DevicePort> {
+        Err(hal::Error::Unsupported)
+    }
+
+    /// Takes the port as a host, not started yet, in the same way. If the port
+    /// powers its devices, that is from the start of the controller to its stop.
+    fn host(&self) -> hal::Result<HostPort> {
         Err(hal::Error::Unsupported)
     }
 }
@@ -278,11 +290,20 @@ impl UsbPort {
     /// The hardware is not touched before. `InUse` while it is taken,
     /// `Unsupported` if it cannot be one. From a thread.
     pub fn device(&self) -> Result<DevicePort> {
-        self.live()?.device().map_err(|error| match error {
-            hal::Error::InUse => Error::InUse,
-            hal::Error::Unsupported => Error::Unsupported,
-            error => error.into(),
-        })
+        self.live()?.device().map_err(taking)
+    }
+
+    /// Takes the port as a host to devices, as `device` does.
+    pub fn host(&self) -> Result<HostPort> {
+        self.live()?.host().map_err(taking)
+    }
+}
+
+fn taking(error: hal::Error) -> Error {
+    match error {
+        hal::Error::InUse => Error::InUse,
+        hal::Error::Unsupported => Error::Unsupported,
+        error => error.into(),
     }
 }
 

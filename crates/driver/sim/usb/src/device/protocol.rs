@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * Where the USB controller is and its registers. The simulator compiles this
- * file too, so it depends on nothing.
+ * Where the USB device controller is and its registers. The simulator compiles
+ * this file too, so it depends on nothing.
  */
 
 pub const ADDRESS: usize = 0x1000_a000;

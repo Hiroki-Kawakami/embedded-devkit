@@ -538,25 +538,33 @@ A USB port is a connector of the board, not the controller behind it. Its `Info`
 has what the port is in each role that it can have: `device`, with the fastest
 speed that it runs at, is `None` if it cannot be a device to a host. Its
 `detects_attach` tells whether the port finds out that a host is attached or
-gone. If not, a host that is gone looks as one that suspended the device.
+gone. If not, a host that is gone looks as one that suspended the device. `host`,
+with the fastest speed, too, is `None` if it cannot be a host to devices.
 
 ```rust
-let port = UsbPort::first().unwrap().device()?;
+let port = UsbPort::find(|info| info.device.is_some()).next().unwrap().device()?;
 let mut device = devkit_usb::device::Device::new(port);
+
+let port = UsbPort::find(|info| info.host.is_some()).next().unwrap().host()?;
+let host = devkit_usb::host::Host::start(port)?;
 ```
 
 `device` takes the port in that role, and returns a `DevicePort`: the
 `Controller`, which is any `DeviceController` of [the HAL](../README.md#hal), and
 the `DeviceInfo` of the board, which an application may change.
-[`devkit_usb`](../../lib/usb/README.md) runs a device on it. The port is
-taken until the last clone of the `Controller` is dropped; until then, `device`
-returns `InUse`. The hardware is not touched before a port is taken, so what else
+`host` takes it in the other one, and returns a `HostPort` with an
+`AnyHostController`, which is any `HostController`.
+[`devkit_usb`](../../lib/usb/README.md) runs a device or a host on it. The port is
+taken until the last clone of the controller is dropped; until then, both return
+`InUse`. The hardware is not touched before a port is taken, so what else
 uses the connector keeps working.
 
 ### Drivers
 
-A driver has `info`, and `device` if the port can be one: it makes the
-controller, not connected yet, and returns `InUse` while there is one.
+A driver has `info`, and `device` and `host` as far as the port can be one: they
+make the controller, not connected or started yet, and return `InUse` while there
+is one, of either role. If the port powers the devices at it, the driver turns that
+on as the host controller starts, and off as it stops.
 
 ## Tests
 

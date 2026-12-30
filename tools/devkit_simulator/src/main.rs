@@ -47,7 +47,10 @@ usage: devkit-simulator [options] <file>
   --gdb PORT         halt at the start, and wait for GDB at this port
   --usb-listen ADDRESS:PORT
                      let USB/IP clients at this address use the USB device of the
-                     program";
+                     program
+  --usb-attach ADDRESS[:PORT][/BUSID]
+                     plug a device of the USB/IP server at this address into the
+                     USB host of the program, once there is one";
 
 const TIMEOUT_STATUS: u8 = 124;
 /// How long `--attached` waits for its first client.
@@ -65,6 +68,7 @@ struct Options {
     script: Option<PathBuf>,
     gdb: Option<u16>,
     usb_listen: Option<String>,
+    usb_attach: Option<String>,
 }
 
 fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -93,6 +97,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--view" => options.view = Some(value.into()),
             "--script" => options.script = Some(value.into()),
             "--usb-listen" => options.usb_listen = Some(value),
+            "--usb-attach" => options.usb_attach = Some(value),
             "--gdb" => {
                 options.gdb = Some(value.parse().map_err(|_| format!("--gdb: `{value}` is not a port"))?);
             }
@@ -190,8 +195,12 @@ fn run(options: &Options) -> Result<ExitCode, String> {
         None => None,
     };
     if let Some(address) = &options.usb_listen {
-        let address = session.devices().usb.listen(address).map_err(|e| format!("--usb-listen: {e}"))?;
+        let address = session.devices().usb_device.listen(address).map_err(|e| format!("--usb-listen: {e}"))?;
         eprintln!("simulator: USB/IP at {address}, bus id 1-1");
+    }
+    if let Some(target) = &options.usb_attach {
+        let (address, bus_id) = target.split_once('/').map_or((&target[..], None), |(a, b)| (a, Some(b)));
+        session.devices().usb_host.attach_later(address, bus_id);
     }
     let _socket = match (&hub, socket) {
         (Some(hub), Some(socket)) => {

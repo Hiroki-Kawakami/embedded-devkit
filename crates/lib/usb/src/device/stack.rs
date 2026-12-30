@@ -376,7 +376,7 @@ impl State {
     }
 
     fn endpoints(&self) -> &[EndpointInfo] {
-        &self.descriptors.configs[self.speed as usize].endpoints
+        &self.descriptors.at(self.speed).endpoints
     }
 
     fn active_endpoint(&self, address: u8) -> Option<EndpointInfo> {
@@ -464,7 +464,7 @@ impl State {
     }
 
     fn set_interface(&mut self, interface: u8, alternate: u8) -> bool {
-        if !has_alternate(&self.descriptors.configs[self.speed as usize], interface, alternate) {
+        if !has_alternate(self.descriptors.at(self.speed), interface, alternate) {
             return false;
         }
         let index = interface as usize;

@@ -129,7 +129,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 | [`devkit_ui`](crates/lib/ui/README.md) | user interfaces from components, with layout, touch, themes and transitions |
 | [`devkit_harness`](crates/lib/harness/README.md) | commands of the console that touch the screen and reset the board, for scripts |
 | [`unicode`](crates/lib/unicode/README.md) | properties of Unicode characters |
-| [`devkit_usb`](crates/lib/usb/README.md) | a USB device stack on the USB ports of a board, with CDC ACM |
+| [`devkit_usb`](crates/lib/usb/README.md) | USB on the ports of a board: a device stack with CDC ACM, and a host stack |
 | [`arch_armv6m`](crates/arch/armv6m/README.md) | ARMv6-M: startup, interrupts, thread switching, atomics |
 | [`arch_armv8m`](crates/arch/armv8m/README.md) | ARMv8-M Mainline with the FPU: startup, interrupts, thread switching, stack limits |
 | [`arch_riscv`](crates/arch/riscv/README.md) | RISC-V: startup, traps, thread switching, for the crates of each ISA |
@@ -148,7 +148,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 | [`driver_sim_display`](crates/driver/sim/display/README.md) | the display of the simulator |
 | [`driver_sim_sd_card`](crates/driver/sim/sd_card/README.md) | the slot for SD cards of the simulator |
 | [`driver_sim_touch`](crates/driver/sim/touch/README.md) | the touch panel of the simulator |
-| [`driver_sim_usb`](crates/driver/sim/usb/README.md) | the USB port of the simulator |
+| [`driver_sim_usb`](crates/driver/sim/usb/README.md) | the USB ports of the simulator |
 | [`soc_rp2`](crates/soc/rp2/README.md) | what Raspberry Pi's SoCs share beyond their peripherals: starting core 1, runners |
 | [`soc_rp2_boot`](crates/soc/rp2/boot/README.md) | bootloader of Raspberry Pi's SoCs, with the RP2040's boot2 |
 | [`soc_rp2040`](crates/soc/rp2040/README.md) | RP2040: registers, clocks, peripherals |

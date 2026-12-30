@@ -42,8 +42,13 @@ pub enum Error {
     /// The hardware reported another error.
     Bus,
     /// The endpoint is not open, or was closed during the transfer: by the
-    /// host, a reset or a control transfer that came first.
+    /// host, a reset or a control transfer that came first. At a host, the
+    /// device is gone.
     Closed,
+    /// The device refused the transfer.
+    Stall,
+    /// More came than there was room for.
+    Overflow,
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

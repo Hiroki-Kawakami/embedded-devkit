@@ -3,19 +3,16 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use std::boxed::Box;
 use std::future::pending;
 use std::string::String;
-use std::sync::Once;
-use std::vec;
 use std::vec::Vec;
 
 use super::*;
 use crate::Setup;
 use crate::cdc::device::{Buffers, Cdc};
+use crate::tests::use_heap;
 use devkit::hal::Result;
 use devkit::hal::usb::{DeviceController, Event};
-use devkit::heap::{Caps, HeapRegion, add_region};
 
 struct Fake<const HIGH: bool>;
 
@@ -74,17 +71,7 @@ fn info() -> DeviceInfo {
 }
 
 fn cdc() -> Cdc {
-    static HEAP: Once = Once::new();
-    HEAP.call_once(|| {
-        let memory = Box::leak(vec![0u64; 4096].into_boxed_slice());
-        let region = HeapRegion {
-            start: memory.as_mut_ptr().cast(),
-            len: memory.len() * 8,
-            caps: Caps::DEFAULT.union(Caps::INTERNAL),
-            cache_line: 1,
-        };
-        unsafe { add_region(region) }.unwrap();
-    });
+    use_heap();
     Cdc::new(Buffers { tx: 16, rx: 16 }).unwrap()
 }
 
@@ -135,7 +122,7 @@ fn high_speed_controllers_have_both_configurations() {
     assert!(descriptors.describe(&mut cdc(), 0, &controller));
 
     let bulk = |speed: Speed| {
-        descriptors.configs[speed as usize].endpoints.iter().find(|e| e.address == 0x82).unwrap().max_packet
+        descriptors.at(speed).endpoints.iter().find(|e| e.address == 0x82).unwrap().max_packet
     };
     assert_eq!((bulk(Speed::Full), bulk(Speed::High)), (64, 512));
     let other = descriptors.config(Speed::High, DESC_OTHER_SPEED_CONFIG);

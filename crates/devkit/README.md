@@ -383,6 +383,11 @@ board makes the concrete types and hands them to the drivers.
   end with `Closed` while the endpoint is not open, such as after a reset.
   Applications take one from a [USB port](docs/device.md#usb-ports), and the
   stack on top is [`devkit_usb`](../lib/usb/README.md).
+- **USB host.** A `usb::HostController` has one port. It reports as
+  `usb::HostEvent`s that a device came or went, resets the bus, and moves whole
+  transfers through `Pipe`s, each of which is an endpoint of a device: `control`,
+  `write` and `read` with slices of an `IoBuffer`. A transfer that is dropped is
+  cancelled. Enumeration is up to the stack, which is the same crate.
 - **SD buses.** An `sdmmc::Host` runs a `Command` on one of its slots, with
   the slot's `Config`: its width and frequency, which it sets up for each
   command, as slots may share a clock. Data is a part of an

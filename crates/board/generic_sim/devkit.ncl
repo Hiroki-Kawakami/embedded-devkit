@@ -6,7 +6,9 @@ fun devkit => devkit.board {
   options = {
     board.usb_speed = devkit.choice ["full", "high"] { default = "high" },
     board.usb_detects_attach = devkit.bool { default = true },
+    board.usb_host = devkit.bool { default = true },
   },
   rustc.cfg.generic_sim_usb_speed = devkit.options.board.usb_speed,
   rustc.cfg.generic_sim_usb_detects_attach = devkit.config.board.usb_detects_attach,
+  rustc.cfg.generic_sim_usb_host = devkit.config.board.usb_host,
 }

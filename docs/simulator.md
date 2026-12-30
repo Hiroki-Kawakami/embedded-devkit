@@ -182,9 +182,19 @@ if nothing was played, or if there is more than fits in an answer of 16 MB, whic
 
 ## USB
 
-A board's [USB port](../crates/devkit/docs/device.md#usb-ports) is a device to a
-host that is a client of [USB/IP](https://docs.kernel.org/usb/usbip_protocol.html).
-Nothing listens for one without `--usb-listen`:
+The cables of a board's [USB ports](../crates/devkit/docs/device.md#usb-ports) are
+connections of [USB/IP](https://docs.kernel.org/usb/usbip_protocol.html): a port that
+is a device is a server, and one that is a host is a client. A program in one
+simulator can so be plugged into that in another:
+
+```sh
+(cd examples/usb && devkit run sim -- --usb-listen 127.0.0.1:3240)
+(cd examples/usb_host && devkit run sim -- --usb-attach 127.0.0.1)
+```
+
+### As a device
+
+Nothing listens for a host without `--usb-listen`:
 
 ```sh
 devkit run sim -- --usb-listen 127.0.0.1:3240
@@ -211,6 +221,30 @@ A reset of the program, or another program, takes the device from the client, wh
 has to attach it again. No time is [skipped](#skipping-idle-time) while a client has
 the device. Isochronous transfers fail.
 
+### As a host
+
+`--usb-attach` plugs a device of a server in at the start, and
+[commands](#commands) do while the program runs:
+
+```sh
+devkit cmd "usb_attach 127.0.0.1"
+devkit cmd usb_detach
+```
+
+The server is another simulator with `--usb-listen`, or `usbipd` on Linux with a
+device that `usbip bind` gave it, whose bus id follows the address. The port of the
+address is 3240 if left out, and the bus id is `1-1`, that of a simulator's device.
+
+There is room for one device. It stays plugged in until `usb_detach`: after a reset
+of the program, or once the server has it again, it comes back. `usb_attach` fails if
+the server does not give the device, while `--usb-attach` waits for it. No time is
+[skipped](#skipping-idle-time) from when the program looks for devices, as long as
+one is to be there.
+
+USB/IP has no bus resets and no addresses. The device sees one reset, by its server,
+as it is plugged in; those by the program only end its transfers, and the address that
+the program gives stays in the simulator.
+
 ## Options
 
 The runner passes on what follows `--`, and sets `--flash`, `--state`,
@@ -227,7 +261,8 @@ The runner passes on what follows `--`, and sets `--flash`, `--state`,
 | `--timeout SECONDS` | stops after this time, with exit status 124 |
 | `--skip-idle` | skips the time in which [nothing happens](#skipping-idle-time) |
 | `--gdb PORT` | halts at the first instruction, and waits for [GDB](#gdb) at this TCP port |
-| `--usb-listen ADDRESS:PORT` | lets USB/IP clients at this TCP address use the [USB device](#usb) of the program |
+| `--usb-listen ADDRESS:PORT` | lets USB/IP clients at this TCP address use the [USB device](#as-a-device) of the program |
+| `--usb-attach ADDRESS[:PORT][/BUSID]` | plugs a device of the USB/IP server at this address into the [USB host](#as-a-host) of the program, once there is one |
 
 A program goes on until it calls `soc_sim::system::exit`, whose argument is the exit
 status, also after a panic.
@@ -264,6 +299,8 @@ the program, which may have its own.
 | `headphone_insert`, `headphone_remove` | puts headphones in the jack, or takes them out |
 | `record_start` | records [what is heard](#audio) from now on |
 | `record_stop` | answers that as a WAV file, for `record_stop > sound.wav`, with how long it is and its format |
+| `usb_attach ADDRESS [BUSID]` | plugs a device of the USB/IP server at this address into the [USB host](#as-a-host), in place of the one that is there |
+| `usb_detach` | takes it out |
 | `reset` | starts the program again, and answers once it has started |
 | `quit` | ends the simulator, with exit status 0 |
 | `help [NAME]` | tells what the commands do, with those of the program that are none of these, or the one that is named |
@@ -410,7 +447,7 @@ registers. A board has those that it registers drivers for:
 | an IMU, for acceleration and angular rate | [`driver_sim_imu`](../crates/driver/sim/imu/README.md) |
 | a slot for [SD cards](#sd-cards) | [`driver_sim_sd_card`](../crates/driver/sim/sd_card/README.md) |
 | an [audio output](#audio) with a speaker and a headphone jack | [`driver_sim_audio`](../crates/driver/sim/audio/README.md) |
-| a [USB](#usb) device controller, at full or high speed | [`driver_sim_usb`](../crates/driver/sim/usb/README.md) |
+| a [USB](#usb) device controller, at full or high speed, and a host controller | [`driver_sim_usb`](../crates/driver/sim/usb/README.md) |
 
 ### The screen in a window
 
@@ -433,12 +470,16 @@ cargo test --release
 ```
 
 With the `app.sim` of [`examples/usb`](../examples/usb/src/main.rs) as
-`DEVKIT_USB_ECHO`, they enumerate it over USB/IP, too, and have its serial port echo:
+`DEVKIT_USB_ECHO`, they enumerate it over USB/IP, too, and have its serial port echo.
+With that of [`examples/usb_host`](../examples/usb_host/src/main.rs) as
+`DEVKIT_USB_HOST`, they also plug the one into the other:
 
 ```sh
 (cd ../../examples/usb && devkit build sim)
+(cd ../../examples/usb_host && devkit build sim)
 DEVKIT_USB_ECHO=../../examples/usb/target/image/sim/release/app.sim \
-  cargo test --release --test usb
+DEVKIT_USB_HOST=../../examples/usb_host/target/image/sim/release/app.sim \
+  cargo test --release --test usb --test usb_host
 ```
 
 This does not include [riscv-tests](https://github.com/riscv-software-src/riscv-tests),

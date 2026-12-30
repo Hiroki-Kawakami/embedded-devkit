@@ -17,5 +17,6 @@ fun devkit => devkit.board {
     soc.psram_size = 0x2000000,
     board.usb_speed = "full",
     board.usb_detects_attach = false,
+    board.usb_host = false,
   },
 }

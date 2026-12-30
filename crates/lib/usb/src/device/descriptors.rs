@@ -161,7 +161,7 @@ fn intern(strings: &mut Vec<String>, text: &str) -> u8 {
 
 pub(crate) struct Descriptors {
     pub info: DeviceInfo,
-    /// By `Speed`; the high-speed one only for controllers that run at it.
+    /// By `index`; the high-speed one only for controllers that run at it.
     pub configs: [SpeedConfig; 2],
     pub strings: Vec<String>,
     /// By interface: the index of its function.
@@ -171,12 +171,20 @@ pub(crate) struct Descriptors {
 
 fn speeds(fastest: Speed) -> &'static [Speed] {
     match fastest {
-        Speed::Full => &[Speed::Full],
         Speed::High => &[Speed::Full, Speed::High],
+        _ => &[Speed::Full],
     }
 }
 
+fn index(speed: Speed) -> usize {
+    (speed == Speed::High).into()
+}
+
 impl Descriptors {
+    pub fn at(&self, speed: Speed) -> &SpeedConfig {
+        &self.configs[index(speed)]
+    }
+
     pub fn new(info: DeviceInfo) -> Self {
         let mut strings = Vec::new();
         for text in [&info.manufacturer, &info.product, &info.serial] {
@@ -191,18 +199,18 @@ impl Descriptors {
     pub fn describe(&mut self, function: &mut dyn Function, owner: usize, controller: &Controller) -> bool {
         let mut counts = [0; 2];
         for &speed in speeds(controller.speed()) {
-            let config = &mut self.configs[speed as usize];
+            let config = &mut self.configs[index(speed)];
             let start = config.bytes.len();
             let first = config.interfaces;
             config.association = None;
             let mut builder = ConfigBuilder { speed, config, strings: &mut self.strings, controller };
             function.describe(&mut builder);
-            let config = &mut self.configs[speed as usize];
+            let config = &mut self.configs[index(speed)];
             if config.error {
                 return false;
             }
             let count = config.interfaces - first;
-            counts[speed as usize] = count;
+            counts[index(speed)] = count;
             if count < 2 {
                 continue;
             }
@@ -243,7 +251,7 @@ impl Descriptors {
     }
 
     pub fn config(&self, speed: Speed, kind: u8) -> Vec<u8> {
-        let config = &self.configs[speed as usize];
+        let config = self.at(speed);
         let total = CONFIG_DESC_BYTES + config.bytes.len();
         let mut attributes = CONFIG_ATTR_RESERVED;
         if self.info.self_powered {

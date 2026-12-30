@@ -13,6 +13,9 @@ extern crate alloc;
 pub mod cdc;
 pub mod descriptor;
 pub mod device;
+pub mod host;
 pub mod request;
+#[cfg(test)]
+mod tests;
 
 pub use devkit::hal::usb::{EndpointType, Setup, Speed};

@@ -15,8 +15,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use devkit_simulator::bus::{Device, Line};
-use devkit_simulator::devices::usb_protocol::*;
-use devkit_simulator::devices::{Files, Usb};
+use devkit_simulator::devices::usb::device_protocol::*;
+use devkit_simulator::devices::{Files, UsbDevice};
 use devkit_simulator::memory::Memory;
 use devkit_simulator::part::{Board, Part};
 use devkit_simulator::session::Session;
@@ -153,7 +153,7 @@ impl Line for TestLine {
 
 /// A program that has the controller for itself.
 struct Program {
-    usb: Usb,
+    usb: UsbDevice,
     device: Arc<dyn Device>,
     memory: Arc<Memory>,
     line: Arc<AtomicBool>,
@@ -165,7 +165,7 @@ fn register(slot: usize, offset: usize) -> usize {
 
 impl Program {
     fn start() -> (Self, SocketAddr) {
-        let usb = Usb::default();
+        let usb = UsbDevice::default();
         let address = usb.listen("127.0.0.1:0").unwrap();
         let mut memory = Memory::new();
         memory.add(RAM, 0x1000, true).unwrap();
@@ -468,7 +468,7 @@ fn a_program_with_a_serial_port_echoes() {
         let output = log.clone();
         let output = Arc::new(move |event: &_| output.lock().unwrap().push(format!("{event:?}")));
         let session = Session::new(output, Files::default(), skip_idle).unwrap();
-        let address = session.devices().usb.listen("127.0.0.1:0").unwrap();
+        let address = session.devices().usb_device.listen("127.0.0.1:0").unwrap();
         session.load(&program).unwrap();
         // Again after the host is gone, and after a reset.
         let speeds = [(); 2].map(|()| use_echo(address));

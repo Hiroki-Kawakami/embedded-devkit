@@ -68,7 +68,7 @@ struct NoRole;
 
 impl Driver for NoRole {
     fn info(&self) -> &Info {
-        &Info { device: None }
+        &Info { device: None, host: None }
     }
 }
 
@@ -76,7 +76,7 @@ impl Driver for NoRole {
 fn a_port_is_taken_until_the_last_controller_is_dropped() {
     static CLAIMS: Claims = Claims::new();
     crate::device::started();
-    let info = Info { device: Some(DeviceRole { speed: Speed::High, detects_attach: true }) };
+    let info = Info { device: Some(DeviceRole { speed: Speed::High, detects_attach: true }), host: None };
     let port = UsbPort::register(Port { info, claims: &CLAIMS });
 
     let taken = port.device().unwrap();
@@ -107,6 +107,7 @@ fn ports_without_the_role_or_removed_are_refused() {
     crate::device::started();
     let port = UsbPort::register(NoRole);
     assert_eq!(port.device().err(), Some(Error::Unsupported));
+    assert_eq!(port.host().err(), Some(Error::Unsupported));
     port.remove();
     assert_eq!(port.device().err(), Some(Error::Removed));
 }

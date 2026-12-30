@@ -2,9 +2,10 @@
 
 USB on the [ports](../../devkit/docs/device.md#usb-ports) of a board. `device`
 runs a port as a device, whose functions are composed into one configuration, and
-which a thread of its own answers the host for. A class, such as `cdc`, has a
-module for each role next to what they share; so are `descriptor` and `request`,
-the standard descriptors and requests.
+which a thread of its own answers the host for. `host` runs a port as a host, and
+gives applications the devices that are plugged in. A class, such as `cdc`, has a
+module for each role that it is there for, next to what they share. `descriptor` and
+`request` have the standard descriptors and requests, for both.
 
 ```rust
 use devkit_usb::cdc::device::{Buffers, Cdc};
@@ -83,3 +84,42 @@ kept, as `line_coding`, `dtr` and `rts`, and not acted on.
 
 MS OS 2.0 descriptors, and functions for HID, audio and vendor interfaces, are
 not here yet.
+
+## Hosts
+
+```rust
+use devkit_usb::host::{Event, Host};
+
+let port = UsbPort::find(|info| info.host.is_some()).next().unwrap();
+let host = Host::start(port.host()?)?;
+let mut watch = host.watch();
+loop {
+    let Event::Arrived(device) = watch.next().await else { continue };
+    let interface = device.claim(0)?;
+    let input = interface.endpoint(0x81).unwrap();
+    let mut buffer = IoBuffer::new(512)?;
+    let len = input.read(&mut buffer).await?;
+}
+```
+
+`Host::start` spawns a thread for the port, with the setting `usb.host_thread`, by
+default 4096 bytes and priority 6. It enumerates a device that is plugged in, up to
+three times if that fails, and selects its first configuration. `devices` are those
+that are there, and `watch` tells of them and then of what comes and goes, in order.
+`stop` lets go of them; the port is free once the last `Device` is dropped.
+
+- **A `Device`** has its descriptors and strings, and takes requests to its
+  endpoint 0: `control_in`, `control_out` and `control_none`. Plugged in again, it is
+  another `Device`. `gone` waits until it is unplugged, after which everything on it
+  ends with `NoDevice`.
+- **An `Interface`** is what `claim` returns, for one owner at a time.
+  `set_alternate` selects an alternate, while there is no `Endpoint` of the last one.
+  Dropping it leaves the alternate as it is, for the next one that claims it.
+- **An `Endpoint`** has `read` and `write`, and `write_to_end`, after which the device
+  sees that a transfer is over even if its last packet is full. They wait for as long
+  as the device does: `executor::timeout`, or anything else that drops the future,
+  cancels the transfer, and what it moved is lost. After `Stall`, the endpoint needs
+  `clear_halt`.
+
+Hubs, isochronous endpoints, other configurations than the first, and classes are not
+here yet.
