@@ -49,10 +49,16 @@ impl Setup {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Event {
+    /// There is a host at the cable. Only of controllers that can tell, as
+    /// `Detached`.
+    Attached,
+    /// The host is gone. Only EP0 is open.
+    Detached,
     /// The host reset the bus, and the device runs at the speed: the address
     /// is 0 and only EP0 is open.
     Reset(Speed),
-    /// The bus has idled for 3 ms: the host suspended it, or the cable is gone.
+    /// The bus has idled for 3 ms: the host suspended it, or is gone if the
+    /// controller cannot tell.
     Suspend,
     Resume,
     Setup(Setup),
@@ -70,6 +76,11 @@ pub trait DeviceController: Send + Sync + 'static {
 
     /// Leaves the bus. Endpoints other than EP0 are closed.
     fn disconnect(&self);
+
+    /// Whether there is a host at the cable, or `None` if it cannot tell.
+    fn is_attached(&self) -> Option<bool> {
+        None
+    }
 
     /// The next event. One that came while none was awaited is kept, but only
     /// the latest SETUP is.

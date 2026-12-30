@@ -13,5 +13,9 @@ fun devkit => devkit.board {
     "driver_sim_touch",
   ],
   memory.flash.length = 0x1000000,
-  config.soc.psram_size = 0x2000000,
+  config = {
+    soc.psram_size = 0x2000000,
+    board.usb_speed = "full",
+    board.usb_detects_attach = false,
+  },
 }

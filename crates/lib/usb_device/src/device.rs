@@ -97,6 +97,7 @@ impl Device {
             high_speed: AtomicBool::new(false),
             stop: Signal::new(),
         });
+        let controller = self.controller.clone();
         let state = State {
             interfaces: self.descriptors.owners.len(),
             controller: self.controller,
@@ -111,7 +112,7 @@ impl Device {
             .name("usb")
             .config(devkit_config::usb_device::THREAD)
             .spawn(move || executor::block_on(state.run()))?;
-        Ok(Running { shared, thread })
+        Ok(Running { controller, shared, thread })
     }
 }
 
@@ -124,11 +125,18 @@ struct Shared {
 
 /// The device that `start` started.
 pub struct Running {
+    controller: Controller,
     shared: Arc<Shared>,
     thread: JoinHandle<()>,
 }
 
 impl Running {
+    /// Whether there is a host at the cable, or `None` if the port cannot
+    /// tell: then the device is suspended once the host is gone.
+    pub fn is_attached(&self) -> Option<bool> {
+        self.controller.is_attached()
+    }
+
     pub fn is_configured(&self) -> bool {
         self.shared.configuration.load(Ordering::Relaxed) != 0
     }
@@ -185,6 +193,9 @@ impl State {
             };
             match event {
                 None => break,
+                // The reset that follows is what matters.
+                Some(Event::Attached) => {}
+                Some(Event::Detached) => self.unconfigure(),
                 Some(Event::Reset(speed)) => {
                     self.unconfigure();
                     self.speed = speed;

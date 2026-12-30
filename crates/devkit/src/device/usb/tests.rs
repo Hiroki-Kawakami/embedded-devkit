@@ -16,6 +16,9 @@ impl DeviceController for Fake {
 
     fn connect(&self) {}
     fn disconnect(&self) {}
+    fn is_attached(&self) -> Option<bool> {
+        Some(true)
+    }
     async fn event(&self) -> Event {
         Event::Resume
     }
@@ -73,7 +76,7 @@ impl Driver for NoRole {
 fn a_port_is_taken_until_the_last_controller_is_dropped() {
     static CLAIMS: Claims = Claims::new();
     crate::device::started();
-    let info = Info { device: Some(DeviceRole { speed: Speed::High }) };
+    let info = Info { device: Some(DeviceRole { speed: Speed::High, detects_attach: true }) };
     let port = UsbPort::register(Port { info, claims: &CLAIMS });
 
     let taken = port.device().unwrap();
@@ -90,6 +93,7 @@ fn a_controller_passes_calls_on() {
     static CLAIMS: Claims = Claims::new();
     let controller = Controller::new(Fake { _claim: CLAIMS.claim(0).unwrap() });
     assert_eq!(controller.speed(), Speed::High);
+    assert_eq!(controller.is_attached(), Some(true));
     assert_eq!(block_on(controller.event()), Event::Resume);
     assert!(controller.is_stalled(0x81));
     assert_eq!(block_on(controller.write(0x81, &[1], false)), Err(hal::Error::Closed));

@@ -25,7 +25,7 @@ struct Port;
 
 impl Driver for Port {
     fn info(&self) -> &Info {
-        &Info { device: Some(DeviceRole { speed: Speed::Full }) }
+        &Info { device: Some(DeviceRole { speed: Speed::Full, detects_attach: false }) }
     }
 
     fn device(&self) -> hal::Result<DevicePort> {

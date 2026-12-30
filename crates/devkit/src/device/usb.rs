@@ -27,6 +27,9 @@ pub struct Info {
 pub struct DeviceRole {
     /// The fastest it runs at.
     pub speed: Speed,
+    /// Whether it can tell that a host is attached or gone. If not, a host that
+    /// is gone looks as one that suspended the device.
+    pub detects_attach: bool,
 }
 
 /// What a device tells the host about itself.
@@ -85,6 +88,7 @@ trait DynController: Send + Sync {
     fn speed(&self) -> Speed;
     fn connect(&self);
     fn disconnect(&self);
+    fn is_attached(&self) -> Option<bool>;
     fn event(&self) -> Operation<'_, Event>;
     fn control_in<'a>(&'a self, data: &'a [u8], zlp: bool) -> Operation<'a, hal::Result<()>>;
     fn control_out<'a>(&'a self, buffer: &'a mut [u8]) -> Operation<'a, hal::Result<usize>>;
@@ -112,6 +116,10 @@ impl<C: DeviceController> DynController for Bound<C> {
 
     fn disconnect(&self) {
         self.0.disconnect();
+    }
+
+    fn is_attached(&self) -> Option<bool> {
+        self.0.is_attached()
     }
 
     fn event(&self) -> Operation<'_, Event> {
@@ -179,6 +187,10 @@ impl Controller {
 
     pub fn disconnect(&self) {
         self.0.disconnect();
+    }
+
+    pub fn is_attached(&self) -> Option<bool> {
+        self.0.is_attached()
     }
 
     pub async fn event(&self) -> Event {

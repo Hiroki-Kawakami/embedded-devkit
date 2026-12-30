@@ -45,8 +45,8 @@ pub trait Function: Send + Sync + 'static {
 
     fn unconfigured(&self) {}
 
-    /// The bus has idled for 3 ms while configured: the host suspended it or
-    /// the cable is gone, which look the same. Followed by `resumed` or
+    /// The bus has idled for 3 ms while configured: the host suspended it, or
+    /// is gone if the port cannot tell. Followed by `resumed` or
     /// `unconfigured`.
     fn suspended(&self) {}
 

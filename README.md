@@ -148,6 +148,7 @@ PYTHONPATH=tools python3 tools/devkit_cli/tests/test_terminal.py
 | [`driver_sim_display`](crates/driver/sim/display/README.md) | the display of the simulator |
 | [`driver_sim_sd_card`](crates/driver/sim/sd_card/README.md) | the slot for SD cards of the simulator |
 | [`driver_sim_touch`](crates/driver/sim/touch/README.md) | the touch panel of the simulator |
+| [`driver_sim_usb`](crates/driver/sim/usb/README.md) | the USB port of the simulator |
 | [`soc_rp2`](crates/soc/rp2/README.md) | what Raspberry Pi's SoCs share beyond their peripherals: starting core 1, runners |
 | [`soc_rp2_boot`](crates/soc/rp2/boot/README.md) | bootloader of Raspberry Pi's SoCs, with the RP2040's boot2 |
 | [`soc_rp2040`](crates/soc/rp2040/README.md) | RP2040: registers, clocks, peripherals |

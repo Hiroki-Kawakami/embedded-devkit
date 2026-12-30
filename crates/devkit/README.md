@@ -374,7 +374,8 @@ board makes the concrete types and hands them to the drivers.
   `Scanout`, which changes the address that frames come from and waits for a
   frame to start: once it has, the memory of the one before is no longer read.
 - **USB device.** A `usb::DeviceController` connects to the bus and reports
-  resets, suspends, resumes and SETUP packets as `usb::Event`s. One task answers
+  resets, suspends, resumes and SETUP packets as `usb::Event`s, and hosts that
+  are attached or gone if it can tell, as `is_attached` does. One task answers
   them on EP0: the data stage of a control read or write, then the status
   stage, or a stall; a SETUP or a reset that comes first ends the transfer with
   `Closed`. Other endpoints are opened by address, and `write` and `read` move

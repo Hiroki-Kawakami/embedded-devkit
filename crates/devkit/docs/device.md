@@ -536,7 +536,9 @@ switch is tried again.
 
 A USB port is a connector of the board, not the controller behind it. Its `Info`
 has what the port is in each role that it can have: `device`, with the fastest
-speed that it runs at, is `None` if it cannot be a device to a host.
+speed that it runs at, is `None` if it cannot be a device to a host. Its
+`detects_attach` tells whether the port finds out that a host is attached or
+gone. If not, a host that is gone looks as one that suspended the device.
 
 ```rust
 let port = UsbPort::first().unwrap().device()?;

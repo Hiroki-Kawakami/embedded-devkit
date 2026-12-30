@@ -180,6 +180,37 @@ nothing of the time in which the device is closed. It is the same with
 if nothing was played, or if there is more than fits in an answer of 16 MB, which are
 87 seconds of 48 kHz in stereo with 16 bits.
 
+## USB
+
+A board's [USB port](../crates/devkit/docs/device.md#usb-ports) is a device to a
+host that is a client of [USB/IP](https://docs.kernel.org/usb/usbip_protocol.html).
+Nothing listens for one without `--usb-listen`:
+
+```sh
+devkit run sim -- --usb-listen 127.0.0.1:3240
+```
+
+On Linux, `usbip` attaches it, and the drivers of the kernel use it from then on:
+
+```sh
+sudo modprobe vhci-hcd
+sudo usbip attach -r 127.0.0.1 -b 1-1
+```
+
+macOS has no client. There is no authentication, so whoever reaches the address
+can use the device.
+
+The device is there while the program is connected to the bus, and has one client at
+a time. The cable is in while a client has it. A server of USB/IP tells what the
+device is before the client gets it, so the simulator resets the bus, gives the
+device its address and reads its descriptors when a client asks for the list or for
+the device. All else comes from the client. For the list alone, the program sees the
+cable go in and out.
+
+A reset of the program, or another program, takes the device from the client, which
+has to attach it again. No time is [skipped](#skipping-idle-time) while a client has
+the device. Isochronous transfers fail.
+
 ## Options
 
 The runner passes on what follows `--`, and sets `--flash`, `--state`,
@@ -196,6 +227,7 @@ The runner passes on what follows `--`, and sets `--flash`, `--state`,
 | `--timeout SECONDS` | stops after this time, with exit status 124 |
 | `--skip-idle` | skips the time in which [nothing happens](#skipping-idle-time) |
 | `--gdb PORT` | halts at the first instruction, and waits for [GDB](#gdb) at this TCP port |
+| `--usb-listen ADDRESS:PORT` | lets USB/IP clients at this TCP address use the [USB device](#usb) of the program |
 
 A program goes on until it calls `soc_sim::system::exit`, whose argument is the exit
 status, also after a panic.
@@ -378,6 +410,7 @@ registers. A board has those that it registers drivers for:
 | an IMU, for acceleration and angular rate | [`driver_sim_imu`](../crates/driver/sim/imu/README.md) |
 | a slot for [SD cards](#sd-cards) | [`driver_sim_sd_card`](../crates/driver/sim/sd_card/README.md) |
 | an [audio output](#audio) with a speaker and a headphone jack | [`driver_sim_audio`](../crates/driver/sim/audio/README.md) |
+| a [USB](#usb) device controller, at full or high speed | [`driver_sim_usb`](../crates/driver/sim/usb/README.md) |
 
 ### The screen in a window
 
@@ -397,6 +430,15 @@ speed of the simulator.
 ```sh
 cd tools/devkit_simulator
 cargo test --release
+```
+
+With the `app.sim` of [`examples/usb`](../examples/usb/src/main.rs) as
+`DEVKIT_USB_ECHO`, they enumerate it over USB/IP, too, and have its serial port echo:
+
+```sh
+(cd ../../examples/usb && devkit build sim)
+DEVKIT_USB_ECHO=../../examples/usb/target/image/sim/release/app.sim \
+  cargo test --release --test usb
 ```
 
 This does not include [riscv-tests](https://github.com/riscv-software-src/riscv-tests),

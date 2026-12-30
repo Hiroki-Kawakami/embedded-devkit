@@ -236,9 +236,14 @@ impl Cdc {
                 self.to_receive.wait_async().await;
                 continue;
             }
-            if let Ok(len) = out.read(&mut packet).await {
-                rx.with(|rx| rx.write(&packet[..len]));
-                self.readable.signal(());
+            match out.read(&mut packet).await {
+                Ok(len) => {
+                    rx.with(|rx| rx.write(&packet[..len]));
+                    self.readable.signal(());
+                }
+                // The endpoint closes before `unconfigured`, which would never
+                // run if this tried again at once.
+                Err(_) => self.to_receive.wait_async().await,
             }
         }
     }
@@ -279,6 +284,11 @@ impl Function for Cdc {
         self.configured.store(false, Ordering::Relaxed);
         self.dtr.store(false, Ordering::Relaxed);
         self.rts.store(false, Ordering::Relaxed);
+    }
+
+    fn set_alternate(&self, _interface: u8, alternate: u8) -> bool {
+        self.to_receive.signal(());
+        alternate == 0
     }
 
     fn control(&self, request: &Setup, data: &mut [u8]) -> Option<usize> {

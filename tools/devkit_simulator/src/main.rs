@@ -44,7 +44,10 @@ usage: devkit-simulator [options] <file>
                      --skip-idle
   --timeout SECONDS  stop after this time, with exit status 124
   --skip-idle        do not wait for the time that the program only waits for
-  --gdb PORT         halt at the start, and wait for GDB at this port";
+  --gdb PORT         halt at the start, and wait for GDB at this port
+  --usb-listen ADDRESS:PORT
+                     let USB/IP clients at this address use the USB device of the
+                     program";
 
 const TIMEOUT_STATUS: u8 = 124;
 /// How long `--attached` waits for its first client.
@@ -61,6 +64,7 @@ struct Options {
     skip_idle: bool,
     script: Option<PathBuf>,
     gdb: Option<u16>,
+    usb_listen: Option<String>,
 }
 
 fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -88,6 +92,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--socket" => options.socket = Some(value.into()),
             "--view" => options.view = Some(value.into()),
             "--script" => options.script = Some(value.into()),
+            "--usb-listen" => options.usb_listen = Some(value),
             "--gdb" => {
                 options.gdb = Some(value.parse().map_err(|_| format!("--gdb: `{value}` is not a port"))?);
             }
@@ -184,6 +189,10 @@ fn run(options: &Options) -> Result<ExitCode, String> {
         }
         None => None,
     };
+    if let Some(address) = &options.usb_listen {
+        let address = session.devices().usb.listen(address).map_err(|e| format!("--usb-listen: {e}"))?;
+        eprintln!("simulator: USB/IP at {address}, bus id 1-1");
+    }
     let _socket = match (&hub, socket) {
         (Some(hub), Some(socket)) => {
             let remote = Arc::new(Remote::new(session.clone()));

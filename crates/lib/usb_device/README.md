@@ -23,17 +23,18 @@ shared with the device. `start` spawns the thread and connects. The setting
 `usb_device.thread` is its
 [stack, priority and core](../../../docs/configuration.md#threads), by default
 4096 bytes and priority 6, for the threads of all devices. `Running` tells
-whether the host configured or suspended the device, and `stop` disconnects,
+whether the host configured or suspended the device, and whether there is one, if
+the port [can tell](../../devkit/docs/device.md#usb-ports). `stop` disconnects,
 ends the thread and the functions' tasks, and returns 100 ms later, so that the
 host has seen the device gone.
 
 The thread answers the standard requests: descriptors, the address, the
 configuration and alternates, and the halt of endpoints. When the host selects
 the configuration or an alternate, the endpoints of the active alternates are
-opened and the functions are told. A reset, or another configuration, closes
-them, and transfers on them end with `Closed`. A controller that runs at high
-speed gets both configurations, for the device qualifier and the other-speed
-configuration.
+opened and the functions are told. A reset, a host that is gone, or another
+configuration closes them, and transfers on them end with `Closed`. A controller
+that runs at high speed gets both configurations, for the device qualifier and
+the other-speed configuration.
 
 ## Functions
 
