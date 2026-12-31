@@ -66,7 +66,7 @@ pub enum SerialClass {}
 
 impl DeviceClass for SerialClass {
     type Dyn = Port<dyn Driver>;
-    type Info = Info;
+    type Info<'a> = &'a Info;
 
     fn info(port: &Self::Dyn) -> &Info {
         port.driver.info()

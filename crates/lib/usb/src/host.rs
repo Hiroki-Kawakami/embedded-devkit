@@ -10,7 +10,7 @@ mod device;
 mod enumeration;
 mod stack;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use core::alloc::AllocError;
 

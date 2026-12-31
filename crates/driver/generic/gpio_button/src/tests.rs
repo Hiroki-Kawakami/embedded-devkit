@@ -10,7 +10,7 @@ use std::thread;
 use devkit::hal;
 use devkit::sync::Signal;
 use devkit::device;
-use devkit::device::input::{Action, Input, Subscription, Usage, gestures};
+use devkit::device::input::{Action, Input, Recognizer, Usage, gestures};
 
 use super::*;
 
@@ -49,20 +49,19 @@ impl WaitPin for Level {
 }
 
 fn button(page: u16, pin: Level) -> Button<Level> {
-    let key = Key { usage: Some(Usage::new(page, 1)), position: None };
-    Button { pin, key, active_low: true }
+    Button { pin, key: Usage::new(page, 1).into(), active_low: true }
 }
 
 type Log = Arc<StdMutex<Vec<Action>>>;
 
-fn subscribe(page: u16) -> (Subscription, Log) {
+fn recognize(page: u16) -> (Recognizer, Log) {
     let log = Log::default();
     let sink = log.clone();
-    let subscription = Input::subscribe(
+    let recognizer = Recognizer::subscribe(
         move |_, key| key.usage.filter(|u| u.page == page).and(gestures![Down, Up, Click]),
         move |event| sink.lock().unwrap().push(event.action),
     );
-    (subscription, log)
+    (recognizer, log)
 }
 
 fn started() {
@@ -73,8 +72,8 @@ fn started() {
 /// A press of 100 ms and one of 5 ms, which is a bounce.
 fn run(page: u16, driver: impl Driver, pin: &Level) -> Vec<Action> {
     started();
-    let (_subscription, log) = subscribe(page);
-    let input = Input::register(driver);
+    let (_recognizer, log) = recognize(page);
+    let input = Input::register(driver).unwrap();
     let usage = Usage::new(page, 1);
     for held in [100, 5] {
         thread::sleep(Duration::from_millis(50));

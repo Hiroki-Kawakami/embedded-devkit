@@ -5251,9 +5251,9 @@ fn the_strips_given_up_come_with_done_whatever_else_is_waiting() {
 #[test]
 fn a_finger_lands_on_the_pixel_under_it_however_the_panel_and_the_picture_are_turned() {
     use crate::app::locate;
-    use devkit::device::touch::{Axis, ChipAxis, Contact};
-    let across = Axis { from: ChipAxis::Y, edges: (0, 200) };
-    let down = Axis { from: ChipAxis::X, edges: (400, 0) };
+    use devkit::device::input::{ChipAxis, Contact, MappingAxis};
+    let across = MappingAxis { from: ChipAxis::Y, edges: (0, 200) };
+    let down = MappingAxis { from: ChipAxis::X, edges: (400, 0) };
     let at = |x, y, rotation| locate((&across, &down), &Contact { x, y, id: 0 }, (100, 200), rotation);
     assert_eq!(at(399, 0, Rotation::R0), (0, 0));
     assert_eq!(at(0, 199, Rotation::R0), (99, 199));

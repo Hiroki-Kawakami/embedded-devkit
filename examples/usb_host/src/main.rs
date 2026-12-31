@@ -3,18 +3,21 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * Tells what is plugged in at the high-speed port. A serial port that sends back
- * what it gets, such as that of examples/usb, is tried out. The test of the
- * simulator's USB uses it, too.
+ * what it gets, such as that of examples/usb, is tried out, and what keyboards,
+ * mice and the like report is logged. The test of the simulator's USB uses it,
+ * too.
  */
 
 #![no_std]
 #![no_main]
 
+use devkit::device::input::{Change, Input, Kind};
 use devkit::device::usb::{Info, UsbPort};
 use devkit::executor::block_on;
 use devkit::hal::usb::Speed;
 use devkit::{IoBuffer, info};
 use devkit_usb::Setup;
+use devkit_usb::hid;
 use devkit_usb::host::{Device, Event, Host, Result};
 
 const CDC_DATA: u8 = 0x0a;
@@ -32,11 +35,22 @@ fn main() -> ! {
     let port = UsbPort::find(is_high_speed_host).next().expect("the board has no high-speed USB host");
     let host = Host::start(port.host().expect("the USB port cannot be used")).unwrap();
     let mut watch = host.watch();
+    let _subscription = Input::subscribe(
+        |info| info.kind != Kind::Touch,
+        |report| match report.change {
+            Change::Key { key, pressed } => info!("key {:x?} is {}", key.usage, if pressed { "held" } else { "released" }),
+            Change::Axes(values) => values.iter().for_each(|(usage, value)| info!("axis {usage:x?}: {value}")),
+            Change::Contacts(_) => {}
+        },
+    );
     block_on(async {
         loop {
             match watch.next().await {
                 Event::Arrived(device) => {
                     show(&device);
+                    for input in hid::host::register(&device).await {
+                        info!("an input: {:?}", input.info());
+                    }
                     let result = echo(&device).await;
                     info!("the echo ended: {result:?}");
                 }

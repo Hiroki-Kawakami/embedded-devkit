@@ -14,7 +14,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 use devkit::device::display::{Buffer, Display, Format, LayerConfig, Size};
-use devkit::device::touch::{Axis, ChipAxis, Contact, Info, Touch};
+use devkit::device::input::{Change, ChipAxis, Contact, Input, MappingAxis, Surface};
 use devkit::executor::block_on;
 use devkit::heap::Caps;
 use devkit::sync::channel;
@@ -49,25 +49,26 @@ enum Draw {
 
 fn main() -> ! {
     devkit_harness::start();
-    let (Some(display), Some(touch)) = (Display::first(), Touch::first()) else {
+    let surface = Input::find(|info| info.surface.is_some()).next().and_then(|touch| touch.info().surface);
+    let (Some(display), Some(surface)) = (Display::first(), surface) else {
         error!("no display or no touch panel");
         loop {
             devkit::thread::sleep(Duration::from_secs(1));
         }
     };
     let screen = display.info().size;
-    let touch_info = *touch.info();
-    info!("touch: {touch_info:?}");
-    if touch_info.display.is_none_or(|m| m.display != display.id()) {
+    info!("touch: {surface:?}");
+    if surface.display.is_none_or(|m| m.display != display.id()) {
         warn!("the touch panel is not on the display");
     }
 
     let (tx, rx) = channel(64);
-    let _subscription = Touch::subscribe(
-        |_| true,
-        move |sample| {
-            let mut copy = Sample { contacts: [Contact::default(); MAX_CONTACTS], count: sample.contacts.len().min(MAX_CONTACTS) };
-            copy.contacts[..copy.count].copy_from_slice(&sample.contacts[..copy.count]);
+    let _subscription = Input::subscribe(
+        |info| info.surface.is_some(),
+        move |report| {
+            let Change::Contacts(contacts) = report.change else { return };
+            let mut copy = Sample { contacts: [Contact::default(); MAX_CONTACTS], count: contacts.len().min(MAX_CONTACTS) };
+            copy.contacts[..copy.count].copy_from_slice(&contacts[..copy.count]);
             let _ = tx.try_send(copy);
         },
     );
@@ -91,9 +92,9 @@ fn main() -> ! {
                     new.clear();
                     new.push(Draw::Clear);
                 }
-                log_changes(&touch_info, screen, &last, &sample);
+                log_changes(&surface, screen, &last, &sample);
                 for contact in sample.contacts() {
-                    if let Some((x, y)) = to_screen(&touch_info, screen, contact) {
+                    if let Some((x, y)) = to_screen(&surface, screen, contact) {
                         new.push(Draw::Dot(x, y, COLORS[usize::from(contact.id) % COLORS.len()]));
                     }
                 }
@@ -113,7 +114,7 @@ fn main() -> ! {
     }
 }
 
-fn log_changes(touch: &Info, screen: Size, last: &Sample, sample: &Sample) {
+fn log_changes(touch: &Surface, screen: Size, last: &Sample, sample: &Sample) {
     for contact in sample.contacts().iter().filter(|c| !last.contacts().iter().any(|l| l.id == c.id)) {
         info!("{} down at {},{} on the chip, {:?} on the screen", contact.id, contact.x, contact.y, to_screen(touch, screen, contact));
     }
@@ -122,14 +123,14 @@ fn log_changes(touch: &Info, screen: Size, last: &Sample, sample: &Sample) {
     }
 }
 
-fn to_screen(touch: &Info, screen: Size, contact: &Contact) -> Option<(u16, u16)> {
+fn to_screen(touch: &Surface, screen: Size, contact: &Contact) -> Option<(u16, u16)> {
     let mapping = touch.display?;
     Some((along(mapping.x, contact, screen.width)?, along(mapping.y, contact, screen.height)?))
 }
 
 /// The pixel whose span from `edges.0` to `edges.1` has the middle of the
 /// chip's coordinate.
-fn along(axis: Axis, contact: &Contact, length: u16) -> Option<u16> {
+fn along(axis: MappingAxis, contact: &Contact, length: u16) -> Option<u16> {
     let value = i32::from(match axis.from {
         ChipAxis::X => contact.x,
         ChipAxis::Y => contact.y,

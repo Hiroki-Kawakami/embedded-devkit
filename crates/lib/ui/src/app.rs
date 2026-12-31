@@ -13,7 +13,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use devkit::device::DeviceId;
 use devkit::device::display::Display;
-use devkit::device::touch::{Axis, ChipAxis, Contact, Mapping, Sample, Subscription, Touch};
+use devkit::device::input::{self, Change, ChipAxis, Contact, Mapping, MappingAxis, Report, Subscription};
 use devkit::executor::{join, timeout};
 use devkit::heap::Caps;
 use devkit::sync::{Mutex, OnceLock, Receiver, Semaphore, Sender, channel};
@@ -142,11 +142,12 @@ impl Shared {
         true
     }
 
-    fn touched(&self, sample: &Sample<'_>) {
-        let count = sample.contacts.len().min(MAX_CONTACTS);
+    fn touched(&self, report: &Report<'_>) {
+        let Change::Contacts(touching) = report.change else { return };
+        let count = touching.len().min(MAX_CONTACTS);
         let mut contacts = [Contact::default(); MAX_CONTACTS];
-        contacts[..count].copy_from_slice(&sample.contacts[..count]);
-        let fingers = Fingers { device: sample.device, contacts, count, sampled_ms: millis(sample.time) };
+        contacts[..count].copy_from_slice(&touching[..count]);
+        let fingers = Fingers { device: report.device, contacts, count, sampled_ms: millis(report.time) };
         if !self.send(Event::Touch(fingers)) {
             let dropped = self.dropped.fetch_add(1, Ordering::Relaxed);
             if dropped.is_multiple_of(DROP_LOG_EVERY) {
@@ -161,7 +162,7 @@ fn millis(time: Instant) -> u32 {
 }
 
 /// The pixel of an axis `length` long that the chip's `at` is on.
-fn along(axis: &Axis, contact: &Contact, length: u16) -> i16 {
+fn along(axis: &MappingAxis, contact: &Contact, length: u16) -> i16 {
     let at = match axis.from {
         ChipAxis::X => contact.x,
         ChipAxis::Y => contact.y,
@@ -174,7 +175,12 @@ fn along(axis: &Axis, contact: &Contact, length: u16) -> i16 {
 
 /// Where a finger is on a picture turned by `rotation`, whose panel is `width`
 /// by `height`.
-pub(crate) fn locate((x, y): (&Axis, &Axis), contact: &Contact, (width, height): (u16, u16), rotation: Rotation) -> (i16, i16) {
+pub(crate) fn locate(
+    (x, y): (&MappingAxis, &MappingAxis),
+    contact: &Contact,
+    (width, height): (u16, u16),
+    rotation: Rotation,
+) -> (i16, i16) {
     let (x, y) = (along(x, contact, width), along(y, contact, height));
     let (w, h) = (width as i16, height as i16);
     match rotation {
@@ -441,7 +447,10 @@ impl<C: Screen> AppState<C> {
         let shared = Arc::new(Shared { events, pending: AtomicU32::new(0), dropped: AtomicU32::new(0), busy: AtomicBool::new(true) });
         let touch = {
             let (id, shared) = (display.id(), shared.clone());
-            Touch::subscribe(move |info| info.display.is_some_and(|m| m.display == id), move |sample| shared.touched(sample))
+            input::Input::subscribe(
+                move |info| info.surface.and_then(|surface| surface.display).is_some_and(|m| m.display == id),
+                move |report| shared.touched(report),
+            )
         };
         let area = presenter.area();
         let context = PluginContext { store, input: Input { shared: shared.clone() }, display: display.clone() };
@@ -562,7 +571,7 @@ impl<C: Screen> AppState<C> {
     fn touch(&mut self, fingers: &Fingers) {
         let known = self.mappings.iter().find(|(id, _)| *id == fingers.device).map(|(_, mapping)| *mapping);
         let mapping = known.or_else(|| {
-            let mapping = Touch::find(|_| true).find(|touch| touch.id() == fingers.device)?.info().display?;
+            let mapping = input::Input::find(|_| true).find(|i| i.id() == fingers.device)?.info().surface?.display?;
             self.mappings.push((fingers.device, mapping));
             Some(mapping)
         });

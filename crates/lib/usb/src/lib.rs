@@ -13,6 +13,7 @@ extern crate alloc;
 pub mod cdc;
 pub mod descriptor;
 pub mod device;
+pub mod hid;
 pub mod host;
 pub mod request;
 #[cfg(test)]

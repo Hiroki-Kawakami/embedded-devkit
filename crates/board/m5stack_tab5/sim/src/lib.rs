@@ -13,8 +13,8 @@ mod audio;
 pub use board_generic_sim::init_early;
 use devkit::device::block::BlockDevice;
 use devkit::device::display::{Display, Size};
+use devkit::device::input::{ChipAxis, Input, Mapping, MappingAxis};
 use devkit::device::sensor::Sensor;
-use devkit::device::touch::{Axis, ChipAxis, Mapping, Touch};
 use devkit::device::{self, Direction, Mount};
 use driver_sim_directory_fs::HostDirectory;
 use driver_sim_display::SimDisplay;
@@ -58,9 +58,9 @@ fn display_and_touch() -> device::Result<()> {
     let display = Display::register(SimDisplay::new(SCREEN, PPI)?.with_mount(SCREEN_MOUNT));
     let mapping = Mapping {
         display: display.id(),
-        x: Axis { from: ChipAxis::X, edges: (0, SCREEN.width) },
-        y: Axis { from: ChipAxis::Y, edges: (0, SCREEN.height) },
+        x: MappingAxis { from: ChipAxis::X, edges: (0, SCREEN.width) },
+        y: MappingAxis { from: ChipAxis::Y, edges: (0, SCREEN.height) },
     };
-    Touch::register(SimTouch::new(SCREEN, Some(mapping))?)?;
+    Input::register(SimTouch::new(SCREEN, Some(mapping))?)?;
     Ok(())
 }

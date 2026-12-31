@@ -384,7 +384,7 @@ pub enum AudioClass {}
 
 impl DeviceClass for AudioClass {
     type Dyn = dyn DynDriver;
-    type Info = Info;
+    type Info<'a> = &'a Info;
 
     const CONNECTIONS: &'static [(Event, Event)] = &[(Event::HeadphoneInserted, Event::HeadphoneRemoved)];
 

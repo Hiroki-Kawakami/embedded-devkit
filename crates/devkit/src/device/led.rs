@@ -107,7 +107,7 @@ pub enum LedClass {}
 
 impl DeviceClass for LedClass {
     type Dyn = dyn DynDriver;
-    type Info = Info;
+    type Info<'a> = &'a Info;
 
     fn info(driver: &Self::Dyn) -> &Info {
         driver.info()

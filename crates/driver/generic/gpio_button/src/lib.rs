@@ -21,11 +21,10 @@ use devkit::executor::{sleep, sleep_aligned, sleep_until};
 use devkit::hal::gpio::{InputPin, Trigger, WaitPin};
 use devkit::sync::Mutex;
 use devkit::time::Instant;
-use devkit::device::input::{Action, Driver, Events, Info, Key, Report, Timing};
+use devkit::device::input::{Driver, Element, Elements, Info, Key, Kind, Recognition, Reports, Source, Timing};
 use devkit::warn;
 
 pub const DEBOUNCE: Duration = Duration::from_millis(20);
-pub const TIMING: Timing = Timing { double_click: Duration::from_millis(300), long_press: Duration::from_millis(800) };
 const RETRY: Duration = Duration::from_millis(100);
 
 pub struct Button<P> {
@@ -41,9 +40,10 @@ pub struct Waited;
 pub struct Polled(Duration);
 
 pub struct GpioButtons<P, M> {
-    info: Info,
+    keys: Vec<Key>,
     /// Only `run` takes them, for as long as it runs.
     buttons: Mutex<Vec<Button<P>>>,
+    timing: Timing,
     debounce: Duration,
     mode: M,
 }
@@ -63,8 +63,7 @@ impl<P: InputPin> GpioButtons<P, Polled> {
 impl<P, M> GpioButtons<P, M> {
     fn with(buttons: Vec<Button<P>>, mode: M) -> Self {
         let keys = buttons.iter().map(|b| b.key).collect();
-        let info = Info { keys, grid: None, report: Report::Levels(TIMING) };
-        Self { info, buttons: Mutex::new(buttons), debounce: DEBOUNCE, mode }
+        Self { keys, buttons: Mutex::new(buttons), timing: Timing::DEFAULT, debounce: DEBOUNCE, mode }
     }
 
     pub fn debounce(mut self, debounce: Duration) -> Self {
@@ -72,56 +71,63 @@ impl<P, M> GpioButtons<P, M> {
         self
     }
 
-    /// For subscriptions that leave it to the device.
+    /// For recognizers that leave it to the device.
     pub fn double_click(mut self, interval: Duration) -> Self {
-        self.timing().double_click = interval;
+        self.timing.double_click = interval;
         self
     }
 
-    /// For subscriptions that leave it to the device.
+    /// For recognizers that leave it to the device.
     pub fn long_press(mut self, duration: Duration) -> Self {
-        self.timing().long_press = duration;
+        self.timing.long_press = duration;
         self
     }
+}
 
-    fn timing(&mut self) -> &mut Timing {
-        match &mut self.info.report {
-            Report::Levels(timing) => timing,
-            Report::Gestures => unreachable!(),
-        }
+impl<P, M> Elements for GpioButtons<P, M> {
+    fn each(&self, visit: &mut dyn FnMut(Element)) {
+        self.keys.iter().for_each(|&key| visit(Element::Key { key, source: Source::Raw }));
     }
 }
 
 impl<P: WaitPin> Driver for GpioButtons<P, Waited> {
-    fn info(&self) -> &Info {
-        &self.info
+    fn info(&self) -> Info<'_> {
+        Info { kind: Kind::Buttons, surface: None, grid: None, elements: self }
     }
 
-    async fn run(&self, events: &Events) {
+    async fn run(&self, reports: &Reports) {
         let mut buttons = self.buttons.lock_async().await;
         let mut scanner = Scanner::new(buttons.len(), self.debounce);
         loop {
-            let next = scanner.scan(&mut buttons, events).await;
+            let next = scanner.scan(&mut buttons, reports).await;
             scanner.wait(&mut buttons, next).await;
         }
+    }
+
+    fn recognition(&self) -> Recognition<'_> {
+        Recognition::Standard(self.timing)
     }
 }
 
 impl<P: InputPin> Driver for GpioButtons<P, Polled> {
-    fn info(&self) -> &Info {
-        &self.info
+    fn info(&self) -> Info<'_> {
+        Info { kind: Kind::Buttons, surface: None, grid: None, elements: self }
     }
 
-    async fn run(&self, events: &Events) {
+    async fn run(&self, reports: &Reports) {
         let mut buttons = self.buttons.lock_async().await;
         let mut scanner = Scanner::new(buttons.len(), self.debounce);
         let period = self.mode.0;
         loop {
-            match scanner.scan(&mut buttons, events).await {
+            match scanner.scan(&mut buttons, reports).await {
                 Some(next) => sleep_until(next.min(Instant::now() + period)).await,
                 None => sleep_aligned(period).await,
             }
         }
+    }
+
+    fn recognition(&self) -> Recognition<'_> {
+        Recognition::Standard(self.timing)
     }
 }
 
@@ -143,7 +149,7 @@ impl Scanner {
 
     /// Reports what has settled. Returns when to look again, unless only a
     /// change of a pin can tell.
-    async fn scan<P: InputPin>(&mut self, buttons: &mut [Button<P>], events: &Events) -> Option<Instant> {
+    async fn scan<P: InputPin>(&mut self, buttons: &mut [Button<P>], reports: &Reports) -> Option<Instant> {
         let mut next = None;
         for (i, button) in buttons.iter_mut().enumerate() {
             let high = match button.pin.get().await {
@@ -168,7 +174,7 @@ impl Scanner {
             if now >= first + self.debounce {
                 self.stable[i] = pressed;
                 self.since[i] = None;
-                events.emit(i, if pressed { Action::Down } else { Action::Up }, first);
+                reports.key(button.key, pressed, first);
             } else {
                 next = earliest(next, first + self.debounce);
             }

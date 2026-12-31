@@ -1,10 +1,10 @@
 # driver_sim_touch
 
 The touch panel of the [simulator](../../../../docs/simulator.md), as a
-[touch device](../../../devkit/docs/device.md#touch) of up to 10 fingers.
+[touch device](../../../devkit/docs/device.md#surfaces) of up to 10 fingers.
 
 ```rust
-Touch::register(SimTouch::new(size, Some(mapping))?)?;
+Input::register(SimTouch::new(size, Some(mapping))?)?;
 ```
 
 The board chooses the size, and so the coordinates that the

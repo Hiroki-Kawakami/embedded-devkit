@@ -61,11 +61,11 @@ const TAB5: [u8; 7] = [0x41, 0xd0, 0x02, 0x00, 0x05, 0x05, 0x0d];
 #[test]
 fn the_configuration_gives_the_size_and_int() {
     let (gt911, _) = chip(&TAB5);
-    assert_eq!(gt911.info.size, Size::new(720, 1280));
-    assert_eq!(gt911.info.max_contacts, 5);
+    assert_eq!(gt911.surface.size, Size::new(720, 1280));
+    assert_eq!(gt911.surface.max_contacts, 5);
     assert_eq!(gt911.trigger, Trigger::Falling);
     let (gt911, _) = chip(&[0, 0, 0, 0, 0, 0x0a, 0x02]);
-    assert_eq!(gt911.info.max_contacts, 5);
+    assert_eq!(gt911.surface.max_contacts, 5);
     assert_eq!(gt911.trigger, Trigger::Low);
 }
 

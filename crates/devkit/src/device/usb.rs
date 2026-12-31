@@ -258,7 +258,7 @@ pub enum UsbClass {}
 
 impl DeviceClass for UsbClass {
     type Dyn = dyn Driver;
-    type Info = Info;
+    type Info<'a> = &'a Info;
 
     fn info(driver: &Self::Dyn) -> &Info {
         driver.info()

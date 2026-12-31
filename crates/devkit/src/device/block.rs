@@ -180,7 +180,7 @@ pub enum BlockClass {}
 
 impl DeviceClass for BlockClass {
     type Dyn = dyn DynDriver;
-    type Info = Info;
+    type Info<'a> = &'a Info;
 
     const CONNECTIONS: &'static [(Event, Event)] = &[(Event::MediaInserted, Event::MediaRemoved)];
 

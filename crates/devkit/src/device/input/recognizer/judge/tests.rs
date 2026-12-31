@@ -17,16 +17,16 @@ fn ms(ms: u64) -> Duration {
 /// Levels at times in ms, then updates every 10 ms until `end`.
 fn run(levels: &[(u64, bool)], end: u64, gestures: &[Gesture]) -> Vec<(u64, Action)> {
     let start = Instant::now();
-    let mut recognizer = Recognizer::new(Gestures::from(gestures), TIMING, start);
+    let mut judge = Judge::new(Gestures::from(gestures), TIMING, start);
     let mut out = Vec::new();
     let mut emit = |action, at: Instant| out.push(((at - start).as_millis() as u64, action));
     let mut levels = levels.iter().peekable();
     for now in (0..=end).step_by(10) {
         while let Some(&&(time, pressed)) = levels.peek().filter(|(time, _)| *time <= now) {
-            recognizer.level(pressed, start + ms(time), &mut emit);
+            judge.level(pressed, start + ms(time), &mut emit);
             levels.next();
         }
-        recognizer.update(start + ms(now), &mut emit);
+        judge.update(start + ms(now), &mut emit);
     }
     out
 }
@@ -75,12 +75,12 @@ fn a_duration_of_its_own_replaces_the_timing() {
 #[test]
 fn update_tells_when_it_is_due() {
     let start = Instant::now();
-    let mut recognizer = Recognizer::new(Gestures::from(&ALL), TIMING, start);
+    let mut judge = Judge::new(Gestures::from(&ALL), TIMING, start);
     let mut emit = |_, _| {};
-    assert_eq!(recognizer.update(start, &mut emit), None);
-    recognizer.level(true, start, &mut emit);
-    assert_eq!(recognizer.update(start + ms(10), &mut emit), Some(start + ms(800)));
-    recognizer.level(false, start + ms(100), &mut emit);
-    assert_eq!(recognizer.update(start + ms(110), &mut emit), Some(start + ms(400)));
-    assert_eq!(recognizer.update(start + ms(400), &mut emit), None);
+    assert_eq!(judge.update(start, &mut emit), None);
+    judge.level(true, start, &mut emit);
+    assert_eq!(judge.update(start + ms(10), &mut emit), Some(start + ms(800)));
+    judge.level(false, start + ms(100), &mut emit);
+    assert_eq!(judge.update(start + ms(110), &mut emit), Some(start + ms(400)));
+    assert_eq!(judge.update(start + ms(400), &mut emit), None);
 }

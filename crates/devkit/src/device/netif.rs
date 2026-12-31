@@ -200,7 +200,7 @@ pub enum NetifClass {}
 
 impl DeviceClass for NetifClass {
     type Dyn = Interface<dyn Driver>;
-    type Info = Info;
+    type Info<'a> = &'a Info;
 
     const CONNECTIONS: &'static [(Event, Event)] = &[(Event::LinkUp, Event::LinkDown)];
 

@@ -10,9 +10,12 @@ use std::vec::Vec;
 use super::*;
 use crate::Setup;
 use crate::cdc::device::{Buffers, Cdc};
+use crate::descriptor::Configuration;
+use crate::hid::device::{BootProtocol, Hid};
 use crate::tests::use_heap;
 use devkit::hal::Result;
 use devkit::hal::usb::{DeviceController, Event};
+use devkit::time::Duration;
 
 struct Fake<const HIGH: bool>;
 
@@ -145,6 +148,24 @@ fn strings_are_utf16_and_shared() {
     assert_eq!(out[..length], [8, 3, 0xe9, 0x00, 0x3d, 0xd8, 0x00, 0xde]);
     assert_eq!(descriptors.string(5, &mut out), 0);
     assert_eq!(descriptors.device()[16], 3);
+}
+
+#[test]
+fn a_hid_interface_has_its_boot_protocol_and_interval() {
+    let at = |micros, speed| {
+        let hid = Hid::new([].as_slice()).unwrap().boot_protocol(BootProtocol::Mouse);
+        let mut hid = hid.interval(Duration::from_micros(micros));
+        let mut descriptors = Descriptors::new(info());
+        assert!(descriptors.describe(&mut hid, 0, &Controller::new(Fake::<true>)));
+        let bytes = descriptors.config(speed, DESC_CONFIG);
+        let interface = Configuration::parse(&bytes).unwrap().interface(0, 0).unwrap();
+        let input = interface.endpoints().next().unwrap();
+        (interface.subclass, interface.protocol, input.max_packet, input.interval)
+    };
+    assert_eq!(at(1000, Speed::Full), (1, 2, 8, 1));
+    assert_eq!([0, 10_500, 1_000_000].map(|micros| at(micros, Speed::Full).3), [1, 10, 255]);
+    let intervals = [0, 125, 1000, 1999, 10_000, 9_000_000].map(|micros| at(micros, Speed::High).3);
+    assert_eq!(intervals, [1, 1, 4, 4, 7, 16]);
 }
 
 #[test]

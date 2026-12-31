@@ -1,12 +1,12 @@
 # driver_gt911
 
 GT911, a touch controller of up to 5 fingers on I2C, as a
-[touch device](../../../devkit/docs/device.md#touch). It is at `ADDRESS_HIGH`
+[touch device](../../../devkit/docs/device.md#surfaces). It is at `ADDRESS_HIGH`
 (0x14) or `ADDRESS_LOW` (0x5D) by the level of its INT pin as its reset ends,
 which the board sees to, up to 400 kHz.
 
 ```rust
-Touch::register(Gt911::new(device, mapping).await?.with_interrupt(int))?;
+Input::register(Gt911::new(device, mapping).await?.with_interrupt(int))?;
 ```
 
 `new` reads the size, the number of fingers and how INT signals from the chip's

@@ -9,7 +9,7 @@
 #![no_std]
 #![no_main]
 
-use devkit::device::input::{Action, Input, gestures};
+use devkit::device::input::{Action, Input, Recognizer, gestures};
 use devkit::device::led::Led;
 use devkit::executor::{block_on, timeout};
 use devkit::sync::Signal;
@@ -21,7 +21,7 @@ devkit::entry!(main);
 static CLICKED: Signal<()> = Signal::new();
 
 fn main() -> ! {
-    let _subscription = Input::subscribe(
+    let _recognizer = Recognizer::subscribe(
         |_, key| key.button().and(gestures![Down, Up, Click, DoubleClick(None), LongPress(None)]),
         |event| {
             info!("button {:?}: {:?} at {} ms", event.key().button(), event.action, event.time.since_boot().as_millis());

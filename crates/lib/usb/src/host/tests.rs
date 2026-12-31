@@ -40,13 +40,19 @@ const CONFIG: [u8; 71] = [
     7, 5, 0x85, 1, 64, 0, 1,
 ];
 
+/// Answers what the host tests themselves do not, or `None` to stall.
+type Answer = fn(&Setup) -> Option<&'static [u8]>;
+
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
+    /// In place of `CONFIG`.
+    pub config: Option<&'static [u8]>,
+    pub answer: Option<Answer>,
     is_started: bool,
     is_connected: bool,
     events: VecDeque<HostEvent>,
     /// The bus resets, and the requests as their number and value.
-    log: Vec<Option<(u8, u16)>>,
+    pub log: Vec<Option<(u8, u16)>>,
     /// How many requests are still to fail.
     failures: usize,
     /// Unplugs the device at this request.
@@ -54,7 +60,7 @@ struct State {
     address: u8,
     pipes: Vec<Option<PipeConfig>>,
     cleared: Vec<Pipe>,
-    data: VecDeque<u8>,
+    pub data: VecDeque<u8>,
     wakers: Vec<Waker>,
 }
 
@@ -66,16 +72,16 @@ impl State {
         self.events.push_back(if on { HostEvent::Connected } else { HostEvent::Disconnected });
     }
 
-    fn open_pipes(&self) -> Vec<(u8, u8, u16)> {
+    pub fn open_pipes(&self) -> Vec<(u8, u8, u16)> {
         self.pipes.iter().flatten().map(|pipe| (pipe.address, pipe.endpoint, pipe.max_packet)).collect()
     }
 }
 
 #[derive(Clone, Default)]
-struct Fake(Arc<Mutex<State>>);
+pub(crate) struct Fake(Arc<Mutex<State>>);
 
 impl Fake {
-    fn change<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
+    pub fn change<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
         let mut state = self.0.lock().unwrap();
         let result = change(&mut state);
         state.wakers.drain(..).for_each(Waker::wake);
@@ -95,11 +101,11 @@ impl Fake {
         })
     }
 
-    fn plug(&self, on: bool) {
+    pub fn plug(&self, on: bool) {
         self.change(|state| state.set_connected(on));
     }
 
-    fn host(&self) -> Host {
+    pub fn host(&self) -> Host {
         use_heap();
         Host::start(HostPort { controller: AnyHostController::new(self.clone()) }).unwrap()
     }
@@ -109,7 +115,7 @@ impl Fake {
     }
 
     /// Waits for what the host does by itself.
-    fn until(&self, condition: impl Fn(&State) -> bool) {
+    pub fn until(&self, condition: impl Fn(&State) -> bool) {
         let end = Instant::now() + TIMEOUT;
         while !self.change(|state| condition(state)) {
             assert!(Instant::now() < end, "the host does not go on");
@@ -185,11 +191,11 @@ impl HostController for Fake {
                     &[]
                 }
                 (REQ_GET_DESCRIPTOR, [DESC_DEVICE, 0]) => &DEVICE,
-                (REQ_GET_DESCRIPTOR, [DESC_CONFIG, 0]) => &CONFIG,
+                (REQ_GET_DESCRIPTOR, [DESC_CONFIG, 0]) => state.config.unwrap_or(&CONFIG),
                 (REQ_GET_DESCRIPTOR, [DESC_STRING, 0]) => &[4, 3, 9, 4],
                 (REQ_GET_DESCRIPTOR, [DESC_STRING, 1]) if setup.index == 0x409 => &[6, 3, b'H', 0, b'i', 0],
                 (REQ_SET_CONFIGURATION | REQ_SET_INTERFACE | REQ_CLEAR_FEATURE, _) => &[],
-                _ => return Err(hal::Error::Stall),
+                _ => state.answer.and_then(|answer| answer(setup)).ok_or(hal::Error::Stall)?,
             };
             let len = answer.len().min(setup.length.into());
             if let ControlData::In(mut buffer) = data {
@@ -221,7 +227,7 @@ fn next(watch: &mut Watch) -> Event {
     block_on(timeout(TIMEOUT, watch.next())).expect("no device comes or goes")
 }
 
-fn arrived(watch: &mut Watch) -> Device {
+pub(crate) fn arrived(watch: &mut Watch) -> Device {
     match next(watch) {
         Event::Arrived(device) => device,
         Event::Left(device) => panic!("{device:?} left"),

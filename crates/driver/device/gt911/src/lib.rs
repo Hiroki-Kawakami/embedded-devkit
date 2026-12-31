@@ -12,7 +12,7 @@ use core::pin::pin;
 use core::task::Poll;
 
 use devkit::device::display::Size;
-use devkit::device::touch::{Contact, Driver, Info, Mapping, Samples};
+use devkit::device::input::{Contact, Driver, Info, Kind, Mapping, Reports, Surface};
 use devkit::executor::{sleep, sleep_aligned, sleep_until};
 use devkit::hal::Result;
 use devkit::hal::gpio::{Trigger, WaitPin};
@@ -48,7 +48,7 @@ pub struct Int<P> {
 
 pub struct Gt911<B, I = NoInt> {
     device: Device<B>,
-    info: Info,
+    surface: Surface,
     trigger: Trigger,
     int: I,
 }
@@ -71,13 +71,13 @@ impl<B: Bus> Gt911<B> {
         let name = core::str::from_utf8(&id[..4]).unwrap_or("?").trim_end_matches('\0');
         let firmware = u16::from_le_bytes([id[4], id[5]]);
         info!("GT911: {name}, firmware {firmware:#06x}, {}x{}, INT {trigger:?}", size.width, size.height);
-        Ok(Self { device, info: Info { size, max_contacts, display }, trigger, int: NoInt })
+        Ok(Self { device, surface: Surface { size, max_contacts, display }, trigger, int: NoInt })
     }
 
     /// `pin` is INT, which the chip drives as its configuration says once a
     /// sample is ready.
     pub fn with_interrupt<P: WaitPin>(self, pin: P) -> Gt911<B, Int<P>> {
-        Gt911 { device: self.device, info: self.info, trigger: self.trigger, int: Int { pin: Mutex::new(pin) } }
+        Gt911 { device: self.device, surface: self.surface, trigger: self.trigger, int: Int { pin: Mutex::new(pin) } }
     }
 }
 
@@ -116,15 +116,15 @@ async fn read<B: Bus>(device: &Device<B>, register: u16, data: &mut [u8]) -> Res
 }
 
 impl<B: Bus> Driver for Gt911<B, NoInt> {
-    fn info(&self) -> &Info {
-        &self.info
+    fn info(&self) -> Info<'_> {
+        Info { kind: Kind::Touch, surface: Some(self.surface), grid: None, elements: &() }
     }
 
-    async fn run(&self, samples: &Samples) {
+    async fn run(&self, reports: &Reports) {
         let mut reader = Reader::new();
         loop {
             let start = Instant::now();
-            if reader.read(self, samples).await {
+            if reader.read(self, reports).await {
                 sleep_until(start + POLL_PERIOD).await;
             } else {
                 sleep_aligned(POLL_PERIOD).await;
@@ -134,18 +134,18 @@ impl<B: Bus> Driver for Gt911<B, NoInt> {
 }
 
 impl<B: Bus, P: WaitPin> Driver for Gt911<B, Int<P>> {
-    fn info(&self) -> &Info {
-        &self.info
+    fn info(&self) -> Info<'_> {
+        Info { kind: Kind::Touch, surface: Some(self.surface), grid: None, elements: &() }
     }
 
-    async fn run(&self, samples: &Samples) {
+    async fn run(&self, reports: &Reports) {
         let mut pin = self.int.pin.lock_async().await;
         let mut reader = Reader::new();
         loop {
             // Waiting from before the read, so that INT during it counts.
             let mut wait = pin!(pin.wait(self.trigger));
             let early = poll_fn(|cx| Poll::Ready(wait.as_mut().poll(cx))).await;
-            reader.read(self, samples).await;
+            reader.read(self, reports).await;
             let waited = match early {
                 Poll::Ready(result) => result,
                 Poll::Pending => wait.await,
@@ -173,11 +173,11 @@ impl Reader {
     }
 
     /// Reports a new sample. Returns whether a finger touches.
-    async fn read<B: Bus, I>(&mut self, chip: &Gt911<B, I>, samples: &Samples) -> bool {
+    async fn read<B: Bus, I>(&mut self, chip: &Gt911<B, I>, reports: &Reports) -> bool {
         let time = Instant::now();
         match chip.sample(&mut self.contacts).await {
             Ok(Some(count)) => {
-                samples.emit(&self.contacts[..count], time);
+                reports.contacts(&self.contacts[..count], time);
                 self.touched = count > 0;
                 self.failing = false;
             }

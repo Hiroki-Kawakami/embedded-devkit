@@ -472,12 +472,15 @@ cargo test --release
 With the `app.sim` of [`examples/usb`](../examples/usb/src/main.rs) as
 `DEVKIT_USB_ECHO`, they enumerate it over USB/IP, too, and have its serial port echo.
 With that of [`examples/usb_host`](../examples/usb_host/src/main.rs) as
-`DEVKIT_USB_HOST`, they also plug the one into the other:
+`DEVKIT_USB_HOST`, they also plug the one into the other, and that of
+[`examples/usb_hid`](../examples/usb_hid/src/main.rs) with `DEVKIT_USB_HID`:
 
 ```sh
 (cd ../../examples/usb && devkit build sim)
+(cd ../../examples/usb_hid && devkit build sim)
 (cd ../../examples/usb_host && devkit build sim)
 DEVKIT_USB_ECHO=../../examples/usb/target/image/sim/release/app.sim \
+DEVKIT_USB_HID=../../examples/usb_hid/target/image/sim/release/app.sim \
 DEVKIT_USB_HOST=../../examples/usb_host/target/image/sim/release/app.sim \
   cargo test --release --test usb --test usb_host
 ```

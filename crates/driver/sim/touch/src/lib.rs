@@ -10,7 +10,7 @@
 use core::ptr::null_mut;
 
 use devkit::device::display::Size;
-use devkit::device::touch::{Contact, Driver, Info, Mapping, Samples};
+use devkit::device::input::{Contact, Driver, Info, Kind, Mapping, Reports, Surface};
 use devkit::hal::Result;
 use devkit::reg::{R, Reg, W};
 use devkit::sync::Signal;
@@ -37,7 +37,7 @@ const COUNT: Reg<u32, R> = reg(protocol::COUNT);
 static READY: Signal<()> = Signal::new();
 
 pub struct SimTouch {
-    info: Info,
+    surface: Surface,
     _interrupt: Interrupt,
 }
 
@@ -48,16 +48,16 @@ impl SimTouch {
         WIDTH.write_value(size.width.into());
         HEIGHT.write_value(size.height.into());
         interrupt.enable();
-        Ok(Self { info: Info { size, max_contacts: protocol::MAX_FINGERS as u8, display }, _interrupt: interrupt })
+        Ok(Self { surface: Surface { size, max_contacts: protocol::MAX_FINGERS as u8, display }, _interrupt: interrupt })
     }
 }
 
 impl Driver for SimTouch {
-    fn info(&self) -> &Info {
-        &self.info
+    fn info(&self) -> Info<'_> {
+        Info { kind: Kind::Touch, surface: Some(self.surface), grid: None, elements: &() }
     }
 
-    async fn run(&self, samples: &Samples) {
+    async fn run(&self, reports: &Reports) {
         let mut contacts = [Contact::default(); protocol::MAX_FINGERS];
         loop {
             while SAMPLES.read() != 0 {
@@ -72,7 +72,7 @@ impl Driver for SimTouch {
                     };
                 }
                 NEXT.write_value(1);
-                samples.emit(&contacts[..count], time);
+                reports.contacts(&contacts[..count], time);
             }
             INTERRUPT_ENABLE.write_value(1);
             READY.wait_async().await;

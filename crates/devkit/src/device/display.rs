@@ -478,7 +478,7 @@ pub enum DisplayClass {}
 
 impl DeviceClass for DisplayClass {
     type Dyn = dyn DynDriver;
-    type Info = Info;
+    type Info<'a> = &'a Info;
 
     fn info(driver: &Self::Dyn) -> &Info {
         driver.info()

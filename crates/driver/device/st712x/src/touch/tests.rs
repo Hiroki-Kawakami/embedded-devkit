@@ -63,8 +63,8 @@ fn valid_reports_are_read() {
     let bus = SharedBus::new(FakeBus(StdArc::clone(&state)));
     let device = Device::new(&bus, Config { address: ADDRESS, frequency_hz: MAX_FREQUENCY_HZ });
     let touch = block_on(St712xTouch::new(device, None)).unwrap();
-    assert_eq!(touch.info.size, Size::new(720, 1280));
-    assert_eq!(touch.info.max_contacts, 3);
+    assert_eq!(touch.surface.size, Size::new(720, 1280));
+    assert_eq!(touch.surface.max_contacts, 3);
     let mut tracks = Tracks::new(3);
     let mut contacts = [Contact::default(); MAX_CONTACTS];
 

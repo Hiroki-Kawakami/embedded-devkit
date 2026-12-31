@@ -42,7 +42,7 @@ pub enum WirelessClass {}
 
 impl DeviceClass for WirelessClass {
     type Dyn = Module<dyn Driver>;
-    type Info = Info;
+    type Info<'a> = &'a Info;
 
     fn info(module: &Self::Dyn) -> &Info {
         module.driver.info()

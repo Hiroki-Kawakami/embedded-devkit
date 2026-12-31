@@ -8,7 +8,7 @@
 use alloc::sync::Arc;
 
 use devkit::device::display::{Display, Size};
-use devkit::device::touch::{Axis, ChipAxis, Mapping, Touch};
+use devkit::device::input::{self, ChipAxis, Mapping, MappingAxis};
 use devkit::device::{Direction, Mount, Result};
 use devkit::executor::{join, sleep};
 use devkit::hal::gpio::OutputPin;
@@ -87,17 +87,17 @@ async fn touch(bus: &Bus, lcd: Lcd, display: &Display) -> Result<()> {
     let int = Input::new(TOUCH_INT, Pull::Up)?;
     let mapping = Some(Mapping {
         display: display.id(),
-        x: Axis { from: ChipAxis::X, edges: (0, SCREEN.width) },
-        y: Axis { from: ChipAxis::Y, edges: (0, SCREEN.height) },
+        x: MappingAxis { from: ChipAxis::X, edges: (0, SCREEN.width) },
+        y: MappingAxis { from: ChipAxis::Y, edges: (0, SCREEN.height) },
     });
     match lcd {
         Lcd::St7121 | Lcd::St7123 => {
             let device = device(bus, driver_st712x::ADDRESS, driver_st712x::MAX_FREQUENCY_HZ);
-            Touch::register(St712xTouch::new(device, mapping).await?.with_interrupt(int))?;
+            input::Input::register(St712xTouch::new(device, mapping).await?.with_interrupt(int))?;
         }
         Lcd::Ili9881c => {
             let device = device(bus, driver_gt911::ADDRESS_HIGH, driver_gt911::MAX_FREQUENCY_HZ);
-            Touch::register(Gt911::new(device, mapping).await?.with_interrupt(int))?;
+            input::Input::register(Gt911::new(device, mapping).await?.with_interrupt(int))?;
         }
     }
     Ok(())

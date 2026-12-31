@@ -20,9 +20,11 @@ use crate::sync::{Mutex, Spinlock};
 pub trait DeviceClass: Sized + 'static {
     /// What a handle calls the driver through.
     type Dyn: ?Sized + Send + Sync + 'static;
-    type Info: 'static;
+    /// What does not change while the device is registered: a reference to what
+    /// the driver keeps, or a value that asks the driver.
+    type Info<'a>;
 
-    fn info(driver: &Self::Dyn) -> &Self::Info;
+    fn info(driver: &Self::Dyn) -> Self::Info<'_>;
 
     /// The driver as it was registered.
     fn as_any(driver: &Self::Dyn) -> &dyn Any;
@@ -222,7 +224,7 @@ impl Drop for Watch {
 
 impl<C: DeviceClass> Device<C> {
     /// Those for which `cond` is true, in the order of registration.
-    pub fn find<F: Fn(&C::Info) -> bool>(cond: F) -> impl Iterator<Item = Self> {
+    pub fn find<F: Fn(C::Info<'_>) -> bool>(cond: F) -> impl Iterator<Item = Self> {
         let entries = DEVICES.lock().clone();
         entries.into_iter().filter_map(move |entry| cast::<C>(&entry).filter(|device| cond(device.info())))
     }
@@ -294,7 +296,7 @@ impl<C: DeviceClass> Device<C> {
         self.0.id
     }
 
-    pub fn info(&self) -> &C::Info {
+    pub fn info(&self) -> C::Info<'_> {
         C::info(&self.0.driver)
     }
 

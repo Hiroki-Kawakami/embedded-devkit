@@ -15,11 +15,11 @@ two lanes at 965 Mb/s.
 ## Touch
 
 `St712xTouch` is the touch panel, as a
-[touch device](../../../devkit/docs/device.md#touch), at `ADDRESS` (0x55), up to
+[touch device](../../../devkit/docs/device.md#surfaces), at `ADDRESS` (0x55), up to
 100 kHz.
 
 ```rust
-Touch::register(St712xTouch::new(device, mapping).await?.with_interrupt(int))?;
+Input::register(St712xTouch::new(device, mapping).await?.with_interrupt(int))?;
 ```
 
 `new` reads the size and the number of fingers from the chip. With

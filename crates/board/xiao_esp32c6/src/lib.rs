@@ -12,7 +12,7 @@ extern crate alloc;
 use alloc::vec;
 
 pub use board_generic_esp32c6::{init_bootloader, init_early};
-use devkit::device::input::{Input, Key, Usage};
+use devkit::device::input::{Input, Usage};
 use devkit::device::led::Led;
 use driver_gpio_button::{Button, GpioButtons};
 use driver_gpio_led::GpioLed;
@@ -33,8 +33,10 @@ pub async fn init() {
     }
     match InputPin::new(9, Pull::Up) {
         Ok(pin) => {
-            let key = Key { usage: Some(Usage::button(1)), position: None };
-            Input::register(GpioButtons::new(vec![Button { pin, key, active_low: true }]));
+            let button = Button { pin, key: Usage::button(1).into(), active_low: true };
+            if let Err(error) = Input::register(GpioButtons::new(vec![button])) {
+                devkit::error!("BOOT button: {error:?}");
+            }
         }
         Err(error) => devkit::error!("BOOT button: {error:?}"),
     }

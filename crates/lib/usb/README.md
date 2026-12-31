@@ -3,8 +3,8 @@
 USB on the [ports](../../devkit/docs/device.md#usb-ports) of a board. `device`
 runs a port as a device, whose functions are composed into one configuration, and
 which a thread of its own answers the host for. `host` runs a port as a host, and
-gives applications the devices that are plugged in. A class, such as `cdc`, has a
-module for each role that it is there for, next to what they share. `descriptor` and
+gives applications the devices that are plugged in. A class, such as `cdc` or `hid`,
+has a module for each role that it is there for, next to what they share. `descriptor` and
 `request` have the standard descriptors and requests, for both.
 
 ```rust
@@ -82,8 +82,8 @@ kept, as `line_coding`, `dtr` and `rts`, and not acted on.
 `cdc::device::add_console` adds one to a device and makes it
 [the console](../../../docs/console.md), in place of the one there is.
 
-MS OS 2.0 descriptors, and functions for HID, audio and vendor interfaces, are
-not here yet.
+MS OS 2.0 descriptors, and functions for audio and vendor interfaces, are not here
+yet.
 
 ## Hosts
 
@@ -121,5 +121,76 @@ that are there, and `watch` tells of them and then of what comes and goes, in or
   cancels the transfer, and what it moved is lost. After `Stall`, the endpoint needs
   `clear_halt`.
 
-Hubs, isochronous endpoints, other configurations than the first, and classes are not
-here yet.
+Hubs, isochronous endpoints, other configurations than the first, and classes but HID
+are not here yet.
+
+## HID
+
+`hid::report::Reports` parses a report descriptor: the lengths of the reports, and the
+`Field`s with the usages in them, whose `values` and `selected` give what a report has.
+Reports start with their ID, if they have any, wherever they are passed.
+
+### As a device
+
+```rust
+use devkit_usb::hid::device::{Keyboard, Mouse};
+
+let keyboard = device.add(Keyboard::new())?;
+let mouse = device.add(Mouse::new())?;
+let running = device.start()?;
+keyboard.press(Usage::new(page::KEYBOARD, 0x04)).await?;
+keyboard.release(Usage::new(page::KEYBOARD, 0x04)).await?;
+mouse.move_by(10, -5).await?;
+```
+
+`Keyboard` has 6 keys at a time and the modifiers, in the report of the boot protocol,
+so firmware that knows no other takes it, too. `Mouse` has 5 buttons, two axes and two
+wheels. Each call returns once the host has the report, and fails with `Closed` while
+it has not configured the device. What was held then is not any more. Several of them
+in one device are an interface each.
+
+For other keys, such as all at a time, those for media, or more buttons, give them a
+report descriptor. The calls stay the same: each key and axis is looked up in it, and
+the report that has it is sent. They fail with `InvalidArgument` for what it does not
+have.
+
+```rust
+let keyboard = Keyboard::with_descriptor(DESCRIPTOR).unwrap().boot_protocol(true);
+keyboard.press(Usage::new(page::CONSUMER, 0xe9)).await?;
+```
+
+Keys are fields of one bit, or arrays. Movements are relative fields, and one that is
+too far for a report takes several. With `boot_protocol`, a host that selects it gets
+the reports of that instead, with the keys, buttons and axes that these have.
+
+`Hid` is any other device, from its report descriptor of up to 1024 bytes. `send` sends
+an input report. `on_receive` gets the output and feature reports from the host, and
+`on_feature` answers for the feature reports. There is an endpoint for output reports
+if the descriptor has any. With `boot_protocol`, `is_boot` tells whether the host
+selected it, and `send` then takes the reports of that.
+
+The host asks for input reports every millisecond, or as often as `interval` says, which
+all three have.
+
+The LEDs of keyboards are not here yet, nor is waking the host.
+
+### As a host
+
+```rust
+use devkit_usb::hid;
+
+let Event::Arrived(device) = watch.next().await else { continue };
+hid::host::register(&device).await;
+```
+
+`register` claims the HID interfaces that have keys or axes, and registers them as
+[`Input`s](../../devkit/docs/device.md#input), which are removed as the device is
+unplugged. Nothing is registered unless the application calls it. An interface that is
+several devices at once, as that of a receiver for a keyboard and a mouse, is an `Input`
+for each. Fields of vendors are left out, and an interface with nothing else is not
+claimed. While a keyboard reports that too many keys are held, they stay as they were.
+A device that only gives errors is given up after 10 in a row.
+
+`Hid::claim` takes one interface instead, for an application that knows its reports:
+`read` waits for an input report, `write` sends an output report, by the endpoint for
+them or by a request without one, and `get_report` and `set_report` are the requests.

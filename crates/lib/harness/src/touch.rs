@@ -10,7 +10,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use devkit::console;
-use devkit::device::touch::{Contact, Touch, on_display};
+use devkit::device::input::{Change, Contact, Input, Surface, on_display};
 use devkit::executor::{sleep, timeout};
 use devkit::sync::{Mutex, Signal};
 use devkit::time::{Duration, Instant};
@@ -33,21 +33,20 @@ pub async fn tap(x: u16, y: u16, id: Option<u8>) -> Result<String, String> {
 #[console::command]
 pub async fn down(x: u16, y: u16, id: Option<u8>) -> Result<String, String> {
     let finger = Contact { x, y, id: id.unwrap_or(0) };
-    let panel = panel().await?;
-    let info = panel.info();
-    if x >= info.size.width || y >= info.size.height {
-        let (width, height) = (info.size.width, info.size.height);
+    let (panel, surface) = panel().await?;
+    let (width, height) = (surface.size.width, surface.size.height);
+    if x >= width || y >= height {
         return Err(format!("{x},{y} is not on the touch panel of {width}x{height}"));
     }
     let mut fingers = FINGERS.lock();
     match fingers.iter().position(|f| f.id == finger.id) {
         Some(at) => fingers[at] = finger,
-        None if fingers.len() == usize::from(info.max_contacts) => {
-            return Err(format!("the touch panel takes {} fingers", info.max_contacts));
+        None if fingers.len() == usize::from(surface.max_contacts) => {
+            return Err(format!("the touch panel takes {} fingers", surface.max_contacts));
         }
         None => fingers.push(finger),
     }
-    panel.pretend(&fingers);
+    panel.pretend(Change::Contacts(&fingers));
     Ok(String::new())
 }
 
@@ -61,21 +60,23 @@ pub async fn r#move(x: u16, y: u16, id: Option<u8>) -> Result<String, String> {
 #[console::command]
 pub async fn up(id: Option<u8>) -> Result<String, String> {
     let id = id.unwrap_or(0);
-    let panel = panel().await?;
+    let (panel, _) = panel().await?;
     let mut fingers = FINGERS.lock();
     let at = fingers.iter().position(|f| f.id == id).ok_or_else(|| format!("finger {id} does not touch"))?;
     fingers.remove(at);
-    panel.pretend(&fingers);
+    panel.pretend(Change::Contacts(&fingers));
     Ok(String::new())
 }
 
-async fn panel() -> Result<Touch, String> {
+async fn panel() -> Result<(Input, Surface), String> {
     static ADDED: Signal<()> = Signal::new();
-    let _watch = Touch::watch(|_, _| ADDED.signal(()));
+    let _watch = Input::watch(|_, _| ADDED.signal(()));
     loop {
         let left = PATIENCE.saturating_sub(Instant::now().since_boot());
-        if let Some(panel) = Touch::find(on_display()).next() {
-            return Ok(panel);
+        if let Some(panel) = Input::find(on_display()).next()
+            && let Some(surface) = panel.info().surface
+        {
+            return Ok((panel, surface));
         }
         if left.is_zero() {
             return Err("there is no touch panel".into());

@@ -3,8 +3,9 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * Uses the USB host controller by its registers, with a USB/IP server that does
- * what it is told. With $DEVKIT_USB_ECHO and $DEVKIT_USB_HOST, the `app.sim` of
- * examples/usb and examples/usb_host, also these programs with each other.
+ * what it is told. With $DEVKIT_USB_ECHO, $DEVKIT_USB_HID and $DEVKIT_USB_HOST,
+ * the `app.sim` of examples/usb, examples/usb_hid and examples/usb_host, also
+ * these programs with each other.
  */
 
 use std::io::{self, Read, Write};
@@ -435,5 +436,36 @@ fn a_program_uses_the_device_of_another() {
         host.session.reset();
         host.wait_log("bytes came back", 4);
         host.wait_log("attempt", 0);
+    }
+}
+
+#[test]
+fn a_keyboard_and_mouse_are_the_inputs_of_a_program() {
+    let (Some(device), Some(host)) = (std::env::var_os("DEVKIT_USB_HID"), std::env::var_os("DEVKIT_USB_HOST")) else {
+        eprintln!("DEVKIT_USB_HID and DEVKIT_USB_HOST are not set");
+        return;
+    };
+    let mut address = String::new();
+    let _device = Running::new(&device, true, |session| {
+        address = session.devices().usb_device.listen("127.0.0.1:0").unwrap().to_string();
+    });
+    let host = Running::new(&host, true, |session| {
+        session.devices().usb_host.attach_later(&address, None);
+    });
+    for kind in ["Keyboard", "Mouse"] {
+        host.wait_log(&format!("an input: Info {{ kind: {kind}"), 1);
+    }
+    let log = || String::from_utf8_lossy(host.log.lock().unwrap().out()).into_owned();
+    // Twice around: to the right, down, and back.
+    let end = Instant::now() + TIMEOUT;
+    while log().matches("is released").count() < 8 {
+        assert!(Instant::now() < end, "the keys are not told of:\n{}", log());
+        thread::sleep(Duration::from_millis(5));
+    }
+    let log = log();
+    assert!(log.matches("key Some(Usage { page: 7, id: e4 }) is held").count() >= 8, "{log}");
+    for (id, by) in [(30, 2), (31, 2), (30, -2), (31, -2)] {
+        let text = format!("axis Usage {{ page: 1, id: {id} }}: {by}\n");
+        assert!(log.matches(&text).count() >= 20, "`{text}` in:\n{log}");
     }
 }

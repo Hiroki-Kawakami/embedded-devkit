@@ -7,10 +7,9 @@ by which driver or how many there are.
 | module | |
 |---|---|
 | `led` | LEDs that are on and off, have levels or colors, alone, in a row or in a grid |
-| `input` | keys and buttons, and the gestures made with them |
+| `input` | keys, buttons, mice, touch panels and the like, as they report, and the gestures of keys |
 | `serial` | ports that send bytes, such as UARTs and USB serial ports |
 | `display` | screens that show layers of pixels from buffers in memory |
-| `touch` | touch panels and pads, which report where fingers are |
 | `sensor` | sensors, which report what they measure, such as acceleration and temperature |
 | `block` | storage that is read and written in blocks, such as slots for memory cards |
 | `netif` | network interfaces, which send and receive frames |
@@ -32,7 +31,13 @@ same for all kinds:
 | `watch(callback)` | the [events](#events) of the devices, until the `Watch` is dropped |
 | `remove()` | takes the device out, for drivers of devices that go away |
 | `id()` | a `DeviceId`, not given to another device after |
+| `info()` | the `Info` |
 | `downcast_ref::<T>()` | the driver, if it is a `T`: for what only that driver has |
+
+An `Info` tells what the device is, apart from what it does: all that stays the
+same while it is registered. What changes is asked of the handle. `find` calls
+`info`, so it answers from memory, but whether a driver keeps the `Info` or makes it
+when asked is up to the kind.
 
 Handles are clones of one entry, which holds the driver itself. Errors are
 `InvalidArgument`, `Unsupported`, `NoMemory`, `InUse`, `Removed`, `NoMedia`, and
@@ -117,11 +122,49 @@ How bright the LEDs are overall is up to the board, which sets it on the driver.
 
 ## Input
 
-A key has a HID usage (`Usage`, a page and an ID), a `Position` in a grid, or
-both. Buttons without a meaning are the button page's `Usage::button(n)`.
+An input device reports keys, axes and where fingers are, as it is told by the
+hardware. `Info::kind` says what it is, such as `Keyboard`, `Mouse` or `Touch`.
 
 ```rust
 let subscription = Input::subscribe(
+    |info| info.kind == Kind::Mouse,
+    |report| match report.change {
+        Change::Key { key, pressed } => { /* on the drivers' thread */ }
+        Change::Axes(values) => { /* those that one report of the device has */ }
+        Change::Contacts(contacts) => { /* all fingers on the device */ }
+    },
+);
+```
+
+`subscribe` takes the devices whose `Info` its first argument is true for, also
+those registered later. The callback runs on the drivers' thread, so it has to be
+short and must not wait, subscribe or drop a subscription. A queue for a task or a
+thread is the subscriber's: the callback sends to it. Dropping the `Subscription`
+ends it, once a callback that runs has returned.
+
+A key has a HID usage (`Usage`, a page and an ID), a `Position` in a grid, or
+both. Buttons without a meaning are the button page's `Usage::button(n)`. An axis
+has a usage, and a value that is how far it went or where it is, by its `Range`. A
+value outside of an absolute range is none, as that of a direction pad at rest.
+What is made of them, such as a pointer or characters, is up to who uses them.
+
+As a device is removed, what is held is released first.
+
+What an application can ask is in three places:
+
+| | |
+|---|---|
+| `info()` | what the device is, which stays the same while it is registered. It never asks the hardware |
+| `info().elements(visit)`, `source(usage)`, `has_key(usage)` | the keys and axes that reports have. The driver tells them when asked, so nothing is kept for those that do not. `Element::Keys` is a range, of which the device may not have each |
+| `is_pressed(usage)`, `is_pressed_at(position)`, `contacts(out)` | how it is now, from the latest reports |
+
+### Gestures
+
+A `Recognizer` gives clicks, double clicks and long presses of keys, besides
+presses and releases:
+
+```rust
+let recognizer = Recognizer::subscribe(
     |info, key| match key.button() {
         Some(1) => gestures![Click, DoubleClick(None)],
         Some(2) => gestures![LongPress(None)],
@@ -131,35 +174,69 @@ let subscription = Input::subscribe(
 );
 ```
 
-`subscribe` asks for each key of each device, also of those registered later,
-which `Gesture`s it wants. `input::gestures!` makes them at compile time, and a
-gesture twice fails the build; `Gestures::from` makes them at run time, a later one
-replacing an earlier one of a kind. A duration of `None` is the driver's.
+It asks which `Gesture`s are wanted of a key as the key is pressed, and has a state
+only for the keys that are in use, so a keyboard costs no more than a button.
+`input::gestures!` makes them at compile time, and a gesture twice fails the build;
+`Gestures::from` makes them at run time, a later one replacing an earlier one of a
+kind. A duration of `None` is the device's.
 
-The callback runs on the drivers' thread, so it has to be short and must not
-wait, subscribe or drop a subscription. A queue for a task or a thread is the
-subscriber's: the callback sends to it. Dropping the `Subscription` ends it,
-once a callback that runs has returned.
-
-Each subscription gets the gestures it wants: a click comes on release, or once
+Each `Recognizer` gets the gestures that it wants: a click comes on release, or once
 the double click's interval has passed for one that wants double clicks too. A
-long press is not a click.
+long press is not a click, and neither is a release because the device is removed.
 
-`is_pressed(usage)` and `is_pressed_at(position)` tell whether a key is held.
+This is the same for keys whose gestures the device tells apart itself. What a key
+has is its `Source`: with `Raw`, it reports presses and releases, and any gesture can
+be told apart. With `Gestures(actions)`, the device only tells these gestures, and
+only to a `Recognizer`; one that asks for others is warned of in the log.
+
+### Surfaces
+
+Touch panels and pads have a `Surface` in their `Info`, and report contacts: the
+fingers on it at a time, each a `Contact` with where the chip saw it and an `id`
+that stays the same while it touches. None tells that they all left; none again
+after none is not reported. `input::on_display()` selects those on a display.
+
+Points are where the chip saw them, not turned or scaled for a display. `Surface`
+has what it takes to place them, for what draws on the display to use:
+
+- **`size`**: the chip reports `0..width` and `0..height`, which may reach past
+  the display.
+- **`max_contacts`**: how many fingers it tells apart.
+- **`display`**: for a panel on a display, a `Mapping` with the display's ID and
+  where each of its axes is on the chip. A `MappingAxis` takes the chip's X or Y
+  (`from`), and has the chip's coordinates of the display's edge at 0 and of its
+  far edge (`edges`): greater first if the axis is mirrored, and as far apart as
+  the display's length if it is not scaled. The display's length is in its own
+  `Info`. Its picture is that before it is turned.
+
+`register` returns `InvalidArgument` for a mapping that takes both axes from one
+of the chip, or has edges that are the same or past the chip's size, for no
+contacts, and for a key without a usage and a position.
 
 ### Drivers
 
-A driver has `info`, and may have `run` and `configure`. Its `Info::report`
-says what it emits through the `Events` that `run` gets:
+A driver has `info` and `run`, which reports what the device tells through the
+`Reports` that it gets, with the time it was read or, for a key, the time the change
+began: `key` after debouncing, `axes` for those of one report, and `contacts` for
+all fingers. When it reads is up to the driver, as its chip tells of news.
+`Info::elements` is an `Elements`, which goes through the keys and axes from whatever
+the driver keeps.
 
-- **`Levels(timing)`**: `Down` and `Up`, after debouncing, with the time the
-  change began. A `Recognizer` for each subscription and key tells the gestures
-  apart, with `timing` for what the subscription leaves open, and the device
-  thread gives those that fall due. Drivers need nothing more.
-- **`Gestures`**: what a chip told apart. `configure` gets what each
-  subscription wants of each key whenever that changes, to set up the chip.
+`recognition` says who tells gestures apart:
 
-`Recognizer` is a part of its own, which drivers may also use.
+- **`Standard(timing)`**: the `Recognizer`s, with `timing` for what they leave open.
+  This is the default, with `Timing::DEFAULT`.
+- **`Driver(recognizer)`**: the device, for the keys that it can. The
+  `KeyRecognizer`'s `configure` gets what is `Wanted` whenever a `Recognizer` comes or
+  goes, sets up the chip and `take`s the keys whose gestures the device then tells,
+  which the driver reports with `Reports::recognized`. The gestures of others are told
+  apart from their presses and releases as ever.
+
+A device with modes that give keys in different ways, such as by position or as
+characters, is left in the one that tells the most, and the driver gives keys their
+usage as well.
+
+`pretend` reports a change in place of the driver, for tests.
 
 ## Serial
 
@@ -285,49 +362,6 @@ returns a buffer once it is another. `wait_frame` has to return only once the
 display reads what `configure` and `present` gave before, and no longer what they
 replaced. Both are also called while others wait or run. `set_brightness`
 is `Unsupported` unless the driver has a way.
-
-## Touch
-
-A touch device reports samples: the fingers on it at a time, each a `Contact`
-with where the chip saw it and an `id` that stays the same while it touches.
-A sample with none tells that they all left; none again after none is not
-reported.
-
-```rust
-let subscription = Touch::subscribe(
-    touch::on_display(),
-    |sample| { /* sample.contacts, on the drivers' thread */ },
-);
-```
-
-`subscribe` takes the devices whose `Info` its first argument is true for, such
-as `on_display()` for those on a display, also those registered later, and calls the callback with each of their samples, as
-`Input::subscribe` does. `contacts(out)` gives the fingers of the latest sample.
-`pretend` reports a sample in place of the driver, for tests.
-
-Points are where the chip saw them, not turned or scaled for a display. `Info`
-has what it takes to place them, for what draws on the display to use:
-
-- **`size`**: the chip reports `0..width` and `0..height`, which may reach past
-  the display.
-- **`max_contacts`**: how many fingers it tells apart.
-- **`display`**: for a panel on a display, a `Mapping` with the display's ID and
-  where each of its axes is on the chip. An `Axis` takes the chip's X or Y
-  (`from`), and has the chip's coordinates of the display's edge at 0 and of its
-  far edge (`edges`): greater first if the axis is mirrored, and as far apart as
-  the display's length if it is not scaled. The display's length is in its own
-  `Info`. Its picture is that before it is turned.
-
-`register` returns `InvalidArgument` for a mapping that takes both axes from one
-of the chip, or has edges that are the same or past the chip's size, and for no
-contacts.
-
-### Drivers
-
-A driver has `info` and `run`, which reads the chip and reports each sample with
-`Samples::emit`, with the time it was read. When it reads is up to the driver,
-as its chip tells of new samples, and how it learns of them, by an interrupt or
-by polling, is the driver's type.
 
 ## Sensors
 

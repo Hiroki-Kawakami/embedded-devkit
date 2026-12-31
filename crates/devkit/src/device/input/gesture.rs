@@ -5,7 +5,22 @@
 
 use core::time::Duration;
 
-use super::Action;
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Action {
+    Down,
+    Up,
+    Click,
+    DoubleClick,
+    LongPress,
+}
+
+impl Action {
+    pub(super) const ALL: [Self; 5] = [Self::Down, Self::Up, Self::Click, Self::DoubleClick, Self::LongPress];
+
+    pub(super) const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
 
 /// A duration of `None` is the driver's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,7 +44,7 @@ impl Gesture {
     }
 }
 
-/// What a subscription wants of a key.
+/// What a `Recognizer` wants of a key.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Gestures {
     bits: u8,
@@ -58,6 +73,11 @@ impl Gestures {
             Gesture::LongPress(d) => self.long_press = d,
             _ => {}
         }
+    }
+
+    /// Only the presses and releases.
+    pub(super) fn levels(self) -> Self {
+        Self { bits: self.bits & (Action::Down.bit() | Action::Up.bit()), double_click: None, long_press: None }
     }
 
     pub fn is_empty(&self) -> bool {

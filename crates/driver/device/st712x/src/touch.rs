@@ -8,7 +8,7 @@ use core::pin::pin;
 use core::task::Poll;
 
 use devkit::device::display::Size;
-use devkit::device::touch::{Contact, Driver, Info, Mapping, Samples};
+use devkit::device::input::{Contact, Driver, Info, Kind, Mapping, Reports, Surface};
 use devkit::executor::{sleep, sleep_aligned, sleep_until};
 use devkit::hal::Result;
 use devkit::hal::gpio::{Trigger, WaitPin};
@@ -47,8 +47,8 @@ pub struct Int<P> {
 /// The touch panel of an ST7121 or ST7123.
 pub struct St712xTouch<B, I = NoInt> {
     device: Device<B>,
-    info: Info,
-    reports: usize,
+    surface: Surface,
+    fingers: usize,
     int: I,
 }
 
@@ -61,14 +61,14 @@ impl<B: Bus> St712xTouch<B> {
             u16::from_be_bytes([registers[at(RESOLUTION)], registers[at(RESOLUTION) + 1]]),
             u16::from_be_bytes([registers[at(RESOLUTION) + 2], registers[at(RESOLUTION) + 3]]),
         );
-        let reports = usize::from(registers[at(MAX_TOUCHES)]).clamp(1, MAX_CONTACTS);
-        info!("ST712x touch: version {}, {}x{}, {reports} fingers", registers[at(VERSION)], size.width, size.height);
-        let info = Info { size, max_contacts: reports as u8, display };
-        Ok(Self { device, info, reports, int: NoInt })
+        let fingers = usize::from(registers[at(MAX_TOUCHES)]).clamp(1, MAX_CONTACTS);
+        info!("ST712x touch: version {}, {}x{}, {fingers} fingers", registers[at(VERSION)], size.width, size.height);
+        let surface = Surface { size, max_contacts: fingers as u8, display };
+        Ok(Self { device, surface, fingers, int: NoInt })
     }
 
     pub fn with_interrupt<P: WaitPin>(self, pin: P) -> St712xTouch<B, Int<P>> {
-        St712xTouch { device: self.device, info: self.info, reports: self.reports, int: Int { pin: Mutex::new(pin) } }
+        St712xTouch { device: self.device, surface: self.surface, fingers: self.fingers, int: Int { pin: Mutex::new(pin) } }
     }
 }
 
@@ -82,10 +82,10 @@ impl<B: Bus, I> St712xTouch<B, I> {
         }
         // From the counter on, so that it is of the same report.
         let mut raw = [0; COORDINATES_OFFSET + MAX_CONTACTS * POINT_SIZE];
-        self.read(SENSING_COUNTER, &mut raw[..COORDINATES_OFFSET + self.reports * POINT_SIZE]).await?;
+        self.read(SENSING_COUNTER, &mut raw[..COORDINATES_OFFSET + self.fingers * POINT_SIZE]).await?;
         let frame = u16::from_be_bytes([raw[0], raw[1]]);
         let mut count = 0;
-        for raw in raw[COORDINATES_OFFSET..].as_chunks::<POINT_SIZE>().0.iter().take(self.reports).filter(|r| r[0] & VALID != 0) {
+        for raw in raw[COORDINATES_OFFSET..].as_chunks::<POINT_SIZE>().0.iter().take(self.fingers).filter(|r| r[0] & VALID != 0) {
             contacts[count] = Contact {
                 x: u16::from(raw[0] & 0x3f) << 8 | u16::from(raw[1]),
                 y: u16::from(raw[2]) << 8 | u16::from(raw[3]),
@@ -103,15 +103,15 @@ impl<B: Bus, I> St712xTouch<B, I> {
 }
 
 impl<B: Bus> Driver for St712xTouch<B, NoInt> {
-    fn info(&self) -> &Info {
-        &self.info
+    fn info(&self) -> Info<'_> {
+        Info { kind: Kind::Touch, surface: Some(self.surface), grid: None, elements: &() }
     }
 
-    async fn run(&self, samples: &Samples) {
-        let mut reader = Reader::new(self.reports);
+    async fn run(&self, reports: &Reports) {
+        let mut reader = Reader::new(self.fingers);
         loop {
             let start = Instant::now();
-            if reader.read(self, samples).await {
+            if reader.read(self, reports).await {
                 sleep_until(start + POLL_PERIOD).await;
             } else {
                 sleep_aligned(POLL_PERIOD).await;
@@ -121,18 +121,18 @@ impl<B: Bus> Driver for St712xTouch<B, NoInt> {
 }
 
 impl<B: Bus, P: WaitPin> Driver for St712xTouch<B, Int<P>> {
-    fn info(&self) -> &Info {
-        &self.info
+    fn info(&self) -> Info<'_> {
+        Info { kind: Kind::Touch, surface: Some(self.surface), grid: None, elements: &() }
     }
 
-    async fn run(&self, samples: &Samples) {
+    async fn run(&self, reports: &Reports) {
         let mut pin = self.int.pin.lock_async().await;
-        let mut reader = Reader::new(self.reports);
+        let mut reader = Reader::new(self.fingers);
         loop {
             // Waiting from before the read, so that INT during it counts.
             let mut wait = pin!(pin.wait(Trigger::Falling));
             let early = poll_fn(|cx| Poll::Ready(wait.as_mut().poll(cx))).await;
-            reader.read(self, samples).await;
+            reader.read(self, reports).await;
             let waited = match early {
                 Poll::Ready(result) => result,
                 Poll::Pending => wait.await,
@@ -161,11 +161,11 @@ impl Reader {
     }
 
     /// Reports a new sample. Returns whether a finger touches.
-    async fn read<B: Bus, I>(&mut self, chip: &St712xTouch<B, I>, samples: &Samples) -> bool {
+    async fn read<B: Bus, I>(&mut self, chip: &St712xTouch<B, I>, reports: &Reports) -> bool {
         let time = Instant::now();
         match chip.sample(&mut self.tracks, &mut self.contacts).await {
             Ok(Some(count)) => {
-                samples.emit(&self.contacts[..count], time);
+                reports.contacts(&self.contacts[..count], time);
                 self.touched = count > 0;
                 self.failing = false;
             }
