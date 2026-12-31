@@ -3,7 +3,9 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use crate::Sample;
+use devkit::device::audio;
+
+use crate::{Format, Sample};
 
 /// Interchange layouts at the edges of a chain, little-endian. `S24` is packed
 /// 3-byte; `S32` is full-range, which also covers 24-bit MSB-justified in 32.
@@ -24,6 +26,24 @@ impl PcmLayout {
             PcmLayout::S16 => 2,
             PcmLayout::S24 => 3,
             PcmLayout::S32 => 4,
+        }
+    }
+
+    /// The narrowest that has all of it.
+    pub(crate) const fn format(self) -> Format {
+        match self {
+            PcmLayout::S16 => Format::S16,
+            PcmLayout::S24 | PcmLayout::S32 => Format::S32,
+        }
+    }
+}
+
+impl From<audio::Sample> for PcmLayout {
+    fn from(sample: audio::Sample) -> Self {
+        match sample {
+            audio::Sample::S16 => PcmLayout::S16,
+            audio::Sample::S24 => PcmLayout::S24,
+            audio::Sample::S32 => PcmLayout::S32,
         }
     }
 }

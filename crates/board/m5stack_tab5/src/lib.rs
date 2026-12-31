@@ -87,9 +87,20 @@ pub async fn init() {
         devkit::error!("IMU: {error:?}");
     }
     let audio = async {
+        let lines = match audio::bus() {
+            Ok(lines) => lines,
+            Err(error) => {
+                devkit::error!("I2S: {error:?}");
+                return;
+            }
+        };
         let codec = device(&bus, driver_es8388::ADDRESS_LOW, driver_es8388::MAX_FREQUENCY_HZ);
-        if let Err(error) = audio::init(codec, &expander).await {
-            devkit::error!("audio: {error:?}");
+        if let Err(error) = audio::init_output(&lines, codec, &expander).await {
+            devkit::error!("audio output: {error:?}");
+        }
+        let adc = device(&bus, driver_es7210::ADDRESSES[0], driver_es7210::MAX_FREQUENCY_HZ);
+        if let Err(error) = audio::init_input(&lines, adc).await {
+            devkit::error!("audio input: {error:?}");
         }
     };
     join!(screen::init(&bus, &expander), audio);

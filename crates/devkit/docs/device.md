@@ -14,7 +14,7 @@ by which driver or how many there are.
 | `block` | storage that is read and written in blocks, such as slots for memory cards |
 | `netif` | network interfaces, which send and receive frames |
 | `wireless` | radio modules and chips, with the wireless protocols that each has |
-| `audio` | outputs that play PCM, with the speakers and jacks behind them |
+| `audio` | outputs that play PCM, with the speakers and jacks behind them, and inputs that record it from microphones |
 | `usb` | USB ports, with the roles that each can have |
 
 ## Devices
@@ -525,30 +525,36 @@ play through.
 ```rust
 let device = AudioDevice::first().unwrap();
 let format = Format { rate: 48_000, sample: Sample::S16, channels: 2 };
-let stream = device.open(&StreamConfig { format, gain_db: 0.0, muted: false }).await?;
+let stream = Stream::new(&device, format)?;
+stream.set_gain(-6.0).await?;
+stream.start().await?;
 stream.write_async(&bytes).await?;
 stream.drain().await?;
-stream.close().await?;
+stream.stop().await?;
 ```
 
 - **Formats.** `formats` in the `Info` has those that the device plays. Others
   are `Unsupported`: nothing is converted.
-- **Streams.** One at a time; `open` returns `InUse` while there is another.
-  `write` and `write_async` return once the device took the frames, and wait
-  while it is full. It plays silence when it has none. `queued` is how many
-  frames were not played yet. `reopen` changes the format with the outputs on.
-  Closing or dropping the stream stops it at once; `drain` waits for the end.
-- **Gain and mute.** `gain` and `mute` in the `Info` tell whether the hardware
-  has them, and whether they fade. `set_gain` returns without waiting for a
-  fade, and `set_mute(true)` once the device is silent. They are the stream's, as
-  is what `StreamConfig` starts them with.
+- **Streams.** One at a time; `new` returns `InUse` while there is another, and
+  leaves the hardware alone. That is on from `start`, which returns once writes are
+  heard, to `stop`, which drops what was not played yet, as does dropping the
+  stream; `drain` waits for the end. A stream may start again. While it is stopped,
+  writing is an `InvalidArgument`.
+- **Writing.** `write` and `write_async` return once the device took the frames,
+  and wait while it is full. It plays silence when it has none. `queued` is how many
+  frames were not played yet.
+- **Settings.** Those of a stopped stream apply as it starts, and stay when it
+  stops. `set_format` on one that runs changes the format with the outputs on.
+  `gain` and `mute` in the `Info` tell whether the hardware has them, and whether they
+  fade; a stream is at 0 dB and not muted until told otherwise. `set_gain` returns
+  without waiting for a fade, and `set_mute(true)` once the device is silent.
 - **Outputs.** What the sound comes out of is a set of `Outputs`. `Info` has those
   there are, those that the device knows whether they are connected
   (`detectable`), and those that cannot be turned off on their own (`always_on`).
   `select` takes `Auto`, the default, which plays on what is connected and else on
   what is not detectable, or `Fixed` ones. `connected` and `active` tell what is
   connected and what is heard. The latter may be more than was selected, if some
-  cannot be turned off. They are only on while there is a stream, and once it is
+  cannot be turned off. They are only on while a stream runs, and once it is
   known what is connected: after a second without a report, nothing is.
 
 `register` returns `InvalidArgument` if the `Info` would contradict itself.
@@ -556,6 +562,45 @@ stream.close().await?;
 `quiesce` mutes a device and turns its outputs off, whoever has it open, until
 `resume`. `device::restart` does that with all of them before it resets the chip,
 so that the reset makes no noise; `platform::reset` does not.
+
+### Inputs
+
+An `AudioInput` records PCM. It is a device of its own, next to the one that plays.
+Applications usually record through
+[`devkit_audio`](../../lib/audio/README.md#inputs), too.
+
+```rust
+let input = AudioInput::first().unwrap();
+let sources = &[Source::MICROPHONE_LEFT, Source::MICROPHONE_RIGHT, Source::REFERENCE];
+let stream = InputStream::new(&input, &InputConfig { rate: 48_000, sample: Sample::S16, sources })?;
+stream.set_gain(Source::MICROPHONE_LEFT, 30.0).await?;
+stream.start().await?;
+stream.read_async(&mut bytes).await?;
+stream.stop().await?;
+```
+
+- **Sources.** A `Source` is one channel: a `SourceType` and a number among those of
+  that type. Of two microphones, 0 is the left one, and `MICROPHONE` the only one or
+  the left one. `HEADSET` is that at a jack, whether something is plugged in or not.
+  `REFERENCE` is what the device plays, in step with the others, for an echo
+  canceller, which has to be the application's. The channels of a frame are in the
+  order of `sources`.
+- **Modes.** `modes` in the `InputInfo` has the sets of sources that can be recorded
+  at once. A stream takes any of one set. Others are `Unsupported`, as are formats
+  that the device does not have, and the same source twice is an `InvalidArgument`.
+- **Streams.** `new`, `start` and `stop` are as for outputs. `start` returns once the
+  input is free of noise from starting. `read` and `read_async` return once `data` is
+  full. Frames that are not read in time are dropped, the oldest first, and `lost`
+  counts them.
+- **Gain.** Each source has its own, and starts with that of the board. `gain` of the
+  `InputInfo` has the range, `None` for one that is fixed, as that of the reference is.
+  `set_gain` applies at once while the stream runs, else as it starts.
+
+### Clocks
+
+An output and an input may share their clocks, and then have to run at the same
+rate: `start` of the later one returns `InUse` at another one. `clock_rate`, which
+both devices have, tells the rate in use, so that an application can start at that.
 
 ### Drivers
 
@@ -588,6 +633,30 @@ impl OutputRouting for Routing {
 
     async fn run(&self, jack: &Jack) {
         self.pin_detect.run(jack).await;
+    }
+}
+```
+
+An input is an `InputDriver` with an `InputRouting` in the same way. The driver has
+inputs by number, `open`, `close`, `poll_read` and `lost`, and `gain` with `set_gain`.
+The routing has the `modes` in its `INFO`, and its `open` adds an input for each source
+of a config, in order, with the gain that it has unless the stream sets another. A
+driver takes them in its `open`, and `set_gain` by the channel. Drivers whose clocks
+may be shared have `clock_rate`.
+
+```rust
+impl InputRouting for Microphones {
+    const INFO: InputRoutingInfo = InputRoutingInfo { modes: &[&[Source::MICROPHONE, Source::REFERENCE]] };
+
+    async fn open(&self, config: &InputConfig<'_>, inputs: &mut Inputs) -> Result<()> {
+        for &source in config.sources {
+            match source {
+                Source::MICROPHONE => inputs.add(MICROPHONE, 24.0),
+                Source::REFERENCE => inputs.add(LOOPBACK, 0.0),
+                _ => return Err(Error::Unsupported),
+            }
+        }
+        Ok(())
     }
 }
 ```

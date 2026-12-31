@@ -7,7 +7,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use devkit::device::audio::{self, AudioDevice, StreamConfig};
+use devkit::device::audio::{self, AudioDevice};
 use devkit::device::{self, DeviceId};
 use devkit::executor::{block_on, sleep_until};
 use devkit::heap::{self, Caps};
@@ -82,6 +82,7 @@ pub struct OutputConfig {
     pub volume: VolumeControl,
     /// How long the device stays open, and silent, after a stream: another one
     /// of the same format starts within it without the device starting again.
+    /// Ends early if an `Input` needs the clocks at another rate.
     pub close_delay: Duration,
 }
 
@@ -116,40 +117,81 @@ fn volume_db(volume: u8) -> f32 {
     }
 }
 
-/// The device, while it is open for a stream or after one.
-#[derive(Default)]
-struct Hardware {
-    stream: Option<Arc<audio::Stream>>,
-    /// Counts the streams.
-    epoch: u32,
-    /// From the first write of the stream to its end.
-    playing: bool,
-    /// Kept open after the end of the stream.
-    held: bool,
+/// Of the device, each `None` if it does not have it.
+#[derive(Clone, Copy)]
+struct Level {
     gain_db: Option<f32>,
     muted: Option<bool>,
 }
 
-impl Hardware {
+/// The stream of the device, with what it is known to be at.
+struct Player {
+    stream: Arc<audio::Stream>,
+    level: Level,
+}
+
+impl Player {
+    fn new(device: &AudioDevice, format: audio::Format) -> device::Result<Self> {
+        let stream = Arc::new(audio::Stream::new(device, format)?);
+        Ok(Self { stream, level: Level { gain_db: None, muted: None } })
+    }
+
+    async fn start(&self, format: audio::Format) -> device::Result<()> {
+        if self.stream.format() != format {
+            self.stream.set_format(format).await?;
+        }
+        self.stream.start().await
+    }
+
+    async fn apply(&mut self, level: Level) {
+        if level.muted == Some(true) {
+            self.set_mute(true).await;
+        }
+        if let Some(db) = level.gain_db {
+            self.set_gain(db).await;
+        }
+        if level.muted == Some(false) {
+            self.set_mute(false).await;
+        }
+    }
+
     async fn set_gain(&mut self, db: f32) {
-        let Some(stream) = self.stream.as_ref().filter(|_| self.gain_db != Some(db)) else { return };
-        self.gain_db = None;
-        let result = stream.set_gain(db).await;
-        self.gain_db = result.is_ok().then_some(db);
+        if self.level.gain_db == Some(db) {
+            return;
+        }
+        self.level.gain_db = None;
+        let result = self.stream.set_gain(db).await;
+        self.level.gain_db = result.is_ok().then_some(db);
         report("gain", result);
     }
 
     async fn set_mute(&mut self, muted: bool) {
-        let Some(stream) = self.stream.as_ref().filter(|_| self.muted != Some(muted)) else { return };
-        self.muted = None;
-        let result = stream.set_mute(muted).await;
-        self.muted = result.is_ok().then_some(muted);
+        if self.level.muted == Some(muted) {
+            return;
+        }
+        self.level.muted = None;
+        let result = self.stream.set_mute(muted).await;
+        self.level.muted = result.is_ok().then_some(muted);
         report("mute", result);
     }
+}
 
+/// The device, while it runs for a stream or after one.
+#[derive(Default)]
+struct Hardware {
+    player: Option<Player>,
+    /// Counts the streams.
+    epoch: u32,
+    /// From the first write of the stream to its end.
+    playing: bool,
+    /// Kept running after the end of the stream.
+    held: bool,
+}
+
+impl Hardware {
     async fn close(&mut self) {
-        if let Some(stream) = self.stream.take().and_then(Arc::into_inner) {
-            report("close", stream.close().await);
+        if let Some(player) = self.player.take() {
+            report("close", player.stream.stop().await);
         }
     }
 }
@@ -276,26 +318,16 @@ impl Output {
         self.silence(&mut hardware).await;
         hardware.epoch = hardware.epoch.wrapping_add(1);
         hardware.held = false;
-        let left = hardware.stream.take();
-        let stream = match left {
-            Some(stream) if stream.format() == format => stream,
-            left => {
-                let (gain_db, muted) = self.level(false);
-                let config = StreamConfig { format, gain_db: gain_db.unwrap_or(0.0), muted: muted.unwrap_or(false) };
-                let stream = match left.and_then(Arc::into_inner) {
-                    Some(stream) => stream.reopen(&config).await?,
-                    None => device.open(&config).await?,
-                };
-                (hardware.gain_db, hardware.muted) = (gain_db, muted);
-                Arc::new(stream)
-            }
+        let mut player = match hardware.player.take() {
+            Some(player) => player,
+            None => Player::new(device, format)?,
         };
-        hardware.stream = Some(stream.clone());
+        player.apply(self.level(false)).await;
+        player.start(format).await?;
+        let stream = Some(player.stream.clone());
+        hardware.player = Some(player);
         core::mem::forget(claim);
-        let epoch = hardware.epoch;
-        let stream = Stream { output: self.clone(), stream: Some(stream), epoch, playing: false, chain };
-        self.apply(&mut hardware).await;
-        Ok(stream)
+        Ok(Stream { output: self.clone(), stream, epoch: hardware.epoch, playing: false, chain })
     }
 
     fn change(&self, change: impl FnOnce(&mut Settings)) {
@@ -322,12 +354,11 @@ impl Output {
         });
     }
 
-    /// The gain and the mute of the device, if it has them.
-    fn level(&self, playing: bool) -> (Option<f32>, Option<bool>) {
+    fn level(&self, playing: bool) -> Level {
         let info = self.0.device.info();
         let settings = self.0.settings.lock();
         let is_hardware = settings.is_hardware();
-        let gain = info.gain.map(|gain| {
+        let gain_db = info.gain.map(|gain| {
             let db = match settings.volume {
                 _ if !is_hardware => 0.0,
                 0 => gain.min_db,
@@ -335,19 +366,13 @@ impl Output {
             };
             db.clamp(gain.min_db, gain.max_db)
         });
-        (gain, info.mute.map(|_| !playing || (is_hardware && settings.is_silent())))
+        Level { gain_db, muted: info.mute.map(|_| !playing || (is_hardware && settings.is_silent())) }
     }
 
     async fn apply(&self, hardware: &mut Hardware) {
-        let (gain_db, muted) = self.level(hardware.playing);
-        if muted == Some(true) {
-            hardware.set_mute(true).await;
-        }
-        if let Some(db) = gain_db {
-            hardware.set_gain(db).await;
-        }
-        if muted == Some(false) {
-            hardware.set_mute(false).await;
+        let level = self.level(hardware.playing);
+        if let Some(player) = &mut hardware.player {
+            player.apply(level).await;
         }
     }
 
@@ -356,7 +381,7 @@ impl Output {
         if !hardware.playing {
             return;
         }
-        let Some(stream) = hardware.stream.clone() else { return };
+        let Some(stream) = hardware.player.as_ref().map(|player| player.stream.clone()) else { return };
         // A fade of the device also has an effect on what is still queued.
         let fades = self.0.device.info().mute.is_some_and(|mute| mute.fades);
         if !fades {
@@ -391,6 +416,19 @@ impl Output {
                 hardware.close().await;
             }
         });
+    }
+
+    /// Closes the outputs whose clocks run at `rate`, and which no one has open
+    /// but their `close_delay`, or the end of what a dropped stream plays.
+    pub(crate) async fn end_unused(rate: u32) {
+        let outputs: Vec<Self> = OUTPUTS.lock().iter().map(|(_, output)| output.clone()).collect();
+        for output in outputs {
+            let mut hardware = output.0.hardware.lock_async().await;
+            if !output.0.open.load(Ordering::Acquire) && output.0.device.clock_rate() == Some(rate) {
+                output.silence(&mut hardware).await;
+                hardware.close().await;
+            }
+        }
     }
 }
 
@@ -434,10 +472,7 @@ impl Stream {
 
     /// That of the samples to write: S32 for the 24 bits of a device.
     pub fn sample_format(&self) -> Format {
-        match self.chain.layout {
-            PcmLayout::S16 => Format::S16,
-            PcmLayout::S24 | PcmLayout::S32 => Format::S32,
-        }
+        self.chain.layout.format()
     }
 
     /// Whole frames of `sample_format`. Blocks while the device is full, so not
@@ -502,7 +537,7 @@ impl Stream {
     /// closed, or silent if the output has a `close_delay`.
     pub async fn close_async(mut self) -> Result<()> {
         let drained = self.drain_async().await;
-        // `end` closes the device only if no one else has its stream.
+        // The device has to be free for others once this returns.
         drop(self.stream.take());
         let ending = Ending { output: &self.output, epoch: self.epoch };
         self.output.end(self.epoch).await;
@@ -550,7 +585,7 @@ struct Chain {
     out: Vec<u8, Caps>,
 }
 
-fn zeroed<T: Copy + Default>(len: usize) -> Result<Vec<T, Caps>> {
+pub(crate) fn zeroed<T: Copy + Default>(len: usize) -> Result<Vec<T, Caps>> {
     let mut vec = heap::try_vec(len, Caps::DEFAULT)?;
     vec.resize(len, T::default());
     Ok(vec)
@@ -559,11 +594,7 @@ fn zeroed<T: Copy + Default>(len: usize) -> Result<Vec<T, Caps>> {
 impl Chain {
     fn new(format: audio::Format) -> Result<Self> {
         crate::sample::check_channels(format.channels)?;
-        let layout = match format.sample {
-            audio::Sample::S16 => PcmLayout::S16,
-            audio::Sample::S24 => PcmLayout::S24,
-            audio::Sample::S32 => PcmLayout::S32,
-        };
+        let layout = PcmLayout::from(format.sample);
         let samples = CHUNK_FRAMES * usize::from(format.channels);
         Ok(Self {
             format,

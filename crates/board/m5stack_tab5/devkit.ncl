@@ -4,6 +4,7 @@ fun devkit => devkit.board {
   dependencies = [
     "devkit_audio",
     "driver_bmi270",
+    "driver_es7210",
     "driver_es8388",
     "driver_esp_hosted",
     "driver_gt911",

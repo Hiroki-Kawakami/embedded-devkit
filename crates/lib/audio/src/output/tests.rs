@@ -3,17 +3,19 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use std::sync::{Mutex as StdMutex, Once};
+use std::sync::Mutex as StdMutex;
 use std::task::{Context, Poll};
 use std::vec;
 
 use devkit::device::audio::{
-    Channels, Driver, FormatRange, Mute, OutputRouting, OutputRoutingInfo, Outputs, Samples,
+    AudioInput, Channels, Driver, FormatRange, InputConfig, InputDriver, InputRouting, InputRoutingInfo, Inputs, Mute,
+    OutputRouting, OutputRoutingInfo, Outputs, Samples, Source,
 };
 
 use super::*;
+use crate::Input;
 use crate::graph::{GraphBuilder, GraphConfig};
-use crate::tests::heap;
+use crate::tests::devices;
 
 const FORMAT: audio::Format = audio::Format { rate: 48_000, sample: audio::Sample::S16, channels: 2 };
 const S32: audio::Format = audio::Format { sample: audio::Sample::S32, ..FORMAT };
@@ -62,13 +64,21 @@ impl OutputRouting for Speaker {
     }
 }
 
+/// The rate that the clocks run at.
+type Clock = Arc<StdMutex<Option<u32>>>;
+
 struct Fake {
     gain: bool,
     mute: Option<Mute>,
+    clock: Clock,
     log: Arc<Log>,
 }
 
 impl Driver for Fake {
+    fn clock_rate(&self) -> Option<u32> {
+        *self.clock.lock().unwrap()
+    }
+
     fn formats(&self) -> Vec<FormatRange> {
         vec![FormatRange {
             rates: 8_000..=96_000,
@@ -86,10 +96,12 @@ impl Driver for Fake {
     }
 
     async fn open(&self, format: &audio::Format) -> device::Result<()> {
+        *self.clock.lock().unwrap() = Some(format.rate);
         self.log.call(Open(format.rate))
     }
 
     async fn close(&self) -> device::Result<()> {
+        *self.clock.lock().unwrap() = None;
         self.log.call(Close)
     }
 
@@ -119,18 +131,17 @@ impl Driver for Fake {
 struct Bench {
     device: AudioDevice,
     output: Output,
+    clock: Clock,
     log: Arc<Log>,
 }
 
 impl Bench {
     fn new(gain: bool, mute: Option<Mute>) -> Self {
-        static START: Once = Once::new();
-        heap();
-        START.call_once(|| device::start().unwrap());
-        let log = Arc::<Log>::default();
-        let driver = Fake { gain, mute, log: log.clone() };
+        devices();
+        let (log, clock) = (Arc::<Log>::default(), Clock::default());
+        let driver = Fake { gain, mute, clock: clock.clone(), log: log.clone() };
         let device = AudioDevice::register(driver, Speaker(log.clone())).unwrap();
-        Self { output: Output::of(&device), device, log }
+        Self { output: Output::of(&device), device, clock, log }
     }
 
     fn fading() -> Self {
@@ -236,6 +247,88 @@ fn the_device_stays_open_for_the_delay() {
     let start = Instant::now();
     bench.hears(&[OFF, Close]);
     assert!(start.elapsed() >= DELAY / 2);
+}
+
+/// On the clocks of an output.
+struct Microphone(Clock);
+
+impl InputDriver for Microphone {
+    fn formats(&self) -> FormatRange {
+        FormatRange { rates: 8_000..=96_000, samples: Samples::S16, channels: Channels::MONO }
+    }
+
+    async fn open(&self, format: &audio::Format, _: &Inputs) -> device::Result<()> {
+        if self.clock_rate().is_none_or(|rate| rate == format.rate) { Ok(()) } else { Err(device::Error::InUse) }
+    }
+
+    async fn close(&self) -> device::Result<()> {
+        Ok(())
+    }
+
+    fn poll_read(&self, _: &mut Context<'_>, _: &mut [u8]) -> Poll<device::Result<usize>> {
+        Poll::Pending
+    }
+
+    fn lost(&self) -> u64 {
+        0
+    }
+
+    fn clock_rate(&self) -> Option<u32> {
+        *self.0.lock().unwrap()
+    }
+}
+
+struct Room;
+
+impl InputRouting for Room {
+    const INFO: InputRoutingInfo = InputRoutingInfo { modes: &[&[Source::MICROPHONE]] };
+
+    async fn open(&self, _: &InputConfig<'_>, inputs: &mut Inputs) -> device::Result<()> {
+        inputs.add(0, 0.0);
+        Ok(())
+    }
+}
+
+fn recording(rate: u32) -> InputConfig<'static> {
+    InputConfig { rate, sample: audio::Sample::S16, sources: &[Source::MICROPHONE] }
+}
+
+#[test]
+fn the_delay_ends_for_an_input_at_another_rate() {
+    let bench = Bench::fading();
+    let other = Bench::fading();
+    let microphone = AudioInput::register(Microphone(bench.clock.clone()), Room).unwrap();
+    let input = Input::of(&microphone);
+    // At a rate of its own, as it also closes the outputs of other tests.
+    let format = audio::Format { rate: 32_000, ..FORMAT };
+    for (bench, format) in [(&bench, format), (&other, FORMAT)] {
+        let config = OutputConfig { close_delay: Duration::from_secs(60), ..Default::default() };
+        bench.output.configure(&config).unwrap();
+        bench.output.open(format).unwrap().close().unwrap();
+        bench.take();
+    }
+
+    input.open(&recording(32_000)).unwrap().close().unwrap();
+    assert_eq!(bench.take()[..], []);
+    let direct = audio::InputStream::new(&microphone, &recording(48_000)).unwrap();
+    assert_eq!(block_on(direct.start()), Err(device::Error::InUse));
+    drop(direct);
+    assert_eq!(bench.take()[..], []);
+    let stream = input.open(&recording(48_000)).unwrap();
+    assert_eq!(bench.take()[..], [OFF, Close]);
+    assert_eq!(other.take()[..], []);
+    drop(stream);
+
+    let mut playing = bench.output.open(format).unwrap();
+    assert_eq!(bench.take()[..], [Open(32_000), SetGain(0.0), ON]);
+    let in_use = Some(Error::Device(device::Error::InUse));
+    assert_eq!(input.open(&recording(48_000)).err(), in_use);
+    playing.write(&[0i16; 2]).unwrap();
+    bench.take();
+    drop(playing);
+    input.open(&recording(48_000)).unwrap();
+    assert_eq!(bench.take()[..], [SetMute(true), Drain, OFF, Close]);
+    microphone.remove();
 }
 
 #[test]

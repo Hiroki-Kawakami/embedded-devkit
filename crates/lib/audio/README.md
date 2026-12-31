@@ -2,7 +2,7 @@
 
 Processing of PCM audio — EQ, gain, mixer, resampler, FIFO, drift control and
 codecs — in modules that each work on their own, `graph` to wire them together,
-and `Output` to play on an audio device.
+and `Output` and `Input` to play and record on audio devices.
 
 ## Sample formats
 
@@ -138,7 +138,32 @@ let watch = AudioDevice::watch(|device, event| {
   the device make it, up to 0 dB; on a device without a gain that is `Unsupported`,
   and nothing changes. With a `close_delay` the device plays silence after a stream,
   and another one of the same format starts without the noise and the time that the
-  hardware takes to start. Meanwhile the device is `InUse` for others.
+  hardware takes to start. Meanwhile the device is `InUse` for others, but closes for
+  an [`Input`](#inputs) that needs the clocks at another rate.
+
+## Inputs
+
+An `Input` is what an [audio input](../../devkit/docs/device.md#inputs) records
+through. There is one for each device, for as long as that is registered.
+
+```rust
+let input = Input::of(&AudioInput::first().unwrap());
+input.set_gain(Source::MICROPHONE, 30.0)?;
+let sources = &[Source::MICROPHONE, Source::REFERENCE];
+let mut stream = input.open(&InputConfig { rate: 48_000, sample: audio::Sample::S16, sources })?;
+stream.read(&mut pcm)?;
+stream.close()?;
+```
+
+`open`, `read` and `close` block as those of outputs do, and each has an `_async`
+form. What a stream can record is up to the device, and samples are as for outputs.
+
+- **Gain.** `set_gain` is for one source, applies to the open stream and to later
+  ones, and returns at once. Sources without one have that of the board.
+- **Clocks.** If an output has the clocks at another rate only for its
+  `close_delay`, or for the end of a stream that was dropped, `open` closes it. One
+  that a stream plays on makes it fail with `InUse`. Inputs that are opened without
+  an `Input` get that in both cases.
 
 ## Codecs
 

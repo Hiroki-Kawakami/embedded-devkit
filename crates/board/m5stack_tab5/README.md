@@ -25,8 +25,8 @@ full-speed one is USB-C, and the high-speed one USB-A.
 
 | | |
 |---|---|
-| GPIO31, GPIO32 | SDA and SCL of the I2C bus of the IO expanders (0x43 and 0x44), the touch controller, the IMU, the audio codec and other devices |
-| GPIO30, GPIO27, GPIO29, GPIO26 | MCLK, BCLK, WS and the data to the audio codec, on I2S0 |
+| GPIO31, GPIO32 | SDA and SCL of the I2C bus of the IO expanders (0x43 and 0x44), the touch controller, the IMU, the audio codec, the ADC of the microphones and other devices |
+| GPIO30, GPIO27, GPIO29, GPIO26, GPIO28 | MCLK, BCLK, WS, the data to the audio codec and that from the ADC of the microphones, on I2S0 |
 | GPIO22 | the backlight, by PWM |
 | GPIO23 | the interrupt of the touch controller |
 | GPIO24, GPIO25 | USB |
@@ -52,8 +52,8 @@ The other pins are inputs.
 
 `init` moves the console to a [device](../../devkit/docs/device.md), sets up the
 IO expanders, resets the LCD and the touch panel, and registers the display, the
-touch panel, the IMU, the audio output, the microSD slot and the Wi-Fi of the
-ESP32-C6 with its station's network interface.
+touch panel, the IMU, the audio output and input, the microSD slot and the Wi-Fi
+of the ESP32-C6 with its station's network interface.
 
 The body is upright in portrait, as the LCD's picture is before it is turned.
 
@@ -106,3 +106,20 @@ takes 200 ms.
 volume is in software, it stays open for 5 s after the last stream, as headphones
 click when the codec turns its outputs on or off, and its correction follows the
 jack: mono for the speaker, and an equalizer for headphones.
+
+The audio input is the same driver with
+[`driver_es7210`](../../driver/device/es7210/README.md) at 0x40, from 8 to 96 kHz
+with 16 bits and a buffer of 30 ms, on the clocks of the output. Starting takes
+175 ms. Any of its sources can be recorded at once:
+
+| source | input | gain |
+|---|---|---|
+| `MICROPHONE_LEFT` | MIC1 | 24 dB unless set |
+| `MICROPHONE_RIGHT` | MIC2 | 24 dB unless set |
+| `HEADSET` | MIC4 | 24 dB unless set |
+| `REFERENCE`, the left output of the codec | MIC3 | 0 dB |
+
+A tone from the speaker at a volume of 90 with a peak of 9000 was recorded with 1700
+by the left microphone of one Tab5 and 9400 by that of another, 2900 and 27600 by
+the right ones, and 2300 by the references. Playing and stopping while recording
+lost no frames.

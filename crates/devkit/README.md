@@ -341,13 +341,16 @@ board makes the concrete types and hands them to the drivers.
   select, a `SyncOutputPin` that is low while the device's transactions run, and
   high again if one is dropped.
 - **I2S.** An implementation of `i2s::Bus` is a set of clocks with the data
-  lines that send by them. The `new` of a bus returns it in an `i2s::SharedBus`,
-  and each line is an `i2s::Transmitter`. The first line to start sets the rate;
+  lines on them. The `new` of a bus returns it in an `i2s::SharedBus`, and each
+  line that sends is an `i2s::Transmitter`. The first line to start sets the rate;
   others can join at the same one, and get `InUse` at another; the clocks stop
   with the last. Lines start on their own, so channels that have to stay in step
   go on one line. A line plays an `i2s::Ring`: blocks of internal memory, over
   and over, each silent again once it was played. `poll_write` fills it, and
-  starts nearly a whole ring ahead when nothing is queued.
+  starts nearly a whole ring ahead when nothing is queued. A bus that also
+  implements `i2s::ReceiveBus` has lines that receive by the same clocks, each an
+  `i2s::Receiver`, which fills an `i2s::ReceiveRing`: `poll_read` takes whole
+  frames from it, and those that come too late to be read are counted by `lost`.
 - **GPIO.** `OutputPin`, `InputPin` and `WaitPin` are async, as pins of an I/O
   expander take a transaction. `WaitPin` is for pins that can wait without
   polling. A wait for a level ends at once if the pin is at it; an edge counts

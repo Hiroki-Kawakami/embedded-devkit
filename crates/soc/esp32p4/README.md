@@ -23,7 +23,7 @@ addresses, clocks, pins and interrupts.
 | Stack guards | yes | by the stack pointer monitor of the Assist Debug module |
 | GPIO | yes | see [GPIO](#gpio); pins 0 to 54 |
 | I2C | partly | see [I2C](#i2c); I2C0 as a master, without DMA |
-| I2S | partly | see [I2S](#i2s); I2S0 as a master that sends on one line, mono or stereo |
+| I2S | partly | see [I2S](#i2s); I2S0 as a master that sends on one line, mono or stereo, and receives 2 or 4 slots on another |
 | UART | partly | see [UART](#uart); UART0 and UART1, no DMA, flow control or other formats than 8N1 |
 | USB Serial/JTAG | partly | transmitting on its serial port, for consoles |
 | USB OTG | partly | see [USB OTG](#usb-otg); both controllers, each as a device or a host, without isochronous endpoints |
@@ -295,21 +295,30 @@ been tested yet.
 ```rust
 let config = Config { mclk: Some(30), bclk: 27, ws: 29, mclk_multiple: 256, slot_bits: 32 };
 let bus = I2s::new(&config)?;
-let line = Transmitter::new(&bus, 26)?;
+let output = Transmitter::new(&bus, 26)?;
+let input = Receiver::new(&bus, 28)?;
 ```
 
 `i2s::I2s` is a bus of [the HAL](../../devkit/README.md#hal) on I2S0, on any pins
 through the GPIO matrix. It sends on one line, in the format of Philips with two
 slots: samples of 16, 24 or 32 bits that fit the slots, stereo, or mono in both.
-Receiving, I2S1, I2S2, TDM and PDM are not supported yet.
+It receives samples of 16 bits on another line by the same BCLK and WS: 2 slots
+that divide the frame, or 4 with `slot_bits` of 32, which is TDM with the frame of
+Philips. I2S1, I2S2, sending TDM, and PDM are not supported yet.
 
-- **Clocks.** MCLK is divided from the APLL, which runs while the line does: at
+- **Clocks.** MCLK is divided from the APLL, which runs while a line does: at
   98.304 MHz or 90.3168 MHz for rates that divide them, and near 125 MHz for
   others. Rates go from 8 kHz to 192 kHz, as far as MCLK stays within 62.5 MHz.
   On the Tab5, 11 rates from 8 to 96 kHz were within 0.003 % of the CPU's timer.
-- **DMA.** A channel of the AHB GDMA, of which there are 3 for sending, reads the
-  ring through up to 16 descriptors in internal memory, and interrupts after each
-  block.
+- **Starting and stopping.** The part that sends makes BCLK and WS, so it runs for
+  as long as any line does, and sends zeros without data. A line starts and stops
+  while it runs, which the other one does not notice. The DMA may only start and
+  stop at one point of a frame, or left and right are swapped, or samples shifted
+  by bytes: `start` and `stop` wait for WS, for a few frames, with interrupts off
+  during a part of each. In 9036 starts from 8 to 192 kHz, all samples were right.
+- **DMA.** Channels of the AHB GDMA, of which there are 3 for sending and 3 for
+  receiving, go through a ring by up to 16 descriptors in internal memory, and
+  interrupt after each block. One that is received has up to 4092 bytes.
 - **Flash.** The interrupt handler runs from flash, so it waits while a sector is
   erased, and so do the threads that write. A ring runs out if that takes longer
   than what is queued, as when sectors are erased one after another. On the Tab5,

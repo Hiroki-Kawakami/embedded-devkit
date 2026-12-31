@@ -38,6 +38,13 @@ pub fn heap() {
     });
 }
 
+/// The heap, and the thread of the drivers.
+pub fn devices() {
+    static DEVICES: Once = Once::new();
+    heap();
+    DEVICES.call_once(|| devkit::device::start().unwrap());
+}
+
 fn sine16(buf: &mut [i16], channels: usize, freq: f64, rate: f64, amp: f64, phase: &mut f64) {
     for frame in buf.chunks_exact_mut(channels) {
         frame.fill((amp * phase.sin()).round() as i16);

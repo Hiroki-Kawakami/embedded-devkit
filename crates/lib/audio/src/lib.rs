@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * Processing of PCM audio, a graph that connects it, codecs, and the outputs
- * of audio devices.
+ * and inputs of audio devices.
  */
 
 #![cfg_attr(not(test), no_std)]
@@ -26,6 +26,7 @@ pub mod fifo;
 pub mod flac;
 pub mod gain;
 pub mod graph;
+pub mod input;
 mod math;
 pub mod mixer;
 pub mod mp3;
@@ -39,5 +40,6 @@ mod tests;
 
 pub use codec::{Decoder, Encoder};
 pub use error::{Error, Result};
+pub use input::Input;
 pub use output::Output;
 pub use sample::{Format, MAX_CHANNELS, Pcm, PcmMut, Sample};
