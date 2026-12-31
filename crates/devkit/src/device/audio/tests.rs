@@ -4,11 +4,14 @@
  */
 
 use std::sync::Mutex as StdMutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::vec;
 use std::vec::Vec;
 
 use super::*;
 use crate::device::{Watch, started};
+use crate::hal;
+use crate::hal::gpio::{InputPin, Trigger, WaitPin};
 use crate::sync::{Receiver, Sender, channel};
 use crate::time::Instant;
 
@@ -68,21 +71,49 @@ impl Shared {
     }
 }
 
-struct Fake {
-    info: Info,
+/// With the bits of each set of its `INFO`.
+struct FakeRouting<const OUTPUTS: u8, const DETECTABLE: u8, const ALWAYS_ON: u8> {
     shared: Arc<Shared>,
     jack: Receiver<bool>,
 }
 
-impl Driver for Fake {
-    fn info(&self) -> &Info {
-        &self.info
+impl<const OUTPUTS: u8, const DETECTABLE: u8, const ALWAYS_ON: u8> OutputRouting
+    for FakeRouting<OUTPUTS, DETECTABLE, ALWAYS_ON>
+{
+    const INFO: OutputRoutingInfo = OutputRoutingInfo {
+        outputs: Outputs::from_bits_retain(OUTPUTS),
+        detectable: Outputs::from_bits_retain(DETECTABLE),
+        always_on: Outputs::from_bits_retain(ALWAYS_ON),
+    };
+
+    async fn set(&self, on: Outputs) -> Result<()> {
+        self.shared.call(Set(on))
     }
 
     async fn run(&self, jack: &Jack) {
         while let Some(connected) = self.jack.recv_async().await {
             jack.report(HEADPHONE, connected);
         }
+    }
+}
+
+struct Fake {
+    gain: Option<Gain>,
+    mute: Option<Mute>,
+    shared: Arc<Shared>,
+}
+
+impl Driver for Fake {
+    fn formats(&self) -> Vec<FormatRange> {
+        vec![FormatRange { rates: 8_000..=96_000, samples: Samples::S16, channels: Channels::STEREO }]
+    }
+
+    fn gain(&self) -> Option<Gain> {
+        self.gain
+    }
+
+    fn mute(&self) -> Option<Mute> {
+        self.mute
     }
 
     async fn open(&self, format: &Format) -> Result<()> {
@@ -110,10 +141,6 @@ impl Driver for Fake {
         self.shared.queue.lock().unwrap().0.len() / 4
     }
 
-    async fn set_outputs(&self, on: Outputs) -> Result<()> {
-        self.shared.call(Set(on))
-    }
-
     async fn set_gain(&self, db: f32) -> Result<()> {
         self.shared.call(SetGain(db))
     }
@@ -123,16 +150,10 @@ impl Driver for Fake {
     }
 }
 
-fn info() -> Info {
-    Info {
-        formats: vec![FormatRange { rates: 8_000..=96_000, samples: Samples::S16, channels: Channels::STEREO }],
-        outputs: SPEAKER | HEADPHONE,
-        detectable: HEADPHONE,
-        always_on: HEADPHONE,
-        gain: Some(Gain { min_db: -96.0, max_db: 0.0, step_db: 0.5, fades: false }),
-        mute: Some(Mute { fades: true }),
-    }
-}
+const GAIN: Gain = Gain { min_db: -96.0, max_db: 0.0, step_db: 0.5, fades: false };
+const MUTE: Mute = Mute { fades: true };
+const S: u8 = SPEAKER.bits();
+const H: u8 = HEADPHONE.bits();
 
 struct Bench {
     device: AudioDevice,
@@ -143,11 +164,19 @@ struct Bench {
 }
 
 impl Bench {
-    fn new(info: Info) -> Self {
+    fn new() -> Self {
+        Self::of::<{ S | H }, H, H>(Some(GAIN), Some(MUTE))
+    }
+
+    fn of<const OUTPUTS: u8, const DETECTABLE: u8, const ALWAYS_ON: u8>(
+        gain: Option<Gain>,
+        mute: Option<Mute>,
+    ) -> Self {
         started();
         let shared = Arc::<Shared>::default();
         let (jack, receiver) = channel(4);
-        let device = AudioDevice::register(Fake { info, shared: shared.clone(), jack: receiver }).unwrap();
+        let routing = FakeRouting::<OUTPUTS, DETECTABLE, ALWAYS_ON> { shared: shared.clone(), jack: receiver };
+        let device = AudioDevice::register(Fake { gain, mute, shared: shared.clone() }, routing).unwrap();
         let (sender, events) = channel(8);
         let id = device.id();
         let _watch = AudioDevice::watch(move |device, event| {
@@ -161,7 +190,7 @@ impl Bench {
 
     /// With the headphone known to be out.
     fn detected() -> Self {
-        let bench = Self::new(info());
+        let bench = Self::new();
         bench.plug(false);
         bench.until(|bench| bench.device.jack().wish.with(|wish| wish.known == HEADPHONE));
         bench
@@ -237,7 +266,7 @@ fn headphones_take_the_place_of_the_speaker() {
 
 #[test]
 fn a_selection_has_to_be_of_outputs_there_are() {
-    let bench = Bench::new(Info { outputs: SPEAKER, detectable: NONE, always_on: NONE, ..info() });
+    let bench = Bench::of::<S, 0, 0>(Some(GAIN), Some(MUTE));
     assert_eq!(block_on(bench.device.select(Selection::Fixed(HEADPHONE))), Err(Error::Unsupported));
     assert_eq!(bench.device.selection(), Selection::Auto);
     let _stream = block_on(bench.device.open(&CONFIG)).unwrap();
@@ -246,7 +275,7 @@ fn a_selection_has_to_be_of_outputs_there_are() {
 
 #[test]
 fn the_outputs_wait_until_it_is_known_what_is_connected() {
-    let bench = Bench::new(info());
+    let bench = Bench::new();
     let start = Instant::now();
     let _stream = block_on(bench.device.open(&CONFIG)).unwrap();
     assert_eq!(bench.take(), [Open(48_000), SetGain(0.0), Set(NONE), SetMute(false)]);
@@ -299,7 +328,7 @@ fn a_format_is_changed_with_the_outputs_on() {
 
 #[test]
 fn a_device_is_asked_only_for_what_it_has() {
-    let bench = Bench::new(Info { gain: None, mute: None, detectable: NONE, ..info() });
+    let bench = Bench::of::<{ S | H }, 0, H>(None, None);
     let open = |config: StreamConfig| block_on(bench.device.open(&config)).err();
     assert_eq!(open(StreamConfig { muted: true, ..CONFIG }), Some(Error::Unsupported));
     assert_eq!(open(StreamConfig { gain_db: -1.0, ..CONFIG }), Some(Error::Unsupported));
@@ -370,18 +399,93 @@ fn a_removed_device_lets_go_of_a_write() {
 
 #[test]
 fn info_must_not_contradict_itself() {
-    started();
-    let gain = Some(Gain { min_db: 0.0, max_db: -1.0, step_db: 1.0, fades: false });
-    for info in [
-        Info { outputs: NONE, detectable: NONE, always_on: NONE, ..info() },
-        Info { outputs: SPEAKER, always_on: NONE, ..info() },
-        Info { outputs: SPEAKER, detectable: NONE, ..info() },
-        Info { gain, ..info() },
-    ] {
-        let (_jack, jack) = channel(1);
-        let result = AudioDevice::register(Fake { info, shared: Arc::default(), jack });
-        assert_eq!(result.err(), Some(Error::InvalidArgument));
+    fn error<const OUTPUTS: u8, const DETECTABLE: u8, const ALWAYS_ON: u8>(gain: Gain) -> Option<Error> {
+        let driver = Fake { gain: Some(gain), mute: None, shared: Arc::default() };
+        let routing =
+            FakeRouting::<OUTPUTS, DETECTABLE, ALWAYS_ON> { shared: Arc::default(), jack: channel(1).1 };
+        AudioDevice::register(driver, routing).err()
     }
+
+    started();
+    assert_eq!(error::<0, 0, 0>(GAIN), Some(Error::InvalidArgument));
+    assert_eq!(error::<S, H, 0>(GAIN), Some(Error::InvalidArgument));
+    assert_eq!(error::<S, 0, H>(GAIN), Some(Error::InvalidArgument));
+    assert_eq!(error::<S, 0, 0>(Gain { min_db: 0.0, max_db: -1.0, ..GAIN }), Some(Error::InvalidArgument));
+}
+
+#[derive(Clone, Default)]
+struct Level(Arc<AtomicBool>);
+
+impl InputPin for Level {
+    async fn get(&mut self) -> hal::Result<bool> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+
+impl WaitPin for Level {
+    async fn wait(&mut self, trigger: Trigger) -> hal::Result<()> {
+        while self.0.load(Ordering::SeqCst) != (trigger == Trigger::High) {
+            sleep(Duration::from_millis(1)).await;
+        }
+        Ok(())
+    }
+}
+
+const JACK: OutputRoutingInfo = OutputRoutingInfo { outputs: HEADPHONE, detectable: HEADPHONE, always_on: NONE };
+
+impl OutputRouting for PinDetect<Level, Waited> {
+    const INFO: OutputRoutingInfo = JACK;
+
+    async fn set(&self, _on: Outputs) -> Result<()> {
+        Ok(())
+    }
+
+    async fn run(&self, jack: &Jack) {
+        self.run(jack).await;
+    }
+}
+
+impl OutputRouting for PinDetect<Level, Polled> {
+    const INFO: OutputRoutingInfo = JACK;
+
+    async fn set(&self, _on: Outputs) -> Result<()> {
+        Ok(())
+    }
+
+    async fn run(&self, jack: &Jack) {
+        self.run(jack).await;
+    }
+}
+
+fn follows_the_pin(routing: impl OutputRouting, pin: &Level, active_high: bool) {
+    started();
+    let set = |connected| {
+        pin.0.store(connected == active_high, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    set(true);
+    let driver = Fake { gain: None, mute: None, shared: Arc::default() };
+    let device = AudioDevice::register(driver, routing).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(device.connected(), HEADPHONE);
+    set(false);
+    assert_eq!(device.connected(), NONE);
+    set(true);
+    assert_eq!(device.connected(), HEADPHONE);
+    device.remove();
+}
+
+#[test]
+fn a_pin_that_waits_tells_what_is_connected() {
+    let pin = Level::default();
+    follows_the_pin(PinDetect::new(pin.clone(), true, HEADPHONE), &pin, true);
+}
+
+#[test]
+fn a_pin_that_is_polled_tells_what_is_connected() {
+    let pin = Level::default();
+    let detect = PinDetect::polled(pin.clone(), false, HEADPHONE, Duration::from_millis(10));
+    follows_the_pin(detect, &pin, false);
 }
 
 #[test]

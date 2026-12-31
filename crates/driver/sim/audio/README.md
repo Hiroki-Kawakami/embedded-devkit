@@ -7,12 +7,13 @@ and a headphone jack, for [`driver_i2s_audio`](../../generic/i2s_audio/README.md
 ```rust
 let SimAudio { bus, codec, detect } = SimAudio::new(8000..=96_000)?;
 let line = Transmitter::new(&SharedBus::new(bus), ())?;
-AudioDevice::register(I2sAudio::new(line, codec, routing, buffer)?.with_detect(detect))?;
+AudioDevice::register(I2sAudio::new(line, codec, buffer)?, Routing { jack: detect })?;
 ```
 
 The codec plays 16, 24 and 32 bits, in mono and stereo, at the rates that `new` is
 given, up to 192 kHz. It has a gain from -96 to 0 dB and a mute, which both fade. The
-`Routing` is that of the board, which switches a speaker and headphones with
-`set_outputs`. There is one such output, so a second `new` is `InUse`.
+`Routing` is the `OutputRouting` of the board, which switches a speaker and headphones
+with `set_outputs`, and has `detect` tell whether the latter are in the jack. There is
+one such output, so a second `new` is `InUse`.
 
 `src/protocol.rs` has the registers, which the simulator shares.

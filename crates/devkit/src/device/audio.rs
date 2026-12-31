@@ -21,7 +21,11 @@ use crate::math::round;
 use crate::sync::{Mutex, OnceLock, Signal, Spinlock};
 use crate::time::Duration;
 
-/// How long the outputs wait for a driver to tell what is connected.
+mod detect;
+
+pub use detect::{PinDetect, Polled, Waited};
+
+/// How long the outputs wait for a routing to tell what is connected.
 const DETECT_TIMEOUT: Duration = Duration::from_secs(1);
 const RETRY: Duration = Duration::from_millis(500);
 
@@ -171,11 +175,24 @@ pub struct StreamConfig {
     pub muted: bool,
 }
 
-/// Its futures, but for `run`, `write` and `drain`, are called one at a time.
-/// They may be dropped before they finish; what they did is then done again,
-/// or undone by `close`.
-pub trait Driver: Send + Sync + 'static {
-    fn info(&self) -> &Info;
+/// What there is to play on, and how that is switched.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct OutputRoutingInfo {
+    pub outputs: Outputs,
+    /// Those of `outputs` that `run` tells whether they are connected.
+    pub detectable: Outputs,
+    /// Those of `outputs` that cannot be turned off on their own.
+    pub always_on: Outputs,
+}
+
+/// What is behind a driver, which only a board knows.
+pub trait OutputRouting: Send + Sync + 'static {
+    const INFO: OutputRoutingInfo;
+
+    /// Turns on `on`, and all others off that are not `always_on`. Called one
+    /// at a time, and in turn with the driver. If it is dropped before it
+    /// finishes, it is called again.
+    fn set(&self, on: Outputs) -> impl Future<Output = Result<()>> + Send;
 
     /// Runs on the drivers' thread while the device is registered, and tells
     /// `jack` which of the `detectable` outputs are connected, first as it
@@ -184,8 +201,23 @@ pub trait Driver: Send + Sync + 'static {
         let _ = jack;
         async {}
     }
+}
 
-    /// Gets ready to play `format`, which `info` has, muted if the device can
+/// Its futures, but for `drain`, are called one at a time. They may be dropped
+/// before they finish; what they did is then done again, or undone by `close`.
+pub trait Driver: Send + Sync + 'static {
+    /// Asked for once, as the device is registered, as are `gain` and `mute`.
+    fn formats(&self) -> Vec<FormatRange>;
+
+    fn gain(&self) -> Option<Gain> {
+        None
+    }
+
+    fn mute(&self) -> Option<Mute> {
+        None
+    }
+
+    /// Gets ready to play `format`, one of `formats`, muted if the device can
     /// mute, and returns once outputs can be turned on without noise. Called
     /// again without `close` to change the format, which drops what was not
     /// played yet.
@@ -205,10 +237,7 @@ pub trait Driver: Send + Sync + 'static {
     /// How many frames were written and not played yet.
     fn queued(&self) -> usize;
 
-    /// Turns on `on`, and all others off that are not `always_on`.
-    fn set_outputs(&self, on: Outputs) -> impl Future<Output = Result<()>> + Send;
-
-    /// A step within the range of `info`. Returns without waiting for a fade,
+    /// A step within the range of `gain`. Returns without waiting for a fade,
     /// and may be called again during one.
     fn set_gain(&self, db: f32) -> impl Future<Output = Result<()>> + Send {
         let _ = db;
@@ -250,14 +279,16 @@ pub trait DynDriver: Send + Sync {
     fn set_mute(&self, muted: bool) -> Operation<'_>;
 }
 
-struct Bound<T> {
-    driver: T,
+struct Bound<D, R> {
+    driver: D,
+    routing: R,
+    info: Info,
     jack: Jack,
 }
 
-impl<T: Driver> DynDriver for Bound<T> {
+impl<D: Driver, R: OutputRouting> DynDriver for Bound<D, R> {
     fn info(&self) -> &Info {
-        self.driver.info()
+        &self.info
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -269,7 +300,7 @@ impl<T: Driver> DynDriver for Bound<T> {
     }
 
     fn run(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(self.driver.run(&self.jack))
+        Box::pin(self.routing.run(&self.jack))
     }
 
     fn open<'a>(&'a self, format: &'a Format) -> Operation<'a> {
@@ -293,7 +324,7 @@ impl<T: Driver> DynDriver for Bound<T> {
     }
 
     fn set_outputs(&self, on: Outputs) -> Operation<'_> {
-        Box::pin(self.driver.set_outputs(on))
+        Box::pin(self.routing.set(on))
     }
 
     fn set_gain(&self, db: f32) -> Operation<'_> {
@@ -305,7 +336,7 @@ impl<T: Driver> DynDriver for Bound<T> {
     }
 }
 
-/// What a driver reports connections through, given to its `run`.
+/// What a routing reports connections through, given to its `run`.
 pub struct Jack {
     device: OnceLock<DeviceId>,
     detectable: Outputs,
@@ -403,8 +434,8 @@ impl DeviceClass for AudioClass {
     }
 }
 
-impl<T: Driver> Cast<Bound<T>> for AudioClass {
-    fn cast(entry: Arc<Entry<Self, Bound<T>>>) -> Arc<Entry<Self, Self::Dyn>> {
+impl<D: Driver, R: OutputRouting> Cast<Bound<D, R>> for AudioClass {
+    fn cast(entry: Arc<Entry<Self, Bound<D, R>>>) -> Arc<Entry<Self, Self::Dyn>> {
         entry
     }
 
@@ -526,13 +557,15 @@ async fn shut(driver: &dyn DynDriver, hardware: &mut Hardware) -> Result<()> {
 pub type AudioDevice = Device<AudioClass>;
 
 impl AudioDevice {
-    /// `InvalidArgument` if `info` has no outputs, tells of ones it does not
-    /// have, or has a gain without a range or steps.
-    pub fn register<T: Driver>(driver: T) -> Result<Self> {
-        let info = driver.info();
+    /// `InvalidArgument` if `routing` has no outputs or tells of ones it does
+    /// not have, or `driver` has a gain without a range or steps.
+    pub fn register<D: Driver, R: OutputRouting>(driver: D, routing: R) -> Result<Self> {
+        let OutputRoutingInfo { outputs, detectable, always_on } = R::INFO;
+        let (formats, gain, mute) = (driver.formats(), driver.gain(), driver.mute());
+        let info = Info { formats, outputs, detectable, always_on, gain, mute };
         info.check()?;
-        let jack = Jack::new(info.detectable);
-        Ok(registry::register(Bound { driver, jack }, |device: &Self| {
+        let jack = Jack::new(detectable);
+        Ok(registry::register(Bound { driver, routing, info, jack }, |device: &Self| {
             let _ = device.jack().device.set(device.id());
         }))
     }

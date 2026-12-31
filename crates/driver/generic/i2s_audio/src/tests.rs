@@ -3,14 +3,12 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex as StdMutex, Once};
 use std::task::Waker;
 
-use devkit::device::audio::{AudioDevice, StreamConfig};
-use devkit::executor::{block_on, sleep};
+use devkit::device::audio::{AudioDevice, OutputRouting, OutputRoutingInfo, Outputs, StreamConfig};
+use devkit::executor::block_on;
 use devkit::hal;
-use devkit::hal::gpio::{InputPin, Trigger, WaitPin};
 use devkit::hal::i2s::{Formats, SharedBus};
 use devkit::heap::{Caps, HeapRegion, add_region};
 
@@ -129,9 +127,12 @@ impl Codec for FakeCodec {
 
 struct FakeRouting(Calls);
 
-impl Routing for FakeRouting {
-    const INFO: RoutingInfo =
-        RoutingInfo { outputs: Outputs::SPEAKER.union(Outputs::HEADPHONE), always_on: Outputs::HEADPHONE };
+impl OutputRouting for FakeRouting {
+    const INFO: OutputRoutingInfo = OutputRoutingInfo {
+        outputs: Outputs::SPEAKER,
+        detectable: Outputs::empty(),
+        always_on: Outputs::empty(),
+    };
 
     async fn set(&self, on: Outputs) -> Result<()> {
         self.0.lock().unwrap().push(Call::Outputs(on));
@@ -139,7 +140,7 @@ impl Routing for FakeRouting {
     }
 }
 
-type Audio<D = NoDetect> = I2sAudio<FakeBus, FakeCodec, FakeRouting, D>;
+type Audio = I2sAudio<FakeBus, FakeCodec>;
 
 const BUFFER: Buffer = Buffer { block: Duration::from_millis(5), blocks: 4 };
 
@@ -160,18 +161,16 @@ fn audio(rates: core::ops::RangeInclusive<u32>) -> (Result<Audio>, Calls, Arc<St
     let bus = SharedBus::new(FakeBus { calls: calls.clone(), ring: Arc::clone(&ring) });
     let codec = FakeCodec { calls: calls.clone(), rates };
     let line = Transmitter::new(&bus, ()).unwrap();
-    (I2sAudio::new(line, codec, FakeRouting(calls.clone()), BUFFER), calls, ring)
+    (I2sAudio::new(line, codec, BUFFER), calls, ring)
 }
 
 #[test]
-fn info_has_what_all_parts_can_do() {
-    let (audio, ..) = audio(8000..=96_000);
-    let info = audio.unwrap().info().clone();
-    assert_eq!(info.formats, [FormatRange { rates: 8000..=48_000, samples: Samples::S24, channels: Channels::STEREO }]);
-    assert_eq!((info.outputs, info.always_on), (FakeRouting::INFO.outputs, Outputs::HEADPHONE));
-    assert_eq!(info.detectable, Outputs::empty());
-    assert_eq!(info.gain.unwrap().min_db, -10.0);
-    assert!(info.mute.is_some());
+fn it_can_do_what_all_parts_can() {
+    let audio = audio(8000..=96_000).0.unwrap();
+    let formats = FormatRange { rates: 8000..=48_000, samples: Samples::S24, channels: Channels::STEREO };
+    assert_eq!(audio.formats(), [formats]);
+    assert_eq!(audio.gain().unwrap().min_db, -10.0);
+    assert!(audio.mute().is_some());
 }
 
 #[test]
@@ -182,7 +181,7 @@ fn parts_without_a_common_format_are_an_error() {
 #[test]
 fn a_stream_goes_through_the_steps_in_order() {
     let (audio, calls, _) = audio(8000..=48_000);
-    let device = AudioDevice::register(audio.unwrap()).unwrap();
+    let device = AudioDevice::register(audio.unwrap(), FakeRouting(calls.clone())).unwrap();
     let config = |rate| StreamConfig {
         format: Format { rate, sample: Sample::S24, channels: 2 },
         gain_db: -3.0,
@@ -246,52 +245,4 @@ fn writes_go_to_the_ring() {
     block_on(audio.drain()).unwrap();
     assert_eq!(audio.queued(), 0);
     block_on(audio.close()).unwrap();
-}
-
-#[derive(Clone, Default)]
-struct Level(Arc<AtomicBool>);
-
-impl InputPin for Level {
-    async fn get(&mut self) -> hal::Result<bool> {
-        Ok(self.0.load(Ordering::SeqCst))
-    }
-}
-
-impl WaitPin for Level {
-    async fn wait(&mut self, trigger: Trigger) -> hal::Result<()> {
-        while self.0.load(Ordering::SeqCst) != (trigger == Trigger::High) {
-            sleep(Duration::from_millis(1)).await;
-        }
-        Ok(())
-    }
-}
-
-fn follows_the_pin(detect: impl Detect, pin: &Level, active_high: bool) {
-    let set = |connected| {
-        pin.0.store(connected == active_high, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(200));
-    };
-    set(true);
-    let device = AudioDevice::register(audio(8000..=48_000).0.unwrap().with_detect(detect)).unwrap();
-    assert_eq!(device.info().detectable, Outputs::HEADPHONE);
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(device.connected(), Outputs::HEADPHONE);
-    set(false);
-    assert_eq!(device.connected(), Outputs::empty());
-    set(true);
-    assert_eq!(device.connected(), Outputs::HEADPHONE);
-    device.remove();
-}
-
-#[test]
-fn a_pin_that_waits_tells_what_is_connected() {
-    let pin = Level::default();
-    follows_the_pin(PinDetect::new(pin.clone(), true, Outputs::HEADPHONE), &pin, true);
-}
-
-#[test]
-fn a_pin_that_is_polled_tells_what_is_connected() {
-    let pin = Level::default();
-    let detect = PinDetect::polled(pin.clone(), false, Outputs::HEADPHONE, Duration::from_millis(10));
-    follows_the_pin(detect, &pin, false);
 }

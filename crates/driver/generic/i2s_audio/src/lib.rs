@@ -2,28 +2,24 @@
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Hiroki Kawakami
  *
- * A codec on an I2S line, with the speakers and jacks behind it, as an audio
- * device.
+ * A codec on an I2S line, as the driver of an audio device.
  */
 
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
 
-mod detect;
-
 use alloc::sync::Arc;
 use alloc::vec;
+use alloc::vec::Vec;
 use core::future::Future;
 use core::task::{Context, Poll};
 use core::time::Duration;
 
-use devkit::device::audio::{Channels, Driver, Format, FormatRange, Gain, Info, Jack, Mute, Outputs, Sample, Samples};
+use devkit::device::audio::{Channels, Driver, Format, FormatRange, Gain, Mute, Sample, Samples};
 use devkit::device::{Error, Result};
 use devkit::hal::i2s::{self, Bus, Ring, Transmitter};
 use devkit::sync::{Mutex, Spinlock};
-
-pub use detect::{Detect, NoDetect, PinDetect, Polled, Waited};
 
 /// What a driver of a codec tells, and does to the chip. The futures are called
 /// one at a time, in the order they are in here, and in the opposite one to
@@ -76,21 +72,6 @@ pub trait Codec: Send + Sync + 'static {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct RoutingInfo {
-    pub outputs: Outputs,
-    /// Those of `outputs` that cannot be turned off on their own.
-    pub always_on: Outputs,
-}
-
-/// What the sound of the codec comes out of, and how that is switched.
-pub trait Routing: Send + Sync + 'static {
-    const INFO: RoutingInfo;
-
-    /// Turns on `on`, and all others off that are not `always_on`.
-    fn set(&self, on: Outputs) -> impl Future<Output = Result<()>> + Send;
-}
-
 /// How much is buffered, in internal memory, while the device is open. What is
 /// written after silence is heard `blocks` times `block` later.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -100,47 +81,22 @@ pub struct Buffer {
     pub blocks: usize,
 }
 
-pub struct I2sAudio<B: Bus, C, R, D = NoDetect> {
-    info: Info,
+pub struct I2sAudio<B: Bus, C> {
+    formats: FormatRange,
     transmitter: Mutex<Transmitter<B>>,
     codec: C,
-    routing: R,
-    detect: D,
     buffer: Buffer,
     /// While the transmitter runs.
     ring: Spinlock<Option<Arc<Ring>>>,
 }
 
-impl<B: Bus, C: Codec, R: Routing> I2sAudio<B, C, R> {
+impl<B: Bus, C: Codec> I2sAudio<B, C> {
     /// `InvalidArgument` if there is no format that both the line and the codec
     /// have.
-    pub fn new(transmitter: Transmitter<B>, codec: C, routing: R, buffer: Buffer) -> Result<Self> {
+    pub fn new(transmitter: Transmitter<B>, codec: C, buffer: Buffer) -> Result<Self> {
         let formats = common(transmitter.formats(), &codec.formats()).ok_or(Error::InvalidArgument)?;
-        let info = Info {
-            formats: vec![formats],
-            outputs: R::INFO.outputs,
-            detectable: Outputs::empty(),
-            always_on: R::INFO.always_on,
-            gain: codec.gain(),
-            mute: codec.mute(),
-        };
         let (transmitter, ring) = (Mutex::new(transmitter), Spinlock::new(None));
-        Ok(Self { info, transmitter, codec, routing, detect: NoDetect, buffer, ring })
-    }
-}
-
-impl<B: Bus, C, R, D> I2sAudio<B, C, R, D> {
-    pub fn with_detect<E: Detect>(mut self, detect: E) -> I2sAudio<B, C, R, E> {
-        self.info.detectable = detect.outputs();
-        I2sAudio {
-            info: self.info,
-            transmitter: self.transmitter,
-            codec: self.codec,
-            routing: self.routing,
-            detect,
-            buffer: self.buffer,
-            ring: self.ring,
-        }
+        Ok(Self { formats, transmitter, codec, buffer, ring })
     }
 
     pub fn codec(&self) -> &C {
@@ -178,13 +134,17 @@ fn line_format(format: &Format) -> i2s::Format {
     i2s::Format { rate: format.rate, bits, channels: format.channels }
 }
 
-impl<B: Bus, C: Codec, R: Routing, D: Detect> Driver for I2sAudio<B, C, R, D> {
-    fn info(&self) -> &Info {
-        &self.info
+impl<B: Bus, C: Codec> Driver for I2sAudio<B, C> {
+    fn formats(&self) -> Vec<FormatRange> {
+        vec![self.formats.clone()]
     }
 
-    async fn run(&self, jack: &Jack) {
-        self.detect.run(jack).await;
+    fn gain(&self) -> Option<Gain> {
+        self.codec.gain()
+    }
+
+    fn mute(&self) -> Option<Mute> {
+        self.codec.mute()
     }
 
     async fn open(&self, format: &Format) -> Result<()> {
@@ -228,10 +188,6 @@ impl<B: Bus, C: Codec, R: Routing, D: Detect> Driver for I2sAudio<B, C, R, D> {
 
     fn queued(&self) -> usize {
         self.ring().map_or(0, |ring| ring.queued())
-    }
-
-    async fn set_outputs(&self, on: Outputs) -> Result<()> {
-        self.routing.set(on).await
     }
 
     async fn set_gain(&self, db: f32) -> Result<()> {

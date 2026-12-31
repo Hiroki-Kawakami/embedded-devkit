@@ -22,7 +22,7 @@ use devkit::hal;
 use devkit::hal::i2s::{Bus, Formats, Ring};
 use devkit::reg::{R, RW, Reg, W};
 use devkit::sync::{Signal, Spinlock};
-use driver_i2s_audio::{Codec, Detect};
+use driver_i2s_audio::Codec;
 use soc::interrupt::Interrupt;
 
 mod protocol;
@@ -54,7 +54,8 @@ const HEADPHONE: Reg<u32, R> = reg(protocol::HEADPHONE);
 static PLAYING: Spinlock<Option<Arc<Ring>>> = Spinlock::new(None);
 static HEADPHONE_CHANGED: Signal<()> = Signal::new();
 
-/// The parts for `I2sAudio`. A board adds the routing, by `set_outputs`.
+/// The parts for `I2sAudio`, and for the routing of a board, which switches by
+/// `set_outputs`.
 pub struct SimAudio {
     pub bus: SimI2s,
     pub codec: SimCodec,
@@ -180,15 +181,13 @@ impl Codec for SimCodec {
     }
 }
 
-/// Tells of the headphones.
+/// Tells whether the headphones are connected, for the `run` of an
+/// `OutputRouting`.
 pub struct SimDetect;
 
-impl Detect for SimDetect {
-    fn outputs(&self) -> Outputs {
-        Outputs::HEADPHONE
-    }
-
-    async fn run(&self, jack: &Jack) {
+impl SimDetect {
+    /// Does not return.
+    pub async fn run(&self, jack: &Jack) {
         loop {
             jack.report(Outputs::HEADPHONE, HEADPHONE.read() != 0);
             HEADPHONE_CHANGED.wait_async().await;

@@ -7,7 +7,7 @@
 
 use alloc::sync::Arc;
 
-use devkit::device::audio::{AudioDevice, Outputs};
+use devkit::device::audio::{AudioDevice, Jack, OutputRouting, OutputRoutingInfo, Outputs, PinDetect, Polled};
 use devkit::device::{self, Event};
 use devkit::executor::sleep;
 use devkit::hal::gpio::OutputPin;
@@ -17,8 +17,8 @@ use devkit::sync::Mutex;
 use devkit::time::Duration;
 use devkit_audio::output::{Correction, Filter, Output, OutputConfig, VolumeControl};
 use driver_es8388::{Es8388, LOUT1, ROUT1};
-use driver_i2s_audio::{Buffer, I2sAudio, PinDetect, Routing, RoutingInfo};
-use driver_pi4ioe::{Output as ExpanderPin, Pi4ioe};
+use driver_i2s_audio::{Buffer, I2sAudio};
+use driver_pi4ioe::{Input as ExpanderInput, Output as ExpanderOutput, Pi4ioe};
 use soc_esp32p4::i2c::I2c;
 use soc_esp32p4::i2s::{Config, I2s};
 
@@ -49,28 +49,40 @@ const HEADPHONE: Correction = Correction {
 
 /// The headphones are on the outputs of the codec, the speaker on an amplifier
 /// after one of them.
-struct Amplifier(Mutex<ExpanderPin<I2c>>);
+struct Routing {
+    amplifier: Mutex<ExpanderOutput<I2c>>,
+    jack: PinDetect<ExpanderInput<I2c>, Polled>,
+}
 
-impl Routing for Amplifier {
-    const INFO: RoutingInfo =
-        RoutingInfo { outputs: Outputs::SPEAKER.union(Outputs::HEADPHONE), always_on: Outputs::HEADPHONE };
+impl OutputRouting for Routing {
+    const INFO: OutputRoutingInfo = OutputRoutingInfo {
+        outputs: Outputs::SPEAKER.union(Outputs::HEADPHONE),
+        detectable: Outputs::HEADPHONE,
+        always_on: Outputs::HEADPHONE,
+    };
 
     async fn set(&self, on: Outputs) -> device::Result<()> {
         let speaker = on.contains(Outputs::SPEAKER);
-        self.0.lock_async().await.set(speaker).await?;
+        self.amplifier.lock_async().await.set(speaker).await?;
         if speaker {
             sleep(AMPLIFIER_START).await;
         }
         Ok(())
+    }
+
+    async fn run(&self, jack: &Jack) {
+        self.jack.run(jack).await;
     }
 }
 
 pub(crate) async fn init(codec: Device<I2c>, expander: &Arc<Pi4ioe<I2c>>) -> device::Result<()> {
     let codec = Es8388::new(codec, LOUT1 | ROUT1).await?;
     let line = Transmitter::new(&I2s::new(&I2S)?, DATA_OUT)?;
-    let amplifier = Amplifier(Mutex::new(expander.output(SPEAKER_ENABLE)?));
-    let detect = PinDetect::polled(expander.input(HEADPHONE_DETECT)?, true, Outputs::HEADPHONE, DETECT_PERIOD);
-    let audio = AudioDevice::register(I2sAudio::new(line, codec, amplifier, BUFFER)?.with_detect(detect))?;
+    let routing = Routing {
+        amplifier: Mutex::new(expander.output(SPEAKER_ENABLE)?),
+        jack: PinDetect::polled(expander.input(HEADPHONE_DETECT)?, true, Outputs::HEADPHONE, DETECT_PERIOD),
+    };
+    let audio = AudioDevice::register(I2sAudio::new(line, codec, BUFFER)?, routing)?;
 
     let output = Output::of(&audio);
     if let Err(error) = output.configure(&OUTPUT) {

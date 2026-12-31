@@ -7,7 +7,9 @@ use std::sync::{Mutex as StdMutex, Once};
 use std::task::{Context, Poll};
 use std::vec;
 
-use devkit::device::audio::{Channels, Driver, FormatRange, Info, Mute, Outputs, Samples};
+use devkit::device::audio::{
+    Channels, Driver, FormatRange, Mute, OutputRouting, OutputRoutingInfo, Outputs, Samples,
+};
 
 use super::*;
 use crate::graph::{GraphBuilder, GraphConfig};
@@ -46,14 +48,41 @@ impl Log {
     }
 }
 
+struct Speaker(Arc<Log>);
+
+impl OutputRouting for Speaker {
+    const INFO: OutputRoutingInfo = OutputRoutingInfo {
+        outputs: Outputs::SPEAKER,
+        detectable: Outputs::empty(),
+        always_on: Outputs::empty(),
+    };
+
+    async fn set(&self, on: Outputs) -> device::Result<()> {
+        self.0.call(Call::Outputs(on))
+    }
+}
+
 struct Fake {
-    info: Info,
+    gain: bool,
+    mute: Option<Mute>,
     log: Arc<Log>,
 }
 
 impl Driver for Fake {
-    fn info(&self) -> &Info {
-        &self.info
+    fn formats(&self) -> Vec<FormatRange> {
+        vec![FormatRange {
+            rates: 8_000..=96_000,
+            samples: Samples::all(),
+            channels: Channels::MONO | Channels::STEREO,
+        }]
+    }
+
+    fn gain(&self) -> Option<audio::Gain> {
+        self.gain.then_some(audio::Gain { min_db: -96.0, max_db: 24.0, step_db: 0.5, fades: false })
+    }
+
+    fn mute(&self) -> Option<Mute> {
+        self.mute
     }
 
     async fn open(&self, format: &audio::Format) -> device::Result<()> {
@@ -78,10 +107,6 @@ impl Driver for Fake {
         0
     }
 
-    async fn set_outputs(&self, on: Outputs) -> device::Result<()> {
-        self.log.call(Call::Outputs(on))
-    }
-
     async fn set_gain(&self, db: f32) -> device::Result<()> {
         self.log.call(SetGain(db))
     }
@@ -103,19 +128,8 @@ impl Bench {
         heap();
         START.call_once(|| device::start().unwrap());
         let log = Arc::<Log>::default();
-        let info = Info {
-            formats: vec![FormatRange {
-                rates: 8_000..=96_000,
-                samples: Samples::all(),
-                channels: Channels::MONO | Channels::STEREO,
-            }],
-            outputs: Outputs::SPEAKER,
-            detectable: Outputs::empty(),
-            always_on: Outputs::empty(),
-            gain: gain.then_some(audio::Gain { min_db: -96.0, max_db: 24.0, step_db: 0.5, fades: false }),
-            mute,
-        };
-        let device = AudioDevice::register(Fake { info, log: log.clone() }).unwrap();
+        let driver = Fake { gain, mute, log: log.clone() };
+        let device = AudioDevice::register(driver, Speaker(log.clone())).unwrap();
         Self { output: Output::of(&device), device, log }
     }
 

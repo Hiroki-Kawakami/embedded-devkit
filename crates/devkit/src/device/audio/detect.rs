@@ -3,37 +3,14 @@
  * Copyright (c) 2026 Hiroki Kawakami
  */
 
-use core::future::Future;
-use core::time::Duration;
-
-use devkit::device::audio::{Jack, Outputs};
-use devkit::executor::{sleep, sleep_aligned};
-use devkit::hal;
-use devkit::hal::gpio::{InputPin, Trigger, WaitPin};
-use devkit::sync::Mutex;
+use super::{Jack, Outputs, RETRY};
+use crate::executor::{sleep, sleep_aligned};
+use crate::hal;
+use crate::hal::gpio::{InputPin, Trigger, WaitPin};
+use crate::sync::Mutex;
+use crate::time::Duration;
 
 const DEBOUNCE: Duration = Duration::from_millis(20);
-const RETRY: Duration = Duration::from_millis(500);
-
-/// Tells which outputs are connected.
-pub trait Detect: Send + Sync + 'static {
-    /// Those that it tells of.
-    fn outputs(&self) -> Outputs;
-
-    /// Runs while the device is registered, and reports to `jack`, first as it
-    /// starts.
-    fn run(&self, jack: &Jack) -> impl Future<Output = ()> + Send;
-}
-
-pub struct NoDetect;
-
-impl Detect for NoDetect {
-    fn outputs(&self) -> Outputs {
-        Outputs::empty()
-    }
-
-    async fn run(&self, _jack: &Jack) {}
-}
 
 /// Waits for the pin to change.
 pub struct Waited;
@@ -41,7 +18,8 @@ pub struct Waited;
 /// Reads the pin every so often.
 pub struct Polled(Duration);
 
-/// A pin whose level tells whether an output is connected.
+/// A pin whose level tells whether an output is connected, for the `run` of an
+/// `OutputRouting`.
 pub struct PinDetect<P, M> {
     /// Only `run` takes it, for as long as it runs.
     pin: Mutex<P>,
@@ -71,7 +49,7 @@ impl<P: InputPin, M> PinDetect<P, M> {
         let level = pin.get().await;
         match level {
             Ok(high) => jack.report(self.output, high == self.active_high),
-            Err(error) if !*failing => devkit::error!("audio: detecting {:?}: {error:?}", self.output),
+            Err(error) if !*failing => crate::error!("audio: detecting {:?}: {error:?}", self.output),
             Err(_) => {}
         }
         *failing = level.is_err();
@@ -79,12 +57,9 @@ impl<P: InputPin, M> PinDetect<P, M> {
     }
 }
 
-impl<P: WaitPin> Detect for PinDetect<P, Waited> {
-    fn outputs(&self) -> Outputs {
-        self.output
-    }
-
-    async fn run(&self, jack: &Jack) {
+impl<P: WaitPin> PinDetect<P, Waited> {
+    /// Does not return.
+    pub async fn run(&self, jack: &Jack) {
         let mut pin = self.pin.lock_async().await;
         let mut failing = false;
         loop {
@@ -97,12 +72,9 @@ impl<P: WaitPin> Detect for PinDetect<P, Waited> {
     }
 }
 
-impl<P: InputPin> Detect for PinDetect<P, Polled> {
-    fn outputs(&self) -> Outputs {
-        self.output
-    }
-
-    async fn run(&self, jack: &Jack) {
+impl<P: InputPin> PinDetect<P, Polled> {
+    /// Does not return.
+    pub async fn run(&self, jack: &Jack) {
         let mut pin = self.pin.lock_async().await;
         let mut failing = false;
         loop {

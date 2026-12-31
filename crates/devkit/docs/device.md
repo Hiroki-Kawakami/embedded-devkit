@@ -551,7 +551,7 @@ stream.close().await?;
   cannot be turned off. They are only on while there is a stream, and once it is
   known what is connected: after a second without a report, nothing is.
 
-`register` returns `InvalidArgument` for an `Info` that contradicts itself.
+`register` returns `InvalidArgument` if the `Info` would contradict itself.
 
 `quiesce` mutes a device and turns its outputs off, whoever has it open, until
 `resume`. `device::restart` does that with all of them before it resets the chip,
@@ -559,13 +559,38 @@ so that the reset makes no noise; `platform::reset` does not.
 
 ### Drivers
 
-A driver has `info`, `open`, `close`, `poll_write`, `drain`, `queued` and
-`set_outputs`, and `run`, `set_gain` and `set_mute` if it has something to
-detect, a gain or a mute. The device does what is the same for all: it opens the
-driver, which starts muted, then turns the outputs on, then unmutes it, and closes
-it in the opposite order. `run` reports what is connected through the `Jack` it
-gets; by an interrupt or by polling is up to the driver. An output that fails to
-switch is tried again.
+`register` takes a `Driver`, which plays PCM, and an `OutputRouting`, which is what
+the board has behind it. The driver does not know of the outputs, nor the routing of
+the formats.
+
+A driver has `formats`, `open`, `close`, `poll_write`, `drain` and `queued`, and
+`gain` with `set_gain` and `mute` with `set_mute` if it has them. A routing has the
+`outputs`, `detectable` and `always_on` ones in its `INFO`, `set`, which turns outputs
+on and off, and `run` if it has something to detect. The device does what is the same
+for all: it opens the driver, which starts muted, then turns the outputs on, then
+unmutes the driver, and closes in the opposite order. An output that fails to switch
+is tried again.
+
+`run` reports what is connected through the `Jack` it gets. `PinDetect` does that for
+a pin: `new` waits for it to change, and `polled` reads it every so often.
+
+```rust
+impl OutputRouting for Routing {
+    const INFO: OutputRoutingInfo = OutputRoutingInfo {
+        outputs: Outputs::SPEAKER.union(Outputs::HEADPHONE),
+        detectable: Outputs::HEADPHONE,
+        always_on: Outputs::empty(),
+    };
+
+    async fn set(&self, on: Outputs) -> Result<()> {
+        self.switch(on).await
+    }
+
+    async fn run(&self, jack: &Jack) {
+        self.pin_detect.run(jack).await;
+    }
+}
+```
 
 ## USB ports
 
