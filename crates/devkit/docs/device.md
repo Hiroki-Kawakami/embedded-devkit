@@ -408,7 +408,8 @@ of its own.
 
 A block device holds a medium that is read and written in blocks. The device
 stays registered while there is no medium in it, as a slot without a card. The
-`kind` in its `Info` is what the device is, with a medium or without.
+`kind` in its `Info` is what the device is, with a medium or without: `SdCard` for
+a slot, `UsbStorage` for a drive on a USB host.
 
 ```rust
 let slot = BlockDevice::find(|info| info.kind == Kind::SdCard).next().unwrap();

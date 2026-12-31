@@ -5,7 +5,7 @@
 
 use std::string::String;
 use std::format;
-use std::sync::{Once, mpsc};
+use std::sync::mpsc;
 
 use devkit::device::input::{Change, Subscription};
 use devkit::executor::block_on;
@@ -14,6 +14,7 @@ use super::*;
 use crate::Setup;
 use crate::host::tests::{Fake, arrived};
 use crate::request::REQ_GET_DESCRIPTOR;
+use crate::tests::start_devices;
 
 /// A boot keyboard that is also a mouse and has media keys, with an endpoint of
 /// 8 bytes, and an interface that only its application knows.
@@ -56,11 +57,6 @@ fn answer(setup: &Setup) -> Option<&'static [u8]> {
     }
 }
 
-fn started() {
-    static START: Once = Once::new();
-    START.call_once(|| devkit::device::start().unwrap());
-}
-
 fn log(inputs: &[Input]) -> (Subscription, mpsc::Receiver<String>) {
     let (tx, rx) = mpsc::channel();
     let ids: Vec<_> = inputs.iter().map(|input| (input.id(), input.info().kind)).collect();
@@ -81,7 +77,7 @@ fn log(inputs: &[Input]) -> (Subscription, mpsc::Receiver<String>) {
 
 #[test]
 fn an_interface_that_is_several_devices_is_several_inputs() {
-    started();
+    start_devices();
     let fake = Fake::default();
     fake.change(|state| {
         state.config = Some(CONFIG);
@@ -153,7 +149,7 @@ fn an_interface_that_is_several_devices_is_several_inputs() {
 
 #[test]
 fn an_interface_is_free_once_its_inputs_are_removed() {
-    started();
+    start_devices();
     let fake = Fake::default();
     fake.change(|state| {
         state.config = Some(CONFIG);

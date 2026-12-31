@@ -15,6 +15,7 @@ use core::future::Future;
 use core::pin::Pin;
 
 pub use descriptors::ConfigBuilder;
+use descriptors::{EndpointInfo, Opened};
 use devkit::device::usb::Controller;
 pub use devkit::device::usb::DeviceInfo;
 pub use stack::{Device, Running};
@@ -53,6 +54,10 @@ pub trait Function: Send + Sync + 'static {
         alternate == 0
     }
 
+    /// The host had this endpoint go on after a stall. `set_stall` stalls it
+    /// again before the host sends anything else.
+    fn halt_cleared(&self, _address: u8) {}
+
     /// Class and vendor requests to the function's interfaces or endpoints,
     /// those to the device that no function before took, and standard
     /// GET_DESCRIPTOR to its interfaces. For a request from the host, `data`
@@ -69,6 +74,7 @@ pub trait Function: Send + Sync + 'static {
 pub struct Endpoint {
     controller: Controller,
     address: u8,
+    opened: Opened,
 }
 
 impl Endpoint {
@@ -89,5 +95,24 @@ impl Endpoint {
 
     pub fn set_stall(&self, stall: bool) {
         self.controller.set_stall(self.address, stall);
+    }
+
+    /// At the speed of the bus, or 0 while transfers fail with `Closed`.
+    pub fn max_packet(&self) -> usize {
+        self.info().map_or(0, |info| info.max_packet.into())
+    }
+
+    /// Ends a transfer with `Closed`, also one whose future was dropped, and
+    /// starts with DATA0 and without a stall. For the device's thread.
+    pub fn restart(&self) {
+        let Some(info) = self.info() else { return };
+        self.controller.close(self.address);
+        if let Err(error) = self.controller.open(self.address, info.kind, info.max_packet, info.interval) {
+            devkit::error!("endpoint {:#04x}: {error:?}", self.address);
+        }
+    }
+
+    fn info(&self) -> Option<EndpointInfo> {
+        self.opened.lock().iter().find(|info| info.address == self.address).copied()
     }
 }

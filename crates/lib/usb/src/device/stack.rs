@@ -298,10 +298,12 @@ impl State {
                     return false;
                 }
                 if !ep0 {
-                    if self.active_endpoint(endpoint).is_none() {
-                        return false;
+                    let Some(info) = self.active_endpoint(endpoint) else { return false };
+                    let is_set = setup.request == REQ_SET_FEATURE;
+                    self.controller.set_stall(endpoint, is_set);
+                    if !is_set {
+                        self.functions[self.descriptors.owners[usize::from(info.interface)]].halt_cleared(endpoint);
                     }
-                    self.controller.set_stall(endpoint, setup.request == REQ_SET_FEATURE);
                 }
                 self.controller.control_ack();
                 true
@@ -391,12 +393,12 @@ impl State {
 
     fn open_alternate(&self, interface: u8, alternate: u8) {
         for endpoint in self.endpoints() {
-            if endpoint.interface == interface
-                && endpoint.alternate == alternate
-                && let Err(error) =
-                    self.controller.open(endpoint.address, endpoint.kind, endpoint.max_packet, endpoint.interval)
-            {
-                devkit::error!("endpoint {:#04x}: {error:?}", endpoint.address);
+            if endpoint.interface != interface || endpoint.alternate != alternate {
+                continue;
+            }
+            match self.controller.open(endpoint.address, endpoint.kind, endpoint.max_packet, endpoint.interval) {
+                Ok(()) => self.descriptors.opened.lock().push(*endpoint),
+                Err(error) => devkit::error!("endpoint {:#04x}: {error:?}", endpoint.address),
             }
         }
     }
@@ -404,6 +406,7 @@ impl State {
     fn close_alternate(&self, interface: u8) {
         for endpoint in self.endpoints() {
             if endpoint.interface == interface && endpoint.alternate == self.alternates[interface as usize] {
+                self.descriptors.opened.lock().retain(|opened| opened.address != endpoint.address);
                 self.controller.close(endpoint.address);
             }
         }

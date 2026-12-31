@@ -5,6 +5,8 @@
  * What the tests of the modules share.
  */
 
+pub mod cable;
+
 use std::boxed::Box;
 use std::sync::Once;
 use std::vec;
@@ -15,7 +17,7 @@ use devkit::heap::{Caps, HeapRegion, add_region};
 pub fn use_heap() {
     static HEAP: Once = Once::new();
     HEAP.call_once(|| {
-        let memory = Box::leak(vec![0u64; 16 * 1024].into_boxed_slice());
+        let memory = Box::leak(vec![0u64; 256 * 1024].into_boxed_slice());
         let region = HeapRegion {
             start: memory.as_mut_ptr().cast(),
             len: memory.len() * 8,
@@ -24,4 +26,10 @@ pub fn use_heap() {
         };
         unsafe { add_region(region) }.unwrap();
     });
+}
+
+/// Before the first device of `devkit::device` that is registered.
+pub fn start_devices() {
+    static START: Once = Once::new();
+    START.call_once(|| devkit::device::start().unwrap());
 }

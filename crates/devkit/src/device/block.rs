@@ -21,6 +21,7 @@ use crate::{IoBuffer, IoSlice, IoSliceMut};
 #[non_exhaustive]
 pub enum Kind {
     SdCard,
+    UsbStorage,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

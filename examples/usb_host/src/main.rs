@@ -3,22 +3,27 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * Tells what is plugged in at the high-speed port. A serial port that sends back
- * what it gets, such as that of examples/usb, is tried out, and what keyboards,
- * mice and the like report is logged. The test of the simulator's USB uses it,
- * too.
+ * what it gets, such as that of examples/usb, is tried out, what keyboards, mice
+ * and the like report is logged, and the files at the root of drives are read. The
+ * test of the simulator's USB uses it, too.
  */
 
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+use alloc::format;
+
+use devkit::device::block::BlockDevice;
 use devkit::device::input::{Change, Input, Kind};
 use devkit::device::usb::{Info, UsbPort};
 use devkit::executor::block_on;
 use devkit::hal::usb::Speed;
 use devkit::{IoBuffer, info};
-use devkit_usb::Setup;
-use devkit_usb::hid;
+use devkit_fs::File;
 use devkit_usb::host::{Device, Event, Host, Result};
+use devkit_usb::{Setup, hid, msc};
 
 const CDC_DATA: u8 = 0x0a;
 const SET_LINE_CODING: u8 = 0x20;
@@ -51,6 +56,12 @@ fn main() -> ! {
                     for input in hid::host::register(&device).await {
                         info!("an input: {:?}", input.info());
                     }
+                    for block in msc::host::register(&device).await {
+                        info!("a drive: {:?}", block.media());
+                        if let Err(error) = read_files(&block).await {
+                            info!("the files cannot be read: {error:?}");
+                        }
+                    }
                     let result = echo(&device).await;
                     info!("the echo ended: {result:?}");
                 }
@@ -72,6 +83,35 @@ fn show(device: &Device) {
     for interface in device.configuration().interfaces() {
         info!("interface {}, alternate {}, class {:#04x}", interface.number, interface.alternate, interface.class);
     }
+}
+
+async fn read_files(block: &BlockDevice) -> devkit_fs::Result<()> {
+    let mount = devkit_fs::mount("/usb", devkit_fs::block::open_async(block.open()?).await?)?;
+    let result = async {
+        let mut buffer = IoBuffer::new(16 * 1024).map_err(|_| devkit_fs::Error::NoMemory)?;
+        let mut entries = devkit_fs::read_dir_async("/usb").await?;
+        while let Some(entry) = entries.next_async().await {
+            let entry = entry?;
+            if entry.metadata().is_dir() {
+                info!("{}/", entry.file_name());
+                continue;
+            }
+            let mut file = File::open_async(&format!("/usb/{}", entry.file_name())).await?;
+            let mut length = 0;
+            loop {
+                let len = file.read_io_async(&mut buffer).await?;
+                if len == 0 {
+                    break;
+                }
+                length += len;
+            }
+            info!("{}: {length} bytes", entry.file_name());
+        }
+        Ok(())
+    };
+    let result = result.await;
+    let unmounted = mount.unmount_async().await;
+    result.and(unmounted)
 }
 
 /// Goes on until the device is unplugged. The interface for the data of a CDC

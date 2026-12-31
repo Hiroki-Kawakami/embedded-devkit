@@ -15,6 +15,7 @@ pub mod descriptor;
 pub mod device;
 pub mod hid;
 pub mod host;
+pub mod msc;
 pub mod request;
 #[cfg(test)]
 mod tests;

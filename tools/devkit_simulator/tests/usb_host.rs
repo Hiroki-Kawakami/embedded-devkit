@@ -3,9 +3,9 @@
  * Copyright (c) 2026 Hiroki Kawakami
  *
  * Uses the USB host controller by its registers, with a USB/IP server that does
- * what it is told. With $DEVKIT_USB_ECHO, $DEVKIT_USB_HID and $DEVKIT_USB_HOST,
- * the `app.sim` of examples/usb, examples/usb_hid and examples/usb_host, also
- * these programs with each other.
+ * what it is told. With $DEVKIT_USB_ECHO, $DEVKIT_USB_HID, $DEVKIT_USB_MSC and
+ * $DEVKIT_USB_HOST, the `app.sim` of examples/usb, examples/usb_hid,
+ * examples/usb_msc and examples/usb_host, also these programs with each other.
  */
 
 use std::io::{self, Read, Write};
@@ -436,6 +436,33 @@ fn a_program_uses_the_device_of_another() {
         host.session.reset();
         host.wait_log("bytes came back", 4);
         host.wait_log("attempt", 0);
+    }
+}
+
+#[test]
+fn a_program_reads_the_drive_of_another() {
+    let (Some(device), Some(host)) = (std::env::var_os("DEVKIT_USB_MSC"), std::env::var_os("DEVKIT_USB_HOST")) else {
+        eprintln!("DEVKIT_USB_MSC and DEVKIT_USB_HOST are not set");
+        return;
+    };
+    for skip_idle in [false, true] {
+        let mut address = String::new();
+        let device = Running::new(&device, skip_idle, |session| {
+            address = session.devices().usb_device.listen("127.0.0.1:0").unwrap().to_string();
+        });
+        let host = Running::new(&host, skip_idle, |session| {
+            session.devices().usb_host.attach_later(&address, None);
+        });
+        host.wait_log("README.TXT: 40 bytes", 1);
+        device.wait_log("the host has the medium", 1);
+        let usb = &host.session.devices().usb_host;
+        usb.detach().unwrap();
+        host.wait_log("Drive left", 1);
+        device.wait_log("the host let go of the medium", 1);
+        usb.attach(&address, None).unwrap();
+        host.wait_log("README.TXT: 40 bytes", 2);
+        device.wait_log("the host has the medium", 2);
+        host.wait_log("cannot be read", 0);
     }
 }
 

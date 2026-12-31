@@ -3,9 +3,9 @@
 USB on the [ports](../../devkit/docs/device.md#usb-ports) of a board. `device`
 runs a port as a device, whose functions are composed into one configuration, and
 which a thread of its own answers the host for. `host` runs a port as a host, and
-gives applications the devices that are plugged in. A class, such as `cdc` or `hid`,
-has a module for each role that it is there for, next to what they share. `descriptor` and
-`request` have the standard descriptors and requests, for both.
+gives applications the devices that are plugged in. A class, such as `cdc`, `hid` or
+`msc`, has a module for each role that it is there for, next to what they share.
+`descriptor` and `request` have the standard descriptors and requests, for both.
 
 ```rust
 use devkit_usb::cdc::device::{Buffers, Cdc};
@@ -51,11 +51,14 @@ strings, fills in lengths and counts, and puts an interface association in front
 of a function with more than one interface, with the class of its first
 interface or that of `association`. `append` adds class-specific descriptors
 where they are called. `endpoint` returns an `Endpoint`, which the function keeps
-for transfers: one at a time, with `write` and `read` of the HAL.
+for transfers: one at a time, with `write` and `read` of the HAL. `max_packet` is its
+length at the speed of the bus. A transfer that a dropped future began goes on, and
+what it receives is lost, until `restart` ends it.
 
 Everything else runs on the device's thread: `run` returns a task that runs from
 `start` to `stop`, and `configured`, `unconfigured`, `suspended`, `resumed` and
-`set_alternate` follow the host. `control` gets class and vendor requests to the
+`set_alternate` follow the host. `halt_cleared` tells that the host had an endpoint go
+on after `set_stall`. `control` gets class and vendor requests to the
 function's interfaces and endpoints, those to the device that an earlier
 function did not take, and standard GET_DESCRIPTOR to its interfaces. For a
 request with data from the host, it gets the data, which is received first; for
@@ -122,7 +125,7 @@ that are there, and `watch` tells of them and then of what comes and goes, in or
   `clear_halt`.
 
 Hubs, isochronous endpoints, other configurations than the first, and classes but HID
-are not here yet.
+and mass storage are not here yet.
 
 ## HID
 
@@ -194,3 +197,68 @@ A device that only gives errors is given up after 10 in a row.
 `Hid::claim` takes one interface instead, for an application that knows its reports:
 `read` waits for an input report, `write` sends an output report, by the endpoint for
 them or by a request without one, and `get_report` and `set_report` are the requests.
+
+## Mass storage
+
+Drives and card readers, by the bulk-only transport with SCSI commands. USB attached
+SCSI is not here.
+
+### As a device
+
+```rust
+use devkit_usb::msc::device::{BlockDisk, Msc};
+
+let slot = BlockDevice::find(|info| info.kind == Kind::SdCard).next().unwrap();
+let drive = device.add(Msc::new(BlockDisk::new(slot))?.names("Maker", "Reader"))?;
+let running = device.start()?;
+```
+
+`Msc` shows a `Disk` to the host as a drive with a medium that can be removed. A `Disk`
+is whatever has blocks: `media` tells what is there, `read` and `write` move blocks, and
+`flush` is called when the host wants all to be safe. It may as well make up its blocks
+as they are read, or act on what is written.
+[`examples/usb_msc`](../../../examples/usb_msc/src/main.rs) has one in RAM.
+
+`BlockDisk` is the medium of a [block device](../../devkit/docs/device.md#block-devices).
+The host has it open from when it first asks for it, and nothing else can open it then.
+While another has it open, the host sees a drive without a medium.
+
+| | |
+|---|---|
+| `is_in_use` | whether the host has the medium |
+| `eject` | takes it from the host, and returns once it is free. The host loses what it has not written yet |
+| `insert` | shows it again, after `eject` or after the host ejected it. Plugging in again does the latter, too |
+| `read_only` | has the host not write |
+| `with_buffers` | the length of the two buffers, 16 KiB by default, so that the disk and the host are served at the same time |
+
+After `eject`, the application can open the medium itself. Two that write to the same
+file system at once would destroy it, so there is no way to share it.
+
+The disk runs on the device's thread, with what its driver needs of the stack: one that
+needs more takes a larger `usb.device_thread`.
+
+### As a host
+
+```rust
+use devkit_usb::msc;
+
+let Event::Arrived(device) = watch.next().await else { continue };
+for drive in msc::host::register(&device).await {
+    let filesystem = devkit_fs::block::open_async(drive.open()?).await?;
+    let mount = devkit_fs::mount("/usb", filesystem)?;
+}
+```
+
+`register` claims the mass storage interfaces and registers a
+[block device](../../devkit/docs/device.md#block-devices) of the kind `UsbStorage` for each
+unit that is a disk: a reader with several slots has one for each. It returns once it is
+known what is in them, or after 5 s, for a disk that takes longer to start. They are
+removed as the device is unplugged. Nothing is registered unless the application calls it.
+
+A unit whose medium can be removed is asked for it every second. If the device says that it
+caches writes, it is told to flush them after each `write`, so that the data is safe when
+that returns: write much at once. A command takes up to 64 KiB, and fails after 30 s. A
+transfer that is dropped has the device reset before the next one.
+
+All of a transfer runs on the thread that calls, which needs some 5 KiB of stack for a file
+system on a drive, besides its own: give `main` more with `programs.app.main_stack_size`.

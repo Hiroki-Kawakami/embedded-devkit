@@ -4,9 +4,11 @@
  */
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use devkit::device::usb::Controller;
+use devkit::sync::Mutex;
 
 use super::{DeviceInfo, Endpoint, Function};
 use crate::descriptor::*;
@@ -34,6 +36,9 @@ pub(crate) struct EndpointInfo {
     pub alternate: u8,
 }
 
+/// The endpoints that are open, which the stack keeps and each `Endpoint` knows.
+pub(crate) type Opened = Arc<Mutex<Vec<EndpointInfo>>>;
+
 /// The configuration at one speed, after the header.
 #[derive(Default)]
 pub(crate) struct SpeedConfig {
@@ -57,6 +62,7 @@ pub struct ConfigBuilder<'a> {
     config: &'a mut SpeedConfig,
     strings: &'a mut Vec<String>,
     controller: &'a Controller,
+    opened: &'a Opened,
 }
 
 impl ConfigBuilder<'_> {
@@ -91,7 +97,7 @@ impl ConfigBuilder<'_> {
         if config.interfaces == 0 || *next > MAX_ENDPOINT_NUMBER {
             devkit::error!("an endpoint without an interface, or beyond {MAX_ENDPOINT_NUMBER}");
             config.error = true;
-            return Endpoint { controller: self.controller.clone(), address: 0 };
+            return Endpoint { controller: self.controller.clone(), address: 0, opened: self.opened.clone() };
         }
         let address = *next | if input { 0x80 } else { 0 };
         *next += 1;
@@ -106,7 +112,7 @@ impl ConfigBuilder<'_> {
             interface: config.interface,
             alternate: config.alternate,
         });
-        Endpoint { controller: self.controller.clone(), address }
+        Endpoint { controller: self.controller.clone(), address, opened: self.opened.clone() }
     }
 
     /// The class that the interface association names, when it is not that of
@@ -167,6 +173,7 @@ pub(crate) struct Descriptors {
     /// By interface: the index of its function.
     pub owners: Vec<usize>,
     pub has_association: bool,
+    pub opened: Opened,
 }
 
 fn speeds(fastest: Speed) -> &'static [Speed] {
@@ -191,7 +198,14 @@ impl Descriptors {
             intern(&mut strings, text);
         }
         let config = || SpeedConfig { next_in: 1, next_out: 1, ..SpeedConfig::default() };
-        Self { info, configs: [config(), config()], strings, owners: Vec::new(), has_association: false }
+        Self {
+            info,
+            configs: [config(), config()],
+            strings,
+            owners: Vec::new(),
+            has_association: false,
+            opened: Arc::new(Mutex::new(Vec::new())),
+        }
     }
 
     /// Has `function`, the one of index `owner`, declare itself at each speed.
@@ -203,7 +217,8 @@ impl Descriptors {
             let start = config.bytes.len();
             let first = config.interfaces;
             config.association = None;
-            let mut builder = ConfigBuilder { speed, config, strings: &mut self.strings, controller };
+            let mut builder =
+                ConfigBuilder { speed, config, strings: &mut self.strings, controller, opened: &self.opened };
             function.describe(&mut builder);
             let config = &mut self.configs[index(speed)];
             if config.error {
