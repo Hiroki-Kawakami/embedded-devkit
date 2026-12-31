@@ -52,12 +52,20 @@ pub struct Line {
 /// `Frame::room` that is left for the number of the line, should it go on.
 const RESERVED: usize = 1;
 
+/// Sends a log with what `put` adds. Inlined, the packet would take stack from
+/// what logs for as long as that runs, and not only while it logs.
+#[inline(never)]
+pub fn send(record: usize, put: impl FnOnce(&mut Line)) {
+    let mut line = Line { frame: Frame::new(protocol::LOG), number: 0, part: 0, dropped: !output::has_records() };
+    line.start(record);
+    put(&mut line);
+    line.send();
+}
+
 impl Line {
-    pub fn new(record: usize) -> Self {
-        let mut line = Self { frame: Frame::new(protocol::LOG), number: 0, part: 0, dropped: !output::has_records() };
-        line.push_varint(record as u64);
-        line.push_varint(platform::now());
-        line
+    fn start(&mut self, record: usize) {
+        self.push_varint(record as u64);
+        self.push_varint(platform::now());
     }
 
     fn push(&mut self, mut bytes: &[u8]) {
@@ -87,23 +95,22 @@ impl Line {
             self.frame.set_kind(protocol::LOG_BEGIN);
         }
         self.part = self.part.wrapping_add(1).max(1);
-        let mut next = Frame::new(protocol::LOG_PART);
-        next.push(&[self.number, self.part]);
-        let mut frame = core::mem::replace(&mut self.frame, next);
-        self.send_frame(&mut frame);
+        self.send_frame();
+        self.frame = Frame::new(protocol::LOG_PART);
+        self.frame.push(&[self.number, self.part]);
     }
 
     /// The rest of a line is of no use without a part of it.
-    fn send_frame(&mut self, frame: &mut Frame) {
-        self.dropped = self.dropped || !output::send(frame);
+    fn send_frame(&mut self) {
+        self.dropped = self.dropped || !output::send(&mut self.frame);
     }
 
-    pub fn send(mut self) {
+    /// The line cannot be used after this.
+    fn send(&mut self) {
         if self.part != 0 {
             self.frame.set_kind(protocol::LOG_END);
         }
-        let mut frame = core::mem::replace(&mut self.frame, Frame::new(protocol::LOG_END));
-        self.send_frame(&mut frame);
+        self.send_frame();
     }
 
     fn push_number(&mut self, kind: u8, value: u64) {

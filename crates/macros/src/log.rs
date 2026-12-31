@@ -53,10 +53,7 @@ pub fn expand(input: TokenStream) -> Result<TokenStream, String> {
                 __args => {
                     #[allow(unused_imports)]
                     use __0::console::record::{ByText as _, ByValue as _};
-                    #[allow(unused_mut)]
-                    let mut __line = __0::console::record::Line::new(&raw const RECORD as usize);
-                    __4
-                    __line.send();
+                    __0::console::record::send(&raw const RECORD as usize, |__line| { __4 });
                 }
             }
         }",
@@ -315,10 +312,10 @@ impl Placeholder {
             sizes.extend(fill("*__args.__0,", &[part(index)]));
         }
         let code = if self.kind == "p" {
-            "__0::console::record::put_text(&mut __line, format_args!(__1, *__args.__2, __3));"
+            "__0::console::record::put_text(__line, format_args!(__1, *__args.__2, __3));"
         } else {
             "(&__0::console::record::Arg(__args.__2))
-                .put(&mut __line, &[__3], format_args!(__1, *__args.__2, __3));"
+                .put(__line, &[__3], format_args!(__1, *__args.__2, __3));"
         };
         Ok(fill(code, &[krate.clone(), text, part(value), sizes]))
     }

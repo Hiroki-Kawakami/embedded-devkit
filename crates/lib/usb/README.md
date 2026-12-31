@@ -260,5 +260,5 @@ caches writes, it is told to flush them after each `write`, so that the data is 
 that returns: write much at once. A command takes up to 64 KiB, and fails after 30 s. A
 transfer that is dropped has the device reset before the next one.
 
-All of a transfer runs on the thread that calls, which needs some 5 KiB of stack for a file
-system on a drive, besides its own: give `main` more with `programs.app.main_stack_size`.
+All of a transfer runs on the thread that calls. The 8 KiB that `main` has by default are
+too few to write files on a drive: set `programs.app.main_stack_size` to 16384.
